@@ -1,0 +1,34 @@
+{
+  "building_id": "DEHB01ALp0000SXw",
+  "source": "/home/parsa/Documents/DIGITAL MEDIA HFK/Truth gets Strangert through fiction/demo/assets/models/commentator-tower-source.gml",
+  "source_crs": "urn:adv:crs:ETRS89_UTM32*DE_DHHN2016_NH",
+  "utm_bbox": {
+    "minimum": [
+      492672.56,
+      5880336.67,
+      4.947
+    ],
+    "maximum": [
+      492680.286,
+      5880343.26,
+      18.074
+    ]
+  },
+  "local_origin_utm": [
+    492676.423,
+    5880339.965,
+    4.947
+  ],
+  "dimensions_m": [
+    7.726000000024214,
+    6.589999999850988,
+    13.127000000000002
+  ],
+  "measured_height_m": 13.127,
+  "surfaces": {
+    "WallSurface": 10,
+    "RoofSurface": 2,
+    "GroundSurface": 1
+  },
+  "output": "/home/parsa/Documents/DIGITAL MEDIA HFK/Truth gets Strangert through fiction/demo/assets/models/commentator-tower-lod2.glb"
+}

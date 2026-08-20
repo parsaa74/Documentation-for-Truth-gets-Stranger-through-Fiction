@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Interactive projection-mapping previsualization for the commentator tower at Galopprennbahn Bremen.">
+  <title>Commentator Tower — Projection Previsualization</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <section class="hero" aria-label="Interactive projection previsualization">
+      <canvas id="scene" tabindex="0" aria-label="Interactive 3D view of the projection-mapped commentator tower"></canvas>
+      <div class="scene-loading" id="sceneLoading"><i></i><span>Loading scene</span></div>
+      <div class="noise" aria-hidden="true"></div>
+
+      <div class="view-switch" role="group" aria-label="Camera position">
+        <button class="active" data-view="audience" type="button">Audience</button>
+        <button data-view="pov" type="button">Walk</button>
+        <button data-view="projector" type="button">Inside</button>
+        <button data-view="aerial" type="button">Site</button>
+      </div>
+
+      <div class="motion-readout" aria-live="polite">
+        <span id="motionState">Still · frame held</span>
+        <b id="motionValue">000</b>
+        <div class="motion-meter" id="motionMeter"><i></i></div>
+      </div>
+
+      <div class="evening-control">
+        <span>15 Sep · Bremen</span>
+        <input id="eveningTime" type="range" min="1140" max="1200" value="1170" step="1" aria-label="Evening time from 19:00 to 20:00">
+        <b id="eveningTimeLabel">19:30 Cest</b>
+      </div>
+
+      <div class="pov-hud" id="povHud" aria-live="polite">
+        <div class="crosshair" aria-hidden="true"><i></i><i></i></div>
+        <div class="pov-status"><span id="povLockState">w/s to move · click to look</span><b id="povSpeed">Standing · 0.0 m/s</b></div>
+        <div class="pov-help">w/s along track · a/d lane · shift run · mouse look · esc release</div>
+      </div>
+    </section>
+  </main>
+
+  <script type="importmap">
+    {"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/"}}
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
