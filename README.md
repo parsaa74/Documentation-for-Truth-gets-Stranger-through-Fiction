@@ -1,4 +1,4 @@
-# The Track Remembers
+# Galopprennbahn projection demo
 
 Interactive georeferenced WebGL projection previz for the commentator/steward tower at Bremen’s former Galopprennbahn.
 
