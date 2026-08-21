@@ -1,0 +1,219 @@
+{
+  "source": "LoD2_32_492_5880_2_HB.gml",
+  "official_dataset": "3D-Gebaeudemodell LoD2 Land Bremen",
+  "dataset_url": "https://www.metaver.de/trefferanzeige?docuuid=226971C2-6677-4B79-95F3-C5311F1275C8",
+  "tile": "LoD2_32_492_5880_2_HB.gml",
+  "center_utm": [
+    492676.423,
+    5880339.965
+  ],
+  "radius_m": 250.0,
+  "excluded_building": "DEHB01ALp0000SXw",
+  "building_count": 51,
+  "buildings": [
+    {
+      "id": "DEHB01ALl800005h",
+      "distance_m": 244.186
+    },
+    {
+      "id": "DEHB01ALl8000058",
+      "distance_m": 246.02
+    },
+    {
+      "id": "DEHB01ALl800005H",
+      "distance_m": 240.915
+    },
+    {
+      "id": "DEHB01ALl800005I",
+      "distance_m": 212.408
+    },
+    {
+      "id": "DEHB01ALl800005D",
+      "distance_m": 239.236
+    },
+    {
+      "id": "DEHB01ALl800005B",
+      "distance_m": 200.315
+    },
+    {
+      "id": "DEHB01ALl8000054",
+      "distance_m": 217.455
+    },
+    {
+      "id": "DEHB01ALl800005b",
+      "distance_m": 243.138
+    },
+    {
+      "id": "DEHB01ALl800005o",
+      "distance_m": 236.846
+    },
+    {
+      "id": "DEHB01ALp0000S56",
+      "distance_m": 223.803
+    },
+    {
+      "id": "DEHB01ALl800005P",
+      "distance_m": 240.236
+    },
+    {
+      "id": "DEHB01ALl800005k",
+      "distance_m": 243.527
+    },
+    {
+      "id": "DEHB01ALl800005K",
+      "distance_m": 202.717
+    },
+    {
+      "id": "DEHB01ALl800005N",
+      "distance_m": 216.559
+    },
+    {
+      "id": "DEHB01ALl800005O",
+      "distance_m": 218.414
+    },
+    {
+      "id": "DEHB01ALl800005T",
+      "distance_m": 246.856
+    },
+    {
+      "id": "DEHB01ALl800005Q",
+      "distance_m": 238.709
+    },
+    {
+      "id": "DEHB01ALl800005R",
+      "distance_m": 245.232
+    },
+    {
+      "id": "DEHB01ALl800005l",
+      "distance_m": 244.582
+    },
+    {
+      "id": "DEHB01ALl800005M",
+      "distance_m": 214.282
+    },
+    {
+      "id": "DEHB01ALp0000SK1",
+      "distance_m": 196.286
+    },
+    {
+      "id": "DEHB01ALp0000SYY",
+      "distance_m": 216.447
+    },
+    {
+      "id": "DEHB01ALp0000RwG",
+      "distance_m": 97.976
+    },
+    {
+      "id": "DEHB01ALp0000Roc",
+      "distance_m": 135.47
+    },
+    {
+      "id": "DEHB01ALp0000SXv",
+      "distance_m": 194.072
+    },
+    {
+      "id": "DEHB01ALp0000Rtm",
+      "distance_m": 35.065
+    },
+    {
+      "id": "DEHB01ALp0000SHw",
+      "distance_m": 163.065
+    },
+    {
+      "id": "DEHB01ALp0000Rt1",
+      "distance_m": 140.088
+    },
+    {
+      "id": "DEHB01ALp0000SR9",
+      "distance_m": 134.371
+    },
+    {
+      "id": "DEHB01ALp0000S67",
+      "distance_m": 136.666
+    },
+    {
+      "id": "DEHB01AL1M10004r",
+      "distance_m": 208.987
+    },
+    {
+      "id": "DEHB01ALp0000UJ9",
+      "distance_m": 225.141
+    },
+    {
+      "id": "DEHB01ALp0000SQn",
+      "distance_m": 52.288
+    },
+    {
+      "id": "DEHB01ALp0000UKs",
+      "distance_m": 85.662
+    },
+    {
+      "id": "DEHB01ALp0000SLm",
+      "distance_m": 249.915
+    },
+    {
+      "id": "DEHB01ALp0000UM5",
+      "distance_m": 76.917
+    },
+    {
+      "id": "DEHB01ALp0000Ua6",
+      "distance_m": 42.203
+    },
+    {
+      "id": "DEHB01ALp0000UUm",
+      "distance_m": 101.071
+    },
+    {
+      "id": "DEHB01ALp0000UGt",
+      "distance_m": 11.049
+    },
+    {
+      "id": "DEHB01ALp0000UYH",
+      "distance_m": 156.7
+    },
+    {
+      "id": "DEHB01ALp0000UPs",
+      "distance_m": 90.334
+    },
+    {
+      "id": "DEHB01ALp0000UV8",
+      "distance_m": 243.578
+    },
+    {
+      "id": "DEHB01ALs90000Nl",
+      "distance_m": 97.787
+    },
+    {
+      "id": "DEHB01ALs90000Nm",
+      "distance_m": 220.453
+    },
+    {
+      "id": "DEHB01ALp0000UU4",
+      "distance_m": 177.44
+    },
+    {
+      "id": "DEHB01AL3z50004L",
+      "distance_m": 229.245
+    },
+    {
+      "id": "DEHB01AL3zC000LV",
+      "distance_m": 46.538
+    },
+    {
+      "id": "DEHB01AL3z50004N",
+      "distance_m": 215.316
+    },
+    {
+      "id": "DEHB01AL3zC000LX",
+      "distance_m": 40.287
+    },
+    {
+      "id": "DEHB01AL3zC000LZ",
+      "distance_m": 43.937
+    },
+    {
+      "id": "DEHB01AL3z50004J",
+      "distance_m": 244.872
+    }
+  ]
+}

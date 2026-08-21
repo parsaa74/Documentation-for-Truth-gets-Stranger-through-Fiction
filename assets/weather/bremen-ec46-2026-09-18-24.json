@@ -1,0 +1,306 @@
+{
+  "source": "Open-Meteo Seasonal Forecast API / ECMWF EC46",
+  "source_url": "https://seasonal-api.open-meteo.com/v1/seasonal?latitude=53.07258&longitude=8.89055&hourly=temperature_2m,relative_humidity_2m,precipitation,cloud_cover,wind_speed_10m,wind_direction_10m,weather_code&timezone=Europe%2FBerlin&start_date=2026-09-18&end_date=2026-09-24",
+  "retrieved_at": "2026-08-21T17:31:31+02:00",
+  "forecast_type": "ECMWF EC46 control-member sub-seasonal scenario",
+  "grid": {
+    "latitude": 53.25527,
+    "longitude": 8.666667,
+    "elevation_m": 3.0,
+    "resolution_km": 36
+  },
+  "timezone": "Europe/Berlin",
+  "interval_hours": 6,
+  "units": {
+    "temperature_2m": "\u00b0C",
+    "relative_humidity_2m": "%",
+    "precipitation": "mm",
+    "cloud_cover": "%",
+    "wind_speed_10m": "km/h",
+    "wind_direction_10m": "\u00b0",
+    "weather_code": "wmo code"
+  },
+  "limitations": "Not an operational deterministic forecast. ECMWF EC46 has 51 ensemble members; the 36 km data are not bias-corrected and should be read as an area outlook. Refresh closer to the exhibition.",
+  "data": [
+    {
+      "time": "2026-09-18T00:00",
+      "temperature_2m": 14.6,
+      "relative_humidity_2m": 82,
+      "precipitation": 0.0,
+      "cloud_cover": 72,
+      "wind_speed_10m": 4.0,
+      "wind_direction_10m": 350,
+      "weather_code": 2
+    },
+    {
+      "time": "2026-09-18T06:00",
+      "temperature_2m": 11.7,
+      "relative_humidity_2m": 96,
+      "precipitation": 0.0,
+      "cloud_cover": 9,
+      "wind_speed_10m": 9.9,
+      "wind_direction_10m": 260,
+      "weather_code": 0
+    },
+    {
+      "time": "2026-09-18T12:00",
+      "temperature_2m": 11.2,
+      "relative_humidity_2m": 97,
+      "precipitation": 0.0,
+      "cloud_cover": 38,
+      "wind_speed_10m": 9.3,
+      "wind_direction_10m": 286,
+      "weather_code": 1
+    },
+    {
+      "time": "2026-09-18T18:00",
+      "temperature_2m": 16.4,
+      "relative_humidity_2m": 63,
+      "precipitation": 0.1,
+      "cloud_cover": 100,
+      "wind_speed_10m": 13.8,
+      "wind_direction_10m": 303,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-19T00:00",
+      "temperature_2m": 12.9,
+      "relative_humidity_2m": 81,
+      "precipitation": 0.0,
+      "cloud_cover": 100,
+      "wind_speed_10m": 4.7,
+      "wind_direction_10m": 328,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-19T06:00",
+      "temperature_2m": 8.8,
+      "relative_humidity_2m": 98,
+      "precipitation": 0.0,
+      "cloud_cover": 34,
+      "wind_speed_10m": 1.1,
+      "wind_direction_10m": 108,
+      "weather_code": 1
+    },
+    {
+      "time": "2026-09-19T12:00",
+      "temperature_2m": 7.5,
+      "relative_humidity_2m": 100,
+      "precipitation": 0.0,
+      "cloud_cover": 100,
+      "wind_speed_10m": 6.9,
+      "wind_direction_10m": 137,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-19T18:00",
+      "temperature_2m": 16.7,
+      "relative_humidity_2m": 62,
+      "precipitation": 0.0,
+      "cloud_cover": 99,
+      "wind_speed_10m": 11.9,
+      "wind_direction_10m": 90,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-20T00:00",
+      "temperature_2m": 13.0,
+      "relative_humidity_2m": 76,
+      "precipitation": 0.0,
+      "cloud_cover": 4,
+      "wind_speed_10m": 11.6,
+      "wind_direction_10m": 83,
+      "weather_code": 0
+    },
+    {
+      "time": "2026-09-20T06:00",
+      "temperature_2m": 10.7,
+      "relative_humidity_2m": 81,
+      "precipitation": 0.0,
+      "cloud_cover": 0,
+      "wind_speed_10m": 15.7,
+      "wind_direction_10m": 99,
+      "weather_code": 0
+    },
+    {
+      "time": "2026-09-20T12:00",
+      "temperature_2m": 11.7,
+      "relative_humidity_2m": 78,
+      "precipitation": 0.0,
+      "cloud_cover": 91,
+      "wind_speed_10m": 19.6,
+      "wind_direction_10m": 104,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-20T18:00",
+      "temperature_2m": 17.4,
+      "relative_humidity_2m": 76,
+      "precipitation": 0.9,
+      "cloud_cover": 45,
+      "wind_speed_10m": 19.4,
+      "wind_direction_10m": 100,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-21T00:00",
+      "temperature_2m": 17.9,
+      "relative_humidity_2m": 75,
+      "precipitation": 0.2,
+      "cloud_cover": 100,
+      "wind_speed_10m": 15.6,
+      "wind_direction_10m": 105,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-21T06:00",
+      "temperature_2m": 14.7,
+      "relative_humidity_2m": 87,
+      "precipitation": 1.6,
+      "cloud_cover": 99,
+      "wind_speed_10m": 14.0,
+      "wind_direction_10m": 108,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-21T12:00",
+      "temperature_2m": 13.7,
+      "relative_humidity_2m": 90,
+      "precipitation": 0.2,
+      "cloud_cover": 100,
+      "wind_speed_10m": 9.0,
+      "wind_direction_10m": 95,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-21T18:00",
+      "temperature_2m": 18.9,
+      "relative_humidity_2m": 83,
+      "precipitation": 1.5,
+      "cloud_cover": 100,
+      "wind_speed_10m": 4.5,
+      "wind_direction_10m": 209,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-22T00:00",
+      "temperature_2m": 16.7,
+      "relative_humidity_2m": 99,
+      "precipitation": 3.8,
+      "cloud_cover": 100,
+      "wind_speed_10m": 5.8,
+      "wind_direction_10m": 274,
+      "weather_code": 53
+    },
+    {
+      "time": "2026-09-22T06:00",
+      "temperature_2m": 15.1,
+      "relative_humidity_2m": 100,
+      "precipitation": 2.7,
+      "cloud_cover": 100,
+      "wind_speed_10m": 10.1,
+      "wind_direction_10m": 274,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-22T12:00",
+      "temperature_2m": 13.9,
+      "relative_humidity_2m": 100,
+      "precipitation": 8.7,
+      "cloud_cover": 100,
+      "wind_speed_10m": 10.6,
+      "wind_direction_10m": 252,
+      "weather_code": 80
+    },
+    {
+      "time": "2026-09-22T18:00",
+      "temperature_2m": 15.7,
+      "relative_humidity_2m": 93,
+      "precipitation": 1.2,
+      "cloud_cover": 98,
+      "wind_speed_10m": 7.9,
+      "wind_direction_10m": 196,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-23T00:00",
+      "temperature_2m": 15.4,
+      "relative_humidity_2m": 88,
+      "precipitation": 0.2,
+      "cloud_cover": 100,
+      "wind_speed_10m": 8.8,
+      "wind_direction_10m": 145,
+      "weather_code": 51
+    },
+    {
+      "time": "2026-09-23T06:00",
+      "temperature_2m": 11.5,
+      "relative_humidity_2m": 100,
+      "precipitation": 0.0,
+      "cloud_cover": 78,
+      "wind_speed_10m": 5.4,
+      "wind_direction_10m": 184,
+      "weather_code": 2
+    },
+    {
+      "time": "2026-09-23T12:00",
+      "temperature_2m": 10.3,
+      "relative_humidity_2m": 100,
+      "precipitation": 0.0,
+      "cloud_cover": 100,
+      "wind_speed_10m": 6.5,
+      "wind_direction_10m": 236,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-23T18:00",
+      "temperature_2m": 17.1,
+      "relative_humidity_2m": 72,
+      "precipitation": 0.0,
+      "cloud_cover": 99,
+      "wind_speed_10m": 6.0,
+      "wind_direction_10m": 245,
+      "weather_code": 3
+    },
+    {
+      "time": "2026-09-24T00:00",
+      "temperature_2m": 13.8,
+      "relative_humidity_2m": 88,
+      "precipitation": 0.0,
+      "cloud_cover": 73,
+      "wind_speed_10m": 3.1,
+      "wind_direction_10m": 126,
+      "weather_code": 2
+    },
+    {
+      "time": "2026-09-24T06:00",
+      "temperature_2m": 11.3,
+      "relative_humidity_2m": 94,
+      "precipitation": 0.0,
+      "cloud_cover": 26,
+      "wind_speed_10m": 9.5,
+      "wind_direction_10m": 171,
+      "weather_code": 1
+    },
+    {
+      "time": "2026-09-24T12:00",
+      "temperature_2m": 10.5,
+      "relative_humidity_2m": 94,
+      "precipitation": 0.0,
+      "cloud_cover": 0,
+      "wind_speed_10m": 11.7,
+      "wind_direction_10m": 169,
+      "weather_code": 0
+    },
+    {
+      "time": "2026-09-24T18:00",
+      "temperature_2m": 18.9,
+      "relative_humidity_2m": 73,
+      "precipitation": 0.0,
+      "cloud_cover": 100,
+      "wind_speed_10m": 15.5,
+      "wind_direction_10m": 202,
+      "weather_code": 3
+    }
+  ]
+}

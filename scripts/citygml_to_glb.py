@@ -145,14 +145,14 @@ def main():
 
     metadata = {
         "building_id": building_id,
-        "source": str(source),
+        "source": source.name,
         "source_crs": "urn:adv:crs:ETRS89_UTM32*DE_DHHN2016_NH",
         "utm_bbox": {"minimum": minimum, "maximum": maximum},
         "local_origin_utm": center,
         "dimensions_m": [maximum[i] - minimum[i] for i in range(3)],
         "measured_height_m": float(measured_height) if measured_height else None,
         "surfaces": {key: len(value) for key, value in grouped.items()},
-        "output": str(output),
+        "output": output.name,
     }
     output.with_suffix(".json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     print("CITYGML_EXPORT", json.dumps(metadata))

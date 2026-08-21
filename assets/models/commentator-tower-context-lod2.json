@@ -1,0 +1,34 @@
+{
+  "building_id": "commentator-tower-context",
+  "source": "commentator-tower-context-lod2-source.gml",
+  "source_crs": "urn:adv:crs:ETRS89_UTM32*DE_DHHN2016_NH",
+  "utm_bbox": {
+    "minimum": [
+      492396.413,
+      5880077.424,
+      2.88
+    ],
+    "maximum": [
+      492895.173,
+      5880571.751,
+      23.0
+    ]
+  },
+  "local_origin_utm": [
+    492645.793,
+    5880324.5875,
+    2.88
+  ],
+  "dimensions_m": [
+    498.7600000000093,
+    494.3270000005141,
+    20.12
+  ],
+  "measured_height_m": null,
+  "surfaces": {
+    "WallSurface": 833,
+    "RoofSurface": 264,
+    "GroundSurface": 51
+  },
+  "output": "commentator-tower-context-lod2.glb"
+}

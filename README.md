@@ -12,29 +12,32 @@ Open <http://localhost:4173>.
 
 ## Controls
 
-- Switch between **Audience**, first-person **Walk**, interior **Inside**, and **Site** views
-- In **Walk**, `W/S` moves along the track, `A/D` changes lane, `Shift` runs, and the mouse looks independently; click the scene to capture the mouse and press `Esc` to release it
+- Switch between **Audience**, first-person **Walk**, interior **Inside**, and oblique **Context** views
+- In **Walk**, `W/S` moves relative to the camera, `A/D` strafes, `Shift` runs, and the mouse looks independently; movement uses eased acceleration/braking, a two-step human gait, and terrain-following camera motion. Click the scene to capture the mouse and press `Esc` to release it
 - Outside Walk mode, pointer movement simulates track activity
 - At rest the projected horse frames are held; walking releases them, while running accelerates and fractures the three floor timelines
-- Scrub the 15 September 2026 Bremen evening light from 19:00–20:00 CEST
-- In Audience, Inside and Site views, drag to orbit and use the wheel/pinch to zoom
+- Scrub every minute of the complete exhibition, Friday 18 September through Thursday 24 September 2026, with date-specific Bremen solar lighting and a six-hourly ECMWF EC46 weather-outlook scenario
+- In Audience, Inside and Context views, drag to orbit and use the wheel/pinch to zoom
 
 ## Geospatial implementation
 
 - The site plane is georeferenced to `8.885–8.902° E / 53.069–53.078° N`.
 - `site-orthophoto-2025.jpg` and the high-resolution tower-area inset come from Bremen's official 2025 DOP10 WMS.
 - The tower uses the official UTM center `492676.423 E / 5880339.965 N` (approximately `53.07249° N, 8.89069° E`).
-- 630 surrounding building masses are generated from actual OpenStreetMap footprints in `assets/site-buildings.json`.
-- The orthophoto ground is subdivided into subtle long undulations, with a level tower foundation, a terrain-following turf track and sparse instanced grass. This is a visual terrain approximation, not surveyed elevation data.
+- The 51 buildings within 250 m of the tower use Bremen's March 2026 official LoD2 CityGML geometry, including measured footprints, elevations and roof forms. The Atlantic Hotel complex is 19.627 m high, the Turf Lounge/principal grandstand footprint 11.330 m and an adjacent block 9.220 m; the former 3 m OSM proxies are excluded. See `docs/site-context-research.md`.
+- Beyond 250 m, lightweight building masses are generated from the 630 OpenStreetMap footprints in `assets/site-buildings.json`.
+- The orthophoto ground is subdivided into subtle long undulations, with a level tower foundation and terrain-following turf track. The track combines locally generated albedo/height textures with 16,000 shader-instanced alpha-cutout tufts (7,000 on small screens), root-to-tip color variation and animated wind, adapting the MIT-licensed rendering approach demonstrated by [FluffyGrass](https://github.com/thebenezer/FluffyGrass). Terrain elevation remains a visual approximation, not surveyed DGM data.
 - The exterior shell loads from the extracted official LoD2 GLB. Façade details use `commentator-tower-ground-reference.png`: an arched base, three occupied bands, projecting white parapets/slabs, two panoramic window strips, an asymmetric top window and overhanging cap.
-- The installation is modeled as **three-floor rear projection**: one projector and beam remain inside each occupied room and terminate at that floor’s panoramic window bank.
-- The interactive track corridor runs laterally across the tower’s viewing axis. POV forward/back motion follows this track axis; looking toward the façade does not redirect the visitor toward the tower.
+- The installation is modeled as **three-floor rear projection**: one projector remains inside each occupied room and terminates at that floor’s panoramic window bank. Projection contrast is tied to solar altitude: it is absent in daylight, emerges after sunset and reaches full output near the end of civil twilight. Canvas alpha includes subtle lens/screen edge falloff.
+- Walk mode starts on the lateral track but allows camera-relative free roaming across the georeferenced site; vertical look angle does not affect ground movement direction.
 - The interactive media study uses Eadweard Muybridge’s 1887 galloping race-horse sequence (public domain, via Wikimedia Commons). Pointer movement or first-person walking currently simulates a normalized fence-sensor/camera signal; the same input can later be replaced by TouchDesigner OSC/WebSocket data.
-- The default environment is calculated for Bremen at **19:30 CEST on 15 September 2026** (sun approximately `0.7°` above the horizon at azimuth `274°`).
+- The default environment is calculated for Bremen at **20:00 CEST on Friday 18 September 2026**, when the simulation reaches approximately 97% projection contrast. The timeline spans all 10,080 minutes of the seven exhibition days; its final selectable minute is 23:59 CEST on 24 September.
+- Weather drives procedural cloud cover, sunlight attenuation, haze, rain, surface wetness and grass wind. `assets/weather/bremen-ec46-2026-09-18-24.json` preserves the fetched source values and metadata. This is an **ECMWF EC46 control-member sub-seasonal scenario**, not a deterministic local forecast: the 36 km, 51-member model is not bias-corrected and should be refreshed when the exhibition enters the operational forecast window.
 - Three.js is vendored locally under `vendor/`; the demo has no runtime CDN dependency.
 
 ## Sources
 
+- [Open-Meteo Seasonal Forecast API](https://open-meteo.com/en/docs/seasonal-forecast-api) — ECMWF EC46 sub-seasonal outlook used for the six-hourly weather scenario; fetched 21 August 2026
 - [GeoInformation Bremen: official aerial products](https://www.geo.bremen.de/produkte/luftbildprodukte-11703) — 2025 DOP10 true orthophoto, open data; attribution: © GeoBasis-DE / GeoInformation Bremen
 - [GeoInformation Bremen: official LoD1/LoD2 building models](https://www.geo.bremen.de/produkte/3d-produkte/3d-gebaeudemodelle-11892) — source of the tower’s current exterior GLB
 - [OpenStreetMap](https://www.openstreetmap.org/way/211047902) — racecourse and surrounding building footprints; © OpenStreetMap contributors
@@ -53,10 +56,16 @@ The downloaded 2026 Bremen LoD2 dataset contains the tower as building `DEHB01AL
 
 Generated assets:
 
-- `assets/models/commentator-tower-lod2.glb` — centered, validated GLB
-- `assets/models/commentator-tower-lod2.json` — dimensions, CRS and local origin
-- `assets/models/commentator-tower-source.gml` — isolated source building
+- `assets/models/commentator-tower-lod2.glb` — centered, validated tower GLB
+- `assets/models/commentator-tower-context-lod2.glb` — 51 official surrounding buildings within 250 m
+- `assets/models/commentator-tower-lod2.json` and `commentator-tower-context-lod2.json` — dimensions, CRS and local origins
+- `assets/models/commentator-tower-source.gml` and `commentator-tower-context-lod2-source.gml` — extracted CityGML sources
+- `scripts/extract_citygml_context.py` — reproducible radius-based context extraction
 - `scripts/citygml_to_glb.py` — reproducible Blender converter
+- `scripts/generate_grass_texture.py` — deterministic racecourse surface and tuft-mask generator
+- `scripts/fetch_weather_outlook.py` — reproducible EC46 outlook refresh
+
+See `THIRD_PARTY_NOTICES.md` for the FluffyGrass attribution and MIT license.
 
 Official dimensions are approximately `7.726 × 6.590 × 13.127 m`, with UTM center `492676.423 E / 5880339.965 N`. The GLB contains separate wall, roof and ground materials, 84 vertices and 40 triangles.
 

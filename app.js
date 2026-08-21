@@ -9,11 +9,17 @@ const motionValue = document.querySelector('#motionValue');
 const motionState = document.querySelector('#motionState');
 const eveningTime = document.querySelector('#eveningTime');
 const eveningTimeLabel = document.querySelector('#eveningTimeLabel');
+const weatherState = document.querySelector('#weatherState');
+const weatherMetrics = document.querySelector('#weatherMetrics');
 const povHud = document.querySelector('#povHud');
 const povLockState = document.querySelector('#povLockState');
 const povSpeed = document.querySelector('#povSpeed');
 const loading = document.querySelector('#sceneLoading');
 const duration = 54;
+const EXHIBITION_START_LOCAL_MS = Date.UTC(2026, 8, 18, 0, 0);
+const EXHIBITION_END_MINUTE = 7 * 24 * 60 - 1;
+const CEST_OFFSET_MS = 2 * 60 * 60 * 1000;
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 let elapsed = 0;
 let playing = true;
@@ -26,11 +32,32 @@ let motionLevel = 0;
 let motionImpulse = 0;
 let lastMotionEvent = 0;
 let lastTemporalJump = 0;
+let projectionVisibility = 0;
+let weatherTimeline = null;
+let trackSurfaceMaterial = null;
 let pointerSample = null;
 let povYaw = 0;
 let povPitch = 0;
+let povViewYaw = 0;
+let povViewPitch = 0;
 let povStride = 0;
+let povBobAmount = 0;
+const povLocalPosition = new THREE.Vector3();
+const povWorldPosition = new THREE.Vector3();
+const povRenderedPosition = new THREE.Vector3();
+const povVelocity = new THREE.Vector2();
+const povForward = new THREE.Vector2();
+const povRight = new THREE.Vector2();
+const povUpAxis = new THREE.Vector3(0, 1, 0);
 const movementKeys = new Set();
+const reduceCameraMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const POV_WALK_SPEED = 1.65;
+const POV_RUN_SPEED = 4.8;
+const WEATHER_FALLBACK = {
+  temperature_2m: 16.4, relative_humidity_2m: 63, precipitation: .1,
+  cloud_cover: 100, wind_speed_10m: 13.8, wind_direction_10m: 303, weather_code: 51
+};
+let currentWeather = { ...WEATHER_FALLBACK };
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
@@ -54,7 +81,8 @@ controls.maxDistance = 950;
 controls.maxPolarAngle = Math.PI * 0.495;
 controls.target.set(-197, 7, 103);
 
-// Dusk lighting is driven by a real solar calculation for Bremen on 15 Sep 2026.
+// Lighting is driven by a real solar calculation throughout the exhibition,
+// Friday 18 September through Thursday 24 September 2026.
 const hemi = new THREE.HemisphereLight(0x8fa7b5, 0x27231d, .8);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc083, 1.8);
@@ -68,14 +96,49 @@ scene.add(sun, sun.target);
 const skyUniforms = {
   topColor: { value: new THREE.Color(0x182633) },
   horizonColor: { value: new THREE.Color(0xb46d50) },
-  groundColor: { value: new THREE.Color(0x111615) }
+  groundColor: { value: new THREE.Color(0x111615) },
+  cloudColor: { value: new THREE.Color(0xc7cdd0) },
+  cloudShadowColor: { value: new THREE.Color(0x566169) },
+  cloudCover: { value: 0 },
+  cloudOpacity: { value: 0 },
+  weatherTime: { value: 0 },
+  cloudWind: { value: new THREE.Vector2(.2, .1) }
 };
 const sky = new THREE.Mesh(
-  new THREE.SphereGeometry(1500, 32, 16),
+  new THREE.SphereGeometry(1500, 48, 24),
   new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     vertexShader: 'varying vec3 vWorld; void main(){vWorld=(modelMatrix*vec4(position,1.0)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-    fragmentShader: 'uniform vec3 topColor;uniform vec3 horizonColor;uniform vec3 groundColor;varying vec3 vWorld;void main(){float h=normalize(vWorld).y;vec3 c=h<0.0?groundColor:mix(horizonColor,topColor,smoothstep(0.0,.62,h));gl_FragColor=vec4(c,1.0);}',
+    fragmentShader: `
+uniform vec3 topColor;
+uniform vec3 horizonColor;
+uniform vec3 groundColor;
+uniform vec3 cloudColor;
+uniform vec3 cloudShadowColor;
+uniform float cloudCover;
+uniform float cloudOpacity;
+uniform float weatherTime;
+uniform vec2 cloudWind;
+varying vec3 vWorld;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123);}
+float noise2d(vec2 p){
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+  return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y);
+}
+float fbm(vec2 p){float v=0.0,a=.55;for(int i=0;i<4;i++){v+=a*noise2d(p);p=p*2.03+17.17;a*=.48;}return v;}
+void main(){
+  vec3 direction=normalize(vWorld-cameraPosition);
+  float h=direction.y;
+  vec3 color=h<0.0?groundColor:mix(horizonColor,topColor,smoothstep(0.0,.62,h));
+  vec2 cloudUv=direction.xz/(max(h,.08)+.32)*1.35+cloudWind*weatherTime*.006;
+  float cloudNoise=fbm(cloudUv)+noise2d(cloudUv*5.4+8.3)*.16;
+  float threshold=mix(1.03,.38,cloudCover);
+  float cloudMask=smoothstep(threshold,threshold+.16,cloudNoise)*smoothstep(-.03,.16,h)*cloudOpacity;
+  float underside=smoothstep(.35,.9,cloudNoise);
+  vec3 shadedCloud=mix(cloudColor,cloudShadowColor,underside*.42+cloudCover*.18);
+  color=mix(color,shadedCloud,clamp(cloudMask,0.0,.96));
+  gl_FragColor=vec4(color,1.0);
+}`,
     side: THREE.BackSide,
     depthWrite: false
   })
@@ -95,6 +158,8 @@ const imageryTowerPosition = geoToWorld(8.89055, 53.07258);
 // Official LoD2 center is 9.328 m east and 10.138 m south of the earlier aerial estimate.
 const towerPosition = imageryTowerPosition.clone().add(new THREE.Vector3(9.328, 0, 10.138));
 const towerRotation = THREE.MathUtils.degToRad(-21.95);
+const towerUtmOrigin = new THREE.Vector3(492676.423, 4.947, 5880339.965);
+const officialContextRadius = 250;
 
 // The former course is broadly level but not mathematically flat. Long, low
 // undulations preserve the surveyed tower foundation while giving the field depth.
@@ -148,10 +213,107 @@ function solarPosition(date, latitude, longitude) {
   return { altitude, azimuth };
 }
 
-function updateEveningLight(totalMinutes) {
-  const hours = Math.floor(totalMinutes / 60), minutes = totalMinutes % 60;
-  // Bremen is CEST (UTC+2) on this date.
-  const date = new Date(Date.UTC(2026, 8, 15, hours - 2, minutes));
+function weatherAtMinute(totalMinutes) {
+  if (!weatherTimeline?.length) return { ...WEATHER_FALLBACK };
+  const slot = THREE.MathUtils.clamp(totalMinutes / 360, 0, weatherTimeline.length - 1);
+  const fromIndex = Math.floor(slot);
+  const toIndex = Math.min(weatherTimeline.length - 1, fromIndex + 1);
+  const blend = slot - fromIndex;
+  const from = weatherTimeline[fromIndex], to = weatherTimeline[toIndex];
+  const directionDelta = ((to.wind_direction_10m - from.wind_direction_10m + 540) % 360) - 180;
+  return {
+    temperature_2m: THREE.MathUtils.lerp(from.temperature_2m, to.temperature_2m, blend),
+    relative_humidity_2m: THREE.MathUtils.lerp(from.relative_humidity_2m, to.relative_humidity_2m, blend),
+    precipitation: THREE.MathUtils.lerp(from.precipitation, to.precipitation, blend),
+    cloud_cover: THREE.MathUtils.lerp(from.cloud_cover, to.cloud_cover, blend),
+    wind_speed_10m: THREE.MathUtils.lerp(from.wind_speed_10m, to.wind_speed_10m, blend),
+    wind_direction_10m: (from.wind_direction_10m + directionDelta * blend + 360) % 360,
+    weather_code: blend < .5 ? from.weather_code : to.weather_code
+  };
+}
+
+function weatherDescription(weather) {
+  if (weather.precipitation >= 4 || weather.weather_code >= 80) return 'Heavy showers';
+  if (weather.precipitation >= .7) return 'Rain';
+  if (weather.precipitation >= .05 || weather.weather_code >= 51) return 'Light drizzle';
+  if (weather.relative_humidity_2m >= 97 && weather.wind_speed_10m < 5) return 'Mist';
+  if (weather.cloud_cover >= 88) return 'Overcast';
+  if (weather.cloud_cover >= 55) return 'Mostly cloudy';
+  if (weather.cloud_cover >= 20) return 'Partly cloudy';
+  return 'Clear';
+}
+
+function cardinalDirection(degrees) {
+  const points = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return points[Math.round(degrees / 45) % 8];
+}
+
+function updateWeatherScene(weather, daylight) {
+  currentWeather = weather;
+  const cloud = THREE.MathUtils.clamp(weather.cloud_cover / 100, 0, 1);
+  const humidity = THREE.MathUtils.clamp(weather.relative_humidity_2m / 100, 0, 1);
+  const rainStrength = THREE.MathUtils.smoothstep(weather.precipitation, .03, 3.5);
+  const wetness = THREE.MathUtils.clamp(rainStrength * .8 + THREE.MathUtils.smoothstep(humidity, .78, 1) * .28, 0, 1);
+
+  skyUniforms.cloudCover.value = cloud;
+  skyUniforms.cloudOpacity.value = THREE.MathUtils.smoothstep(cloud, .08, .92);
+  skyUniforms.cloudColor.value.set(0x59636c).lerp(new THREE.Color(0xd5dadd), daylight);
+  skyUniforms.cloudShadowColor.value.set(0x1b252d).lerp(new THREE.Color(0x6b7478), daylight);
+  const windFrom = THREE.MathUtils.degToRad(weather.wind_direction_10m);
+  const worldWindX = -Math.sin(windFrom);
+  const worldWindZ = Math.cos(windFrom);
+  skyUniforms.cloudWind.value.set(worldWindX, worldWindZ).multiplyScalar(.3 + weather.wind_speed_10m / 18);
+
+  // Overcast sky removes direct contrast but retains diffuse illumination.
+  sun.intensity *= 1 - cloud * .72;
+  hemi.intensity *= 1 - cloud * .14;
+  hemi.color.lerp(new THREE.Color(0x9ba4a6), cloud * .38);
+  skyUniforms.topColor.value.lerp(new THREE.Color(0x69777d), cloud * .3);
+  skyUniforms.horizonColor.value.lerp(new THREE.Color(0x8b9494), cloud * .42);
+  scene.fog.density = .00085 + humidity * .00048 + rainStrength * .00072;
+  scene.fog.color.lerp(new THREE.Color(0x687273), cloud * .24 + rainStrength * .25);
+  stars.material.opacity *= 1 - cloud * .9;
+
+  ground.material.roughness = THREE.MathUtils.lerp(1, .58, wetness);
+  ground.material.color.set(0x91a68a).lerp(new THREE.Color(0x526956), wetness * .52);
+  detailGround.material.roughness = THREE.MathUtils.lerp(1, .55, wetness);
+  detailGround.material.color.set(0x90aa84).lerp(new THREE.Color(0x4d6550), wetness * .55);
+  if (trackSurfaceMaterial) {
+    trackSurfaceMaterial.roughness = THREE.MathUtils.lerp(1, .62, wetness);
+    trackSurfaceMaterial.color.set(0xc8d4bc).lerp(new THREE.Color(0x60745b), wetness * .5);
+  }
+
+  const localWindX = worldWindX * Math.cos(-towerRotation) + worldWindZ * Math.sin(-towerRotation);
+  const localWindZ = -worldWindX * Math.sin(-towerRotation) + worldWindZ * Math.cos(-towerRotation);
+  fluffyGrassUniforms.windDirection.value.set(localWindX, localWindZ).normalize();
+  fluffyGrassUniforms.windStrength.value = THREE.MathUtils.clamp(weather.wind_speed_10m / 16, .12, 1.5);
+
+  const sourceLabel = weatherTimeline ? 'EC46 outlook' : 'Loading EC46 outlook';
+  weatherState.textContent = `${sourceLabel} · ${weatherDescription(weather)}`;
+  weatherMetrics.textContent = `${weather.temperature_2m.toFixed(0)}°C · ${weather.precipitation.toFixed(1)} mm/6h · ${weather.wind_speed_10m.toFixed(0)} km/h ${cardinalDirection(weather.wind_direction_10m)}`;
+}
+
+async function loadWeatherOutlook() {
+  try {
+    const outlook = await fetch('assets/weather/bremen-ec46-2026-09-18-24.json').then(response => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    });
+    weatherTimeline = outlook.data;
+    weatherState.title = outlook.limitations;
+    updateExhibitionTime(Number(eveningTime.value));
+  } catch (error) {
+    weatherState.textContent = 'Representative weather · forecast unavailable';
+    weatherState.title = String(error);
+  }
+}
+
+function updateExhibitionTime(totalMinutes) {
+  const boundedMinutes = Math.round(THREE.MathUtils.clamp(totalMinutes, 0, EXHIBITION_END_MINUTE));
+  // localDate intentionally stores Bremen wall-clock fields as UTC. The second
+  // date is the real UTC instant used by the solar calculation (CEST = UTC+2).
+  const localDate = new Date(EXHIBITION_START_LOCAL_MS + boundedMinutes * 60000);
+  const date = new Date(localDate.getTime() - CEST_OFFSET_MS);
   const solar = solarPosition(date, 53.07258, 8.89055);
   const altitude = THREE.MathUtils.degToRad(solar.altitude);
   const azimuth = THREE.MathUtils.degToRad(solar.azimuth);
@@ -162,22 +324,40 @@ function updateEveningLight(totalMinutes) {
 
   const daylight = THREE.MathUtils.smoothstep(solar.altitude, -6, 6);
   const direct = THREE.MathUtils.smoothstep(solar.altitude, -.8, 5);
+  const nearHorizon = 1 - THREE.MathUtils.smoothstep(Math.abs(solar.altitude), 1.5, 16);
+  const twilightGate = THREE.MathUtils.smoothstep(solar.altitude, -8, 0);
+  const goldenHour = nearHorizon * twilightGate;
   sun.intensity = direct * 3.1;
-  sun.color.set(0xffb273).lerp(new THREE.Color(0xffd2a5), direct);
-  hemi.intensity = .48 + daylight * 1.05;
-  hemi.color.set(0x667a8f).lerp(new THREE.Color(0xa9bdc5), daylight);
-  hemi.groundColor.set(0x1e2b20).lerp(new THREE.Color(0x51634b), daylight);
-  renderer.toneMappingExposure = .92 + daylight * .28;
-  scene.fog.color.set(0x151d22).lerp(new THREE.Color(0x66716c), daylight * .62);
-  skyUniforms.topColor.value.set(0x0d1724).lerp(new THREE.Color(0x4d718a), daylight);
-  skyUniforms.horizonColor.value.set(0x17202c).lerp(new THREE.Color(0xe99a6d), THREE.MathUtils.clamp(direct * .65 + daylight * .55, 0, 1));
-  skyUniforms.groundColor.value.set(0x0b100e).lerp(new THREE.Color(0x2b302a), daylight * .45);
+  sun.color.set(0xffad73).lerp(new THREE.Color(0xfff1d6), direct);
+  hemi.intensity = .6 + daylight * .95;
+  hemi.color.set(0x60758e).lerp(new THREE.Color(0xb7d2df), daylight);
+  hemi.groundColor.set(0x1d2920).lerp(new THREE.Color(0x63745b), daylight);
+  renderer.toneMappingExposure = .98 + daylight * .22;
+  scene.fog.color.set(0x121b23).lerp(new THREE.Color(0x819590), daylight * .72);
+  skyUniforms.topColor.value.set(0x091321).lerp(new THREE.Color(0x4d83a6), daylight);
+  skyUniforms.horizonColor.value.set(0x162331).lerp(new THREE.Color(0xb8d1d8), daylight).lerp(new THREE.Color(0xe99a6d), goldenHour * .92);
+  skyUniforms.groundColor.value.set(0x08100d).lerp(new THREE.Color(0x475743), daylight * .7);
   stars.material.opacity = THREE.MathUtils.smoothstep(-solar.altitude, 1, 7) * .55;
-  eveningTimeLabel.textContent = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')} Cest`;
-  eveningTimeLabel.title = `Sun altitude ${solar.altitude.toFixed(1)}° · azimuth ${solar.azimuth.toFixed(0)}°`;
+  updateWeatherScene(weatherAtMinute(boundedMinutes), daylight);
+  updateProjectionVisibility(solar.altitude);
+
+  const hours = localDate.getUTCHours();
+  const minutes = localDate.getUTCMinutes();
+  const weekday = WEEKDAYS[localDate.getUTCDay()];
+  eveningTimeLabel.textContent = `${weekday} ${localDate.getUTCDate()} Sep · ${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+  eveningTimeLabel.title = `CEST · sun ${solar.altitude.toFixed(1)}° altitude / ${solar.azimuth.toFixed(0)}° azimuth · projection ${Math.round(projectionVisibility * 100)}%`;
 }
 
 const textureLoader = new THREE.TextureLoader();
+const trackGrassTexture = textureLoader.load('assets/textures/racecourse-grass.jpg');
+trackGrassTexture.colorSpace = THREE.SRGBColorSpace;
+trackGrassTexture.wrapS = trackGrassTexture.wrapT = THREE.RepeatWrapping;
+trackGrassTexture.repeat.set(30, 2.5);
+trackGrassTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const trackGrassHeight = textureLoader.load('assets/textures/racecourse-grass-height.jpg');
+trackGrassHeight.wrapS = trackGrassHeight.wrapT = THREE.RepeatWrapping;
+trackGrassHeight.repeat.copy(trackGrassTexture.repeat);
+const trackGrassAlpha = textureLoader.load('assets/textures/racecourse-tuft-alpha.png');
 const aerial = textureLoader.load(
   'assets/reference/site-orthophoto-2025.jpg',
   tex => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); loading.classList.add('done'); },
@@ -230,6 +410,63 @@ function makeStars() {
 }
 const stars = makeStars();
 
+function makeRainField() {
+  const count = window.matchMedia('(max-width: 650px)').matches ? 450 : 1100;
+  const positions = new Float32Array(count * 6);
+  const drops = [];
+  for (let i = 0; i < count; i++) {
+    drops.push({
+      x: THREE.MathUtils.lerp(-52, 52, seededRandom(i, 31)),
+      y: THREE.MathUtils.lerp(0, 38, seededRandom(i, 32)),
+      z: THREE.MathUtils.lerp(-42, 42, seededRandom(i, 33)),
+      length: THREE.MathUtils.lerp(.35, 1.05, seededRandom(i, 34))
+    });
+  }
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.BufferAttribute(positions, 3);
+  position.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', position);
+  const material = new THREE.LineBasicMaterial({ color: 0xaec8d4, transparent: true, opacity: 0, depthWrite: false });
+  const mesh = new THREE.LineSegments(geometry, material);
+  mesh.name = 'Timeline-driven rain';
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return { mesh, material, position, drops };
+}
+const rainField = makeRainField();
+
+function updateRain(delta) {
+  const strength = THREE.MathUtils.smoothstep(currentWeather.precipitation, .03, 3.5);
+  rainField.mesh.visible = strength > .01 && camera.position.y < 80;
+  if (!rainField.mesh.visible) return;
+  rainField.material.opacity = .12 + strength * .34;
+  rainField.mesh.position.set(camera.position.x, 0, camera.position.z);
+  const windFrom = THREE.MathUtils.degToRad(currentWeather.wind_direction_10m);
+  const driftX = -Math.sin(windFrom) * currentWeather.wind_speed_10m / 3.6 * .16;
+  const driftZ = Math.cos(windFrom) * currentWeather.wind_speed_10m / 3.6 * .16;
+  const fallSpeed = 13 + strength * 11;
+  const values = rainField.position.array;
+  rainField.drops.forEach((drop, index) => {
+    drop.y -= fallSpeed * delta;
+    drop.x += driftX * delta;
+    drop.z += driftZ * delta;
+    if (drop.y < -.5) {
+      drop.y += 39;
+      drop.x = THREE.MathUtils.lerp(-52, 52, seededRandom(index + Math.floor(performance.now() * .001), 35));
+      drop.z = THREE.MathUtils.lerp(-42, 42, seededRandom(index + Math.floor(performance.now() * .001), 36));
+    }
+    if (drop.x < -55) drop.x += 110; else if (drop.x > 55) drop.x -= 110;
+    if (drop.z < -45) drop.z += 90; else if (drop.z > 45) drop.z -= 90;
+    const offset = index * 6;
+    values[offset] = drop.x; values[offset + 1] = drop.y; values[offset + 2] = drop.z;
+    values[offset + 3] = drop.x - driftX * .08;
+    values[offset + 4] = drop.y + drop.length;
+    values[offset + 5] = drop.z - driftZ * .08;
+  });
+  rainField.position.needsUpdate = true;
+}
+
 async function loadBuildings() {
   try {
     const data = await fetch('assets/site-buildings.json').then(r => r.json());
@@ -237,8 +474,9 @@ async function loadBuildings() {
     for (const feature of data.features) {
       const cx = feature.ring.reduce((s, p) => s + p[0], 0) / feature.ring.length;
       const cz = feature.ring.reduce((s, p) => s + p[1], 0) / feature.ring.length;
-      // Avoid doubling the hand-built tower and its immediate joined structure.
-      if (Math.hypot(cx - towerPosition.x, cz - towerPosition.z) < 10) continue;
+      // Official LoD2 geometry replaces OSM proxies around the tower. OSM is
+      // retained outside this radius to provide lightweight distant context.
+      if (Math.hypot(cx - towerPosition.x, cz - towerPosition.z) <= officialContextRadius) continue;
       const shape = new THREE.Shape();
       feature.ring.forEach(([x, z], i) => i ? shape.lineTo(x, -z) : shape.moveTo(x, -z));
       shape.closePath();
@@ -256,6 +494,34 @@ async function loadBuildings() {
   }
 }
 loadBuildings();
+
+// Current official Bremen LoD2 buildings within 250 m of the tower. The model
+// preserves measured footprints, roof forms and elevations from the March 2026
+// CityGML release; its origin comes from the generated metadata JSON.
+let officialContext = null;
+new GLTFLoader().load('assets/models/commentator-tower-context-lod2.glb', gltf => {
+  officialContext = gltf.scene;
+  officialContext.name = 'Official Bremen LoD2 tower surroundings';
+  const contextUtmOrigin = new THREE.Vector3(492645.793, 2.88, 5880324.5875);
+  officialContext.position.set(
+    towerPosition.x + contextUtmOrigin.x - towerUtmOrigin.x,
+    towerPosition.y + contextUtmOrigin.y - towerUtmOrigin.y,
+    towerPosition.z - contextUtmOrigin.z + towerUtmOrigin.z
+  );
+  officialContext.traverse(object => {
+    if (!object.isMesh) return;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach(material => {
+      if (material.name.includes('Roof')) material.color.set(0x414b46);
+      else if (material.name.includes('Ground') || material.name.includes('Base')) material.color.set(0x303936);
+      else material.color.set(0x838c86);
+      material.roughness = .94;
+    });
+  });
+  scene.add(officialContext);
+}, undefined, error => console.warn('Official LoD2 site context could not be loaded; using distant OSM context only.', error));
 
 function mat(color, options = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: options.roughness ?? 0.78, metalness: options.metalness ?? 0.02, transparent: options.transparent || false, opacity: options.opacity ?? 1, side: options.side ?? THREE.FrontSide });
@@ -409,6 +675,22 @@ function makeBeam(spec) {
 }
 const projectionRigs = floorSpecs.map(makeBeam);
 
+function updateProjectionVisibility(solarAltitude) {
+  // Rear projection has finite contrast: direct/civil daylight overwhelms it.
+  // It begins to register after sunset and reaches full contrast near the end
+  // of civil twilight. The nonlinear response avoids a theatrical hard switch.
+  const twilight = THREE.MathUtils.smoothstep(-solarAltitude, -1.5, 5.5);
+  projectionVisibility = Math.pow(twilight, 1.35);
+  projectionFloors.forEach(floor => {
+    floor.material.opacity = .9 * projectionVisibility;
+    floor.surface.visible = projectionVisibility > .008;
+  });
+  projectionRigs.forEach(rig => {
+    rig.beam.visible = (currentView === 'projector' || showGrid) && projectionVisibility > .008;
+    rig.beam.material.opacity = .065 * projectionVisibility;
+  });
+}
+
 function terrainAtTowerLocal(localX, localZ) {
   const world = new THREE.Vector3(localX, 0, localZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition);
   return terrainHeight(world.x, world.z);
@@ -416,6 +698,102 @@ function terrainAtTowerLocal(localX, localZ) {
 
 function seededRandom(index, offset = 0) {
   return ((Math.sin(index * 127.1 + offset * 311.7) * 43758.5453) % 1 + 1) % 1;
+}
+
+// Adapted conceptually from the MIT-licensed FluffyGrass demo: alpha-cutout
+// tuft cards are instanced densely, shaded from dark roots to varied tips and
+// bent in the vertex shader. The implementation and generated mask are local.
+const fluffyGrassUniforms = {
+  time: { value: 0 },
+  baseColor: { value: new THREE.Color(0x26371d) },
+  tipColorA: { value: new THREE.Color(0x7fa46a) },
+  tipColorB: { value: new THREE.Color(0x486339) },
+  windDirection: { value: new THREE.Vector2(1, 0) },
+  windStrength: { value: .6 }
+};
+function makeFluffyGrassMaterial() {
+  const material = new THREE.MeshLambertMaterial({
+    color: 0xffffff,
+    emissive: 0x101a0c,
+    emissiveIntensity: .32,
+    alphaMap: trackGrassAlpha,
+    alphaTest: .28,
+    alphaToCoverage: true,
+    side: THREE.DoubleSide,
+    dithering: true
+  });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      uGrassTime: fluffyGrassUniforms.time,
+      uGrassBaseColor: fluffyGrassUniforms.baseColor,
+      uGrassTipColorA: fluffyGrassUniforms.tipColorA,
+      uGrassTipColorB: fluffyGrassUniforms.tipColorB,
+      uGrassWindDirection: fluffyGrassUniforms.windDirection,
+      uGrassWindStrength: fluffyGrassUniforms.windStrength
+    });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+uniform float uGrassTime;
+uniform vec2 uGrassWindDirection;
+uniform float uGrassWindStrength;
+varying float vGrassHeight;
+varying float vGrassVariation;`)
+      .replace('#include <begin_vertex>', `
+vec3 transformed = vec3(position);
+float grassHeight = clamp(uv.y, 0.0, 1.0);
+vec2 grassOrigin = instanceMatrix[3].xz;
+float grassPhase = dot(grassOrigin, uGrassWindDirection * .16);
+float windSpeed = .65 + uGrassWindStrength * 1.25;
+float broadWind = sin(uGrassTime * windSpeed + grassPhase);
+float fineWind = sin(uGrassTime * windSpeed * 2.1 + grassPhase * 2.7) * .32;
+float grassBend = pow(grassHeight, 1.7) * (broadWind + fineWind) * (.035 + uGrassWindStrength * .055);
+transformed.x += grassBend * uGrassWindDirection.x;
+transformed.z += grassBend * uGrassWindDirection.y;
+vGrassHeight = grassHeight;
+vGrassVariation = fract(sin(dot(grassOrigin, vec2(12.9898, 78.233))) * 43758.5453);
+`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec3 uGrassBaseColor;
+uniform vec3 uGrassTipColorA;
+uniform vec3 uGrassTipColorB;
+varying float vGrassHeight;
+varying float vGrassVariation;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+vec3 grassTip = mix(uGrassTipColorA, uGrassTipColorB, vGrassVariation);
+vec3 grassGradient = mix(uGrassBaseColor, grassTip, smoothstep(0.05, 0.92, vGrassHeight));
+diffuseColor.rgb *= grassGradient * mix(0.82, 1.12, vGrassVariation);`);
+  };
+  material.customProgramCacheKey = () => 'racecourse-fluffy-grass-v2';
+  return material;
+}
+const fluffyGrassMaterial = makeFluffyGrassMaterial();
+
+function addFluffyTrackGrass(parent) {
+  const cardA = new THREE.PlaneGeometry(.4, .34, 1, 2); cardA.translate(0, .17, 0);
+  const cardB = cardA.clone(); cardB.rotateY(Math.PI * .5);
+  const cardC = cardA.clone(); cardC.rotateY(Math.PI * .25);
+  const geometry = mergeGeometries([cardA, cardB, cardC], false);
+  cardA.dispose(); cardB.dispose(); cardC.dispose();
+
+  const count = window.matchMedia('(max-width: 650px)').matches ? 7000 : 16000;
+  const grass = new THREE.InstancedMesh(geometry, fluffyGrassMaterial, count);
+  grass.name = 'Shader-instanced racecourse grass';
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    const lx = THREE.MathUtils.lerp(-89.5, 89.5, seededRandom(i, 21));
+    const lz = THREE.MathUtils.lerp(-24.8, -10.2, seededRandom(i, 22));
+    dummy.position.set(lx, terrainAtTowerLocal(lx, lz) + .03, lz);
+    dummy.rotation.set(0, 0, 0);
+    const width = .68 + seededRandom(i, 24) * .58;
+    const height = .62 + seededRandom(i, 25) * .68;
+    dummy.scale.set(width, height, width);
+    dummy.updateMatrix();
+    grass.setMatrixAt(i, dummy.matrix);
+  }
+  grass.instanceMatrix.needsUpdate = true;
+  grass.receiveShadow = true;
+  parent.add(grass);
 }
 
 function addGrassField() {
@@ -467,14 +845,23 @@ function addTrackSensors() {
   }
   trackPositions.needsUpdate = true;
   trackGeometry.computeVertexNormals();
-  const trackSurface = new THREE.Mesh(
-    trackGeometry,
-    new THREE.MeshStandardMaterial({ color: 0x55764b, roughness: 1, transparent: true, opacity: .34, depthWrite: false })
-  );
+  trackSurfaceMaterial = new THREE.MeshStandardMaterial({
+    map: trackGrassTexture,
+    bumpMap: trackGrassHeight,
+    bumpScale: .075,
+    emissiveMap: trackGrassTexture,
+    emissive: 0x263a20,
+    emissiveIntensity: .32,
+    color: 0xc8d4bc,
+    roughness: 1,
+    metalness: 0
+  });
+  const trackSurface = new THREE.Mesh(trackGeometry, trackSurfaceMaterial);
   trackSurface.rotation.x = -Math.PI / 2;
   trackSurface.position.z = -17.5;
   trackSurface.receiveShadow = true;
   sensorGroup.add(trackSurface);
+  addFluffyTrackGrass(sensorGroup);
   const laneMaterial = new THREE.MeshBasicMaterial({ color: 0xa9b98a, transparent: true, opacity: .24 });
   for (let x = -84; x <= 84; x += 8) box(sensorGroup, [3.7, .018, .07], [x, terrainAtTowerLocal(x, -17.5) + .05, -17.5], laneMaterial);
 
@@ -523,12 +910,14 @@ const presets = {
     target: new THREE.Vector3(0, windowRows[0], -.3).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition)
   },
   aerial: {
-    position: new THREE.Vector3(-40, 590, 290),
-    target: new THREE.Vector3(-35, 0, 15)
+    // Oblique context view frames the official hotel, grandstand and lounge
+    // geometry; unlike the former top-down view, their measured heights read.
+    position: towerPosition.clone().add(new THREE.Vector3(150, 115, -150)),
+    target: towerPosition.clone().add(new THREE.Vector3(-15, 4, 0))
   },
   pov: {
-    // Start inside the lateral track, looking diagonally along it with the tower
-    // in view. Forward movement follows local +X, not the line toward the tower.
+    // Start on the track with the tower in view. Movement is camera-relative,
+    // so the visitor can turn off the track and explore the full site.
     position: new THREE.Vector3(-22, terrainAtTowerLocal(-22, -17.5) + 1.72, -17.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition),
     target: new THREE.Vector3(8, 3.2, -7).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition)
   }
@@ -553,13 +942,20 @@ function setView(name, immediate = false) {
     camera.fov = 62; camera.updateProjectionMatrix();
     camera.rotation.order = 'YXZ';
     camera.lookAt(preset.target);
-    povPitch = camera.rotation.x; povYaw = camera.rotation.y;
+    povPitch = povViewPitch = camera.rotation.x;
+    povYaw = povViewYaw = camera.rotation.y;
+    povLocalPosition.copy(camera.position).sub(towerPosition).applyAxisAngle(povUpAxis, -towerRotation);
+    povVelocity.set(0, 0);
+    povStride = 0;
+    povBobAmount = 0;
     povHud.classList.add('active');
     canvas.focus({ preventScroll: true });
     povLockState.textContent = 'w/s to move · click to look';
   } else {
     if (leavingPov && document.pointerLockElement === canvas) document.exitPointerLock?.();
     movementKeys.clear();
+    povVelocity.set(0, 0);
+    povBobAmount = 0;
     controls.enabled = true;
     camera.fov = 40; camera.updateProjectionMatrix();
     povHud.classList.remove('active');
@@ -568,7 +964,7 @@ function setView(name, immediate = false) {
   }
 
   projectionRigs.forEach(rig => {
-    rig.beam.visible = name === 'projector' || showGrid;
+    rig.beam.visible = (name === 'projector' || showGrid) && projectionVisibility > .008;
     rig.projector.visible = true;
   });
   if (officialShell) officialShell.visible = name !== 'projector';
@@ -694,6 +1090,29 @@ function drawProjection(t) {
     const timecode = video.readyState >= 2 ? video.currentTime.toFixed(2).padStart(5, '0') : '--.--';
     ctx.fillText(`Floor 0${3 - floorIndex} / t ${timecode} / Δ ${floor.phase.toFixed(2)}`, 20, 24);
 
+    if (!showGrid) {
+      // Real lenses and rear-projection screens lose luminance toward their
+      // edges. Multiplying the canvas alpha keeps this optical falloff visible
+      // without turning black video pixels into an opaque window covering.
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-in';
+      const horizontalFalloff = ctx.createLinearGradient(0, 0, w, 0);
+      horizontalFalloff.addColorStop(0, 'rgba(255,255,255,.58)');
+      horizontalFalloff.addColorStop(.16, 'rgba(255,255,255,.9)');
+      horizontalFalloff.addColorStop(.5, 'rgba(255,255,255,1)');
+      horizontalFalloff.addColorStop(.84, 'rgba(255,255,255,.9)');
+      horizontalFalloff.addColorStop(1, 'rgba(255,255,255,.58)');
+      ctx.fillStyle = horizontalFalloff;
+      ctx.fillRect(0, 0, w, h);
+      const verticalFalloff = ctx.createLinearGradient(0, 0, 0, h);
+      verticalFalloff.addColorStop(0, 'rgba(255,255,255,.72)');
+      verticalFalloff.addColorStop(.48, 'rgba(255,255,255,1)');
+      verticalFalloff.addColorStop(1, 'rgba(255,255,255,.68)');
+      ctx.fillStyle = verticalFalloff;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
     if (showGrid) {
       ctx.strokeStyle = 'rgba(255,90,60,.9)'; ctx.lineWidth = 2;
       for (let x = 0; x <= w; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
@@ -710,31 +1129,90 @@ function resize() {
 
 function updatePov(delta) {
   if (currentView !== 'pov') return;
-  const alongTrack = (movementKeys.has('KeyW') || movementKeys.has('ArrowUp') ? 1 : 0) - (movementKeys.has('KeyS') || movementKeys.has('ArrowDown') ? 1 : 0);
-  const changeLane = (movementKeys.has('KeyD') || movementKeys.has('ArrowRight') ? 1 : 0) - (movementKeys.has('KeyA') || movementKeys.has('ArrowLeft') ? 1 : 0);
-  const moving = alongTrack !== 0 || changeLane !== 0;
-  const running = moving && (movementKeys.has('ShiftLeft') || movementKeys.has('ShiftRight'));
-  const speed = running ? 7.2 : moving ? 3.2 : 0;
-  const local = camera.position.clone().sub(towerPosition).applyAxisAngle(new THREE.Vector3(0, 1, 0), -towerRotation);
+  const forwardInput = (movementKeys.has('KeyW') || movementKeys.has('ArrowUp') ? 1 : 0) - (movementKeys.has('KeyS') || movementKeys.has('ArrowDown') ? 1 : 0);
+  const strafeInput = (movementKeys.has('KeyD') || movementKeys.has('ArrowRight') ? 1 : 0) - (movementKeys.has('KeyA') || movementKeys.has('ArrowLeft') ? 1 : 0);
+  const hasInput = forwardInput !== 0 || strafeInput !== 0;
+  const wantsToRun = hasInput && (movementKeys.has('ShiftLeft') || movementKeys.has('ShiftRight'));
+  const targetSpeed = wantsToRun ? POV_RUN_SPEED : hasInput ? POV_WALK_SPEED : 0;
+  const inputLength = Math.hypot(forwardInput, strafeInput) || 1;
 
-  if (moving) {
-    // Movement is track-relative, independent of where the visitor looks.
-    // W/S follows the race direction across the tower; A/D only changes lane.
-    const localMovement = new THREE.Vector3(alongTrack, 0, changeLane).normalize().multiplyScalar(speed * delta);
-    local.add(localMovement);
-    local.x = THREE.MathUtils.clamp(local.x, -88, 88);
-    local.z = THREE.MathUtils.clamp(local.z, -24, -11);
-    povStride += delta * speed * 2.1;
-    local.y = terrainAtTowerLocal(local.x, local.z) + 1.72 + Math.sin(povStride * Math.PI) * (running ? .055 : .028);
-    injectMotion(running ? 1 : .48, THREE.MathUtils.clamp((local.x + 85) / 170, 0, 1));
-  } else {
-    const eyeHeight = terrainAtTowerLocal(local.x, local.z) + 1.72;
-    local.y += (eyeHeight - local.y) * Math.min(1, delta * 10);
+  const lookBlend = 1 - Math.exp(-delta * 28);
+  povViewYaw += (povYaw - povViewYaw) * lookBlend;
+  povViewPitch += (povPitch - povViewPitch) * lookBlend;
+
+  // Build horizontal movement axes from the visible camera yaw. Pitch never
+  // reverses the motor: looking up or down still moves forward across ground.
+  const localViewYaw = povViewYaw - towerRotation;
+  povForward.set(-Math.sin(localViewYaw), -Math.cos(localViewYaw));
+  povRight.set(Math.cos(localViewYaw), -Math.sin(localViewYaw));
+  const targetVelocityX = (povForward.x * forwardInput + povRight.x * strafeInput) / inputLength * targetSpeed;
+  const targetVelocityZ = (povForward.y * forwardInput + povRight.y * strafeInput) / inputLength * targetSpeed;
+
+  // Speed has human acceleration and braking, while heading responds directly
+  // to the camera. Turning can therefore never leave W travelling sideways.
+  const currentSpeed = povVelocity.length();
+  const speedChangeRate = !hasInput ? 14 : targetSpeed > currentSpeed ? (wantsToRun ? 5.5 : 7) : 10;
+  const speedDifference = targetSpeed - currentSpeed;
+  const nextSpeed = currentSpeed + THREE.MathUtils.clamp(speedDifference, -speedChangeRate * delta, speedChangeRate * delta);
+  if (hasInput) {
+    povVelocity.set(targetVelocityX, targetVelocityZ).multiplyScalar(nextSpeed / targetSpeed);
+  } else if (currentSpeed > 0) {
+    povVelocity.multiplyScalar(nextSpeed / currentSpeed);
   }
 
-  const trackCoordinate = local.x;
-  camera.position.copy(local.applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition));
-  povSpeed.textContent = `${running ? 'Running' : moving ? 'Walking' : 'Standing'} · ${speed.toFixed(1)} m/s · track ${trackCoordinate.toFixed(1)} m`;
+  povLocalPosition.x += povVelocity.x * delta;
+  povLocalPosition.z += povVelocity.y * delta;
+
+  // Walk anywhere on the georeferenced site instead of being locked inside
+  // the race-track lane. Only the outer edge of the available terrain stops us.
+  povWorldPosition.copy(povLocalPosition).applyAxisAngle(povUpAxis, towerRotation).add(towerPosition);
+  const unclampedWorldX = povWorldPosition.x;
+  const unclampedWorldZ = povWorldPosition.z;
+  povWorldPosition.x = THREE.MathUtils.clamp(povWorldPosition.x, -groundWidth * .5 + 3, groundWidth * .5 - 3);
+  povWorldPosition.z = THREE.MathUtils.clamp(povWorldPosition.z, -groundDepth * .5 + 3, groundDepth * .5 - 3);
+  if (povWorldPosition.x !== unclampedWorldX || povWorldPosition.z !== unclampedWorldZ) povVelocity.set(0, 0);
+  povLocalPosition.copy(povWorldPosition).sub(towerPosition).applyAxisAngle(povUpAxis, -towerRotation);
+
+  const actualSpeed = povVelocity.length();
+  const runMix = THREE.MathUtils.smoothstep(actualSpeed, POV_WALK_SPEED + .35, POV_RUN_SPEED);
+  const targetBobAmount = reduceCameraMotion ? 0 : THREE.MathUtils.smoothstep(actualSpeed, .15, POV_WALK_SPEED * .8);
+  povBobAmount += (targetBobAmount - povBobAmount) * (1 - Math.exp(-delta * 9));
+
+  // A human gait alternates two footfalls per stride: the head rises during
+  // single support, drops at each footfall, and sways once across both steps.
+  const stepLength = THREE.MathUtils.lerp(.72, 1.25, runMix);
+  if (actualSpeed > .04) povStride += actualSpeed * delta / stepLength;
+  const stepPhase = povStride * Math.PI * 2;
+  const support = -Math.cos(stepPhase);
+  const sideToSide = Math.sin(stepPhase * .5);
+  const verticalBob = support * THREE.MathUtils.lerp(.018, .042, runMix) * povBobAmount;
+  const lateralSway = sideToSide * THREE.MathUtils.lerp(.014, .026, runMix) * povBobAmount;
+
+  const eyeHeight = terrainAtTowerLocal(povLocalPosition.x, povLocalPosition.z) + 1.72;
+  povLocalPosition.y += (eyeHeight - povLocalPosition.y) * (1 - Math.exp(-delta * 14));
+  povRenderedPosition.copy(povLocalPosition);
+  povRenderedPosition.y += verticalBob;
+  povRenderedPosition.x += povRight.x * lateralSway;
+  povRenderedPosition.z += povRight.y * lateralSway;
+  camera.position.copy(povRenderedPosition.applyAxisAngle(povUpAxis, towerRotation).add(towerPosition));
+
+  const lateralSpeed = povVelocity.x * povRight.x + povVelocity.y * povRight.y;
+  const gaitPitch = reduceCameraMotion ? 0 : Math.sin(stepPhase) * .0025 * povBobAmount;
+  const roll = reduceCameraMotion ? 0 : -lateralSpeed / POV_RUN_SPEED * .01 + sideToSide * .004 * povBobAmount;
+  camera.rotation.set(povViewPitch + gaitPitch, povViewYaw, roll, 'YXZ');
+
+  const targetFov = 62 + (reduceCameraMotion ? 0 : runMix * 2);
+  const nextFov = camera.fov + (targetFov - camera.fov) * (1 - Math.exp(-delta * 5));
+  if (Math.abs(nextFov - camera.fov) > .001) {
+    camera.fov = nextFov;
+    camera.updateProjectionMatrix();
+  }
+
+  if (actualSpeed > .1) {
+    injectMotion(THREE.MathUtils.lerp(.35, 1, Math.min(1, actualSpeed / POV_RUN_SPEED)), THREE.MathUtils.clamp((povLocalPosition.x + 85) / 170, 0, 1));
+  }
+  const movementState = actualSpeed < .06 ? 'Standing' : runMix > .45 ? 'Running' : 'Walking';
+  povSpeed.textContent = `${movementState} · ${actualSpeed.toFixed(1)} m/s · x ${povWorldPosition.x.toFixed(0)} · z ${povWorldPosition.z.toFixed(0)}`;
 }
 
 function animate(now) {
@@ -746,11 +1224,13 @@ function animate(now) {
     camera.position.lerpVectors(cameraTween.fromP, cameraTween.toP, e); controls.target.lerpVectors(cameraTween.fromT, cameraTween.toT, e);
     if (t === 1) cameraTween = null;
   }
-  updatePov(rawDelta); updateMotion(delta, now); drawProjection(elapsed);
+  fluffyGrassUniforms.time.value = now * .001;
+  skyUniforms.weatherTime.value = now * .001;
+  updatePov(delta); updateRain(delta); updateMotion(delta, now); drawProjection(elapsed);
   if (controls.enabled) controls.update();
   renderer.render(scene, camera); requestAnimationFrame(animate);
 }
-eveningTime.addEventListener('input', event => updateEveningLight(Number(event.target.value)));
+eveningTime.addEventListener('input', event => updateExhibitionTime(Number(event.target.value)));
 canvas.addEventListener('pointerdown', event => {
   if (currentView === 'pov') {
     if (document.pointerLockElement !== canvas) requestPovPointerLock();
@@ -769,9 +1249,10 @@ canvas.addEventListener('pointermove', event => {
 canvas.addEventListener('pointerleave', () => { pointerSample = null; });
 document.addEventListener('mousemove', event => {
   if (currentView !== 'pov' || document.pointerLockElement !== canvas) return;
-  povYaw -= event.movementX * .0021;
-  povPitch = THREE.MathUtils.clamp(povPitch - event.movementY * .0021, -Math.PI * .46, Math.PI * .46);
-  camera.rotation.set(povPitch, povYaw, 0, 'YXZ');
+  const movementX = THREE.MathUtils.clamp(event.movementX, -500, 500);
+  const movementY = THREE.MathUtils.clamp(event.movementY, -500, 500);
+  povYaw -= movementX * .0019;
+  povPitch = THREE.MathUtils.clamp(povPitch - movementY * .0019, -Math.PI * .47, Math.PI * .47);
 });
 const povControlCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
 window.addEventListener('keydown', event => {
@@ -790,7 +1271,8 @@ document.querySelectorAll('.view-switch button').forEach(button => button.addEve
 window.addEventListener('resize', resize);
 document.addEventListener('visibilitychange', () => { lastFrame = performance.now(); });
 
-updateEveningLight(Number(eveningTime.value));
+updateExhibitionTime(Number(eveningTime.value));
 setView('audience', true);
 resize();
+loadWeatherOutlook();
 requestAnimationFrame(animate);
