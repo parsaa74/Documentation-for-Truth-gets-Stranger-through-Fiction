@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Interactive projection-mapping previsualization for the commentator tower at Galopprennbahn Bremen.">
-  <title>Commentator Tower — Projection Previsualization</title>
-  <link rel="stylesheet" href="styles.css?v=weather-outlook-6">
+  <meta name="description" content="Untitled — an interactive projection-mapping study for the commentator tower at Galopprennbahn Bremen.">
+  <title>Untitled</title>
+  <link rel="stylesheet" href="styles.css?v=readable-ui-8">
 </head>
 <body>
   <main>
@@ -41,7 +41,8 @@
       <div class="pov-hud" id="povHud" aria-live="polite">
         <div class="crosshair" aria-hidden="true"><i></i><i></i></div>
         <div class="pov-status"><span id="povLockState">w/s to move · click to look</span><b id="povSpeed">Standing · 0.0 m/s</b></div>
-        <div class="pov-help">w/s forward/back · a/d strafe · shift run · mouse look · esc release</div>
+        <div class="door-prompt" id="doorPrompt">E · open door</div>
+        <div class="pov-help">w/s forward/back · a/d strafe · shift sprint · space jump · e use door · mouse look · esc release</div>
       </div>
     </section>
   </main>
@@ -49,6 +50,6 @@
   <script type="importmap">
     {"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/"}}
   </script>
-  <script type="module" src="app.js?v=weather-outlook-6"></script>
+  <script type="module" src="app.js?v=disable-sprint-postfx-34"></script>
 </body>
 </html>

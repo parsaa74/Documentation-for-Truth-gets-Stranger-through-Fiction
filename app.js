@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+import { WebGLPathTracer } from './vendor/three-gpu-pathtracer.js';
 
 const canvas = document.querySelector('#scene');
 const motionMeter = document.querySelector('#motionMeter');
@@ -14,6 +15,7 @@ const weatherMetrics = document.querySelector('#weatherMetrics');
 const povHud = document.querySelector('#povHud');
 const povLockState = document.querySelector('#povLockState');
 const povSpeed = document.querySelector('#povSpeed');
+const doorPrompt = document.querySelector('#doorPrompt');
 const loading = document.querySelector('#sceneLoading');
 const duration = 54;
 const EXHIBITION_START_LOCAL_MS = Date.UTC(2026, 8, 18, 0, 0);
@@ -34,6 +36,14 @@ let lastMotionEvent = 0;
 let lastTemporalJump = 0;
 let projectionVisibility = 0;
 let weatherTimeline = null;
+let windowWetness = 0;
+let glassPathTracer = null;
+let glassPathScene = null;
+let glassPathEnvironment = null;
+let glassPathMaterials = [];
+let glassCameraChangedAt = performance.now();
+const glassCameraMatrix = new THREE.Matrix4();
+const glassProjectionMatrix = new THREE.Matrix4();
 let trackSurfaceMaterial = null;
 let pointerSample = null;
 let povYaw = 0;
@@ -42,24 +52,33 @@ let povViewYaw = 0;
 let povViewPitch = 0;
 let povStride = 0;
 let povBobAmount = 0;
+let povJumpOffset = 0;
+let povJumpVelocity = 0;
+let povGrounded = true;
+let povMotionBlur = 0;
+let motionHistoryValid = false;
+const povBlurDirection = new THREE.Vector2();
 const povLocalPosition = new THREE.Vector3();
 const povWorldPosition = new THREE.Vector3();
 const povRenderedPosition = new THREE.Vector3();
 const povVelocity = new THREE.Vector2();
+const povDesiredVelocity = new THREE.Vector2();
 const povForward = new THREE.Vector2();
 const povRight = new THREE.Vector2();
 const povUpAxis = new THREE.Vector3(0, 1, 0);
 const movementKeys = new Set();
+const rearDoors = [];
 const reduceCameraMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const POV_WALK_SPEED = 1.65;
-const POV_RUN_SPEED = 4.8;
+const POV_RUN_SPEED = 12.5;
+const POV_JUMP_GRAVITY = 13.5;
 const WEATHER_FALLBACK = {
   temperature_2m: 16.4, relative_humidity_2m: 63, precipitation: .1,
   cloud_cover: 100, wind_speed_10m: 13.8, wind_direction_10m: 303, weather_code: 51
 };
 let currentWeather = { ...WEATHER_FALLBACK };
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
 renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -80,6 +99,68 @@ controls.minDistance = 8;
 controls.maxDistance = 950;
 controls.maxPolarAngle = Math.PI * 0.495;
 controls.target.set(-197, 7, 103);
+
+// Walk-mode speed blur is rendered as a quarter/half-frame temporal-radial
+// post effect. UI remains crisp because only the WebGL scene is processed.
+let motionCurrentTarget = null;
+let motionHistoryTarget = null;
+const MOTION_RENDER_SCALE = .65;
+const motionPostScene = new THREE.Scene();
+const motionPostCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const motionBlurMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    currentFrame: { value: null },
+    previousFrame: { value: null },
+    blurStrength: { value: 0 },
+    screenDirection: { value: povBlurDirection }
+  },
+  vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
+  fragmentShader: `
+uniform sampler2D currentFrame;
+uniform sampler2D previousFrame;
+uniform float blurStrength;
+uniform vec2 screenDirection;
+varying vec2 vUv;
+void main() {
+  vec3 sharp = texture2D(currentFrame, vUv).rgb;
+  vec2 radial = vUv - 0.5;
+  vec3 streaked = sharp * 0.16;
+  for (int i = 1; i <= 8; i++) {
+    float t = float(i) / 8.0;
+    vec2 zoomOffset = radial * blurStrength * 0.072 * t;
+    vec2 travelOffset = screenDirection * blurStrength * 0.026 * t;
+    streaked += texture2D(currentFrame, clamp(vUv - zoomOffset - travelOffset, 0.0, 1.0)).rgb * 0.065;
+    streaked += texture2D(previousFrame, clamp(vUv - zoomOffset * 1.35 - travelOffset * 1.8, 0.0, 1.0)).rgb * 0.04;
+  }
+  // Slight wavelength separation at full sprint strengthens the lens-like
+  // radial streak without blurring the HTML controls and interaction prompt.
+  vec2 chromaOffset = radial * blurStrength * 0.009;
+  streaked.r = mix(streaked.r, texture2D(currentFrame, clamp(vUv - chromaOffset, 0.0, 1.0)).r, blurStrength * 0.32);
+  streaked.b = mix(streaked.b, texture2D(currentFrame, clamp(vUv + chromaOffset, 0.0, 1.0)).b, blurStrength * 0.32);
+  vec3 color = mix(sharp, streaked, smoothstep(0.0, 1.0, blurStrength));
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+const motionCopyMaterial = new THREE.ShaderMaterial({
+  uniforms: { map: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
+  fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){gl_FragColor=texture2D(map,vUv);}',
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false
+});
+const motionPostQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), motionBlurMaterial);
+const motionCopyQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), motionCopyMaterial);
+motionPostScene.add(motionPostQuad);
+const motionCopyScene = new THREE.Scene();
+motionCopyScene.add(motionCopyQuad);
+// Precompile so engaging sprint does not hitch on the first blurred frame.
+renderer.compile(motionPostScene, motionPostCamera);
+renderer.compile(motionCopyScene, motionPostCamera);
 
 // Lighting is driven by a real solar calculation throughout the exhibition,
 // Friday 18 September through Thursday 24 September 2026.
@@ -103,6 +184,17 @@ const skyUniforms = {
   cloudOpacity: { value: 0 },
   weatherTime: { value: 0 },
   cloudWind: { value: new THREE.Vector2(.2, .1) }
+};
+// The outer glazing shader shares the calculated sky and solar state so its
+// Fresnel reflection changes with viewing angle, time of day and rain.
+const windowReflectionUniforms = {
+  skyTop: skyUniforms.topColor,
+  skyHorizon: skyUniforms.horizonColor,
+  sunColor: { value: sun.color },
+  sunDirection: { value: new THREE.Vector3(0, 1, 0) },
+  daylight: { value: 0 },
+  wetness: { value: 0 },
+  time: { value: 0 }
 };
 const sky = new THREE.Mesh(
   new THREE.SphereGeometry(1500, 48, 24),
@@ -158,6 +250,14 @@ const imageryTowerPosition = geoToWorld(8.89055, 53.07258);
 // Official LoD2 center is 9.328 m east and 10.138 m south of the earlier aerial estimate.
 const towerPosition = imageryTowerPosition.clone().add(new THREE.Vector3(9.328, 0, 10.138));
 const towerRotation = THREE.MathUtils.degToRad(-21.95);
+// The racecourse is not parallel to the grandstand. Measurements against the
+// DOP10 inset put its visible white rails about 24–48 m northeast of the tower,
+// on a 10.3° east-southeast heading.
+const trackRotation = THREE.MathUtils.degToRad(-10.3);
+const TRACK_NEAR_Z = -24;
+const TRACK_FAR_Z = -48;
+const TRACK_CENTER_Z = (TRACK_NEAR_Z + TRACK_FAR_Z) * .5;
+const TRACK_WIDTH = TRACK_NEAR_Z - TRACK_FAR_Z;
 const towerUtmOrigin = new THREE.Vector3(492676.423, 4.947, 5880339.965);
 const officialContextRadius = 250;
 
@@ -254,6 +354,8 @@ function updateWeatherScene(weather, daylight) {
   const humidity = THREE.MathUtils.clamp(weather.relative_humidity_2m / 100, 0, 1);
   const rainStrength = THREE.MathUtils.smoothstep(weather.precipitation, .03, 3.5);
   const wetness = THREE.MathUtils.clamp(rainStrength * .8 + THREE.MathUtils.smoothstep(humidity, .78, 1) * .28, 0, 1);
+  windowWetness = wetness;
+  windowReflectionUniforms.wetness.value = wetness;
 
   skyUniforms.cloudCover.value = cloud;
   skyUniforms.cloudOpacity.value = THREE.MathUtils.smoothstep(cloud, .08, .92);
@@ -318,11 +420,13 @@ function updateExhibitionTime(totalMinutes) {
   const altitude = THREE.MathUtils.degToRad(solar.altitude);
   const azimuth = THREE.MathUtils.degToRad(solar.azimuth);
   const direction = new THREE.Vector3(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
+  windowReflectionUniforms.sunDirection.value.copy(direction);
   sun.position.copy(towerPosition).addScaledVector(direction, 600);
   sun.target.position.copy(towerPosition).setY(4);
   sun.target.updateMatrixWorld();
 
   const daylight = THREE.MathUtils.smoothstep(solar.altitude, -6, 6);
+  windowReflectionUniforms.daylight.value = daylight;
   const direct = THREE.MathUtils.smoothstep(solar.altitude, -.8, 5);
   const nearHorizon = 1 - THREE.MathUtils.smoothstep(Math.abs(solar.altitude), 1.5, 16);
   const twilightGate = THREE.MathUtils.smoothstep(solar.altitude, -8, 0);
@@ -340,6 +444,7 @@ function updateExhibitionTime(totalMinutes) {
   stars.material.opacity = THREE.MathUtils.smoothstep(-solar.altitude, 1, 7) * .55;
   updateWeatherScene(weatherAtMinute(boundedMinutes), daylight);
   updateProjectionVisibility(solar.altitude);
+  updateGlassPathEnvironment();
 
   const hours = localDate.getUTCHours();
   const minutes = localDate.getUTCMinutes();
@@ -544,12 +649,241 @@ scene.add(tower);
 const concrete = mat(0xd8d8d1);
 const concreteDark = mat(0x9da19c);
 const steel = mat(0x414944, { metalness: 0.52, roughness: 0.34 });
-const glass = new THREE.MeshPhysicalMaterial({ color: 0x091715, metalness: 0.05, roughness: 0.18, transmission: 0.08, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
+const glass = new THREE.MeshPhysicalMaterial({
+  color: 0x9bb8b4, metalness: 0, roughness: .1, transmission: .86,
+  thickness: .008, ior: 1.5, attenuationColor: new THREE.Color(0x6f9690),
+  attenuationDistance: 1.4, specularIntensity: 1, specularColor: new THREE.Color(0xe9ffff),
+  opacity: 1, side: THREE.DoubleSide, depthWrite: false
+});
+
+// LoD2 supplies authoritative massing but no openings. These restrained window
+// runs are aligned to the named OSM footprints and the track-facing façades
+// visible in aerial-02/04, restoring scale without inventing interior geometry.
+const venueFacadeDetails = new THREE.Group();
+venueFacadeDetails.name = 'Photo-aligned hotel and grandstand glazing';
+scene.add(venueFacadeDetails);
+const venueGlass = new THREE.MeshPhysicalMaterial({ color: 0x162326, emissive: 0x0b1112, emissiveIntensity: .12, roughness: .28, metalness: .08, transmission: .03, transparent: true, opacity: .84 });
+function addWindowRun(start, end, rows, columns, windowHeight) {
+  const dx = end.x - start.x, dz = end.y - start.y;
+  const length = Math.hypot(dx, dz);
+  const angle = -Math.atan2(dz, dx);
+  const normalX = dz / length, normalZ = -dx / length;
+  const geometry = new THREE.BoxGeometry(length / columns * .62, windowHeight, .075);
+  const windows = new THREE.InstancedMesh(geometry, venueGlass, rows.length * columns);
+  const dummy = new THREE.Object3D();
+  let index = 0;
+  for (const y of rows) {
+    for (let column = 0; column < columns; column++) {
+      const t = (column + .5) / columns;
+      dummy.position.set(
+        THREE.MathUtils.lerp(start.x, end.x, t) + normalX * .1,
+        y,
+        THREE.MathUtils.lerp(start.y, end.y, t) + normalZ * .1
+      );
+      dummy.rotation.set(0, angle, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      windows.setMatrixAt(index++, dummy.matrix);
+    }
+  }
+  windows.instanceMatrix.needsUpdate = true;
+  windows.receiveShadow = true;
+  venueFacadeDetails.add(windows);
+}
+// The hotel frontage steps in plan and section, so each run follows an actual
+// long LoD2 wall rather than flattening the complex into one invented plane.
+addWindowRun(new THREE.Vector2(-273.528, 68.486), new THREE.Vector2(-238.501, 82.325), [1.5, 4.45], 14, 1.15);
+addWindowRun(new THREE.Vector2(-277.898, 79.521), new THREE.Vector2(-215.993, 104.353), [8.1, 10.8, 13.5], 25, 1.15);
+addWindowRun(new THREE.Vector2(-205.072, 99.972), new THREE.Vector2(-190.951, 105.55), [1.5, 4.35], 6, 1.15);
+addWindowRun(new THREE.Vector2(-183.109, 113.121), new THREE.Vector2(-128.959, 134.464), [3.05, 5.55], 24, 1.2);
 
 const towerWidth = 6.5;
 const towerDepth = 4.6;
 const towerHeight = 13.127;
 const windowRows = [5.8, 8.65, 11.65];
+
+// HfK's public loan list only says “Acer 6517”. H6517ST is the provisional
+// exact variant because its 0.50:1 lens is the only member of that family that
+// can cover the measured 5.97 m bands within the tower's ~4.5 m shell depth.
+// Confirm the suffix on the loan unit before production.
+const PROJECTOR_PROFILE = {
+  model: 'Acer H6517ST (provisional HfK loan profile)',
+  ansiLumens: 3000,
+  nativeAspect: 16 / 9,
+  throwRatio: .5,
+  contrast: 10000,
+  agedLampFactor: .78,
+  illuminationUniformity: .85,
+  filmEfficiency: .42,
+  filmReflectance: .18,
+  glassTransmission: .82,
+  screenGain: .9
+};
+function calibratedFloorSpec(spec) {
+  const fullFrameHeight = spec.width / PROJECTOR_PROFILE.nativeAspect;
+  const fullFrameArea = spec.width * fullFrameHeight;
+  const deliveredLumens = PROJECTOR_PROFILE.ansiLumens * PROJECTOR_PROFILE.agedLampFactor *
+    PROJECTOR_PROFILE.illuminationUniformity * PROJECTOR_PROFILE.filmEfficiency *
+    PROJECTOR_PROFILE.glassTransmission;
+  return {
+    ...spec,
+    fullFrameHeight,
+    throwDistance: spec.width * PROJECTOR_PROFILE.throwRatio,
+    screenLuminance: deliveredLumens * PROJECTOR_PROFILE.screenGain / (Math.PI * fullFrameArea)
+  };
+}
+// Perspective measurements from commentator-tower-ground-reference.png, scaled
+// by the official 6.526 m façade width. Accuracy is approximately ±0.15 m.
+const floorSpecs = [
+  { width: 5.97, height: 1.14, x: 0, y: windowRows[0] },
+  { width: 5.97, height: 1.18, x: 0, y: windowRows[1] },
+  // Local -X appears on the right when the track-facing façade is viewed.
+  { width: 2.63, height: 1.40, x: -1.40, y: windowRows[2] }
+].map(calibratedFloorSpec);
+
+const REAR_STAIR_CENTER = new THREE.Vector2(1.82, 3.48);
+const REAR_STAIR_LEVELS = [.18, 4.27, 7.14, 10.08, 12.72];
+const TOWER_STORY_FLOORS = [4.34, 7.22, 10.16];
+const REAR_STAIR_INNER_RADIUS = .14;
+const REAR_STAIR_OUTER_RADIUS = 1.18;
+const REAR_STAIR_START_ANGLE = -Math.PI * .5;
+const shellApertureMaterial = new THREE.MeshBasicMaterial({
+  colorWrite: false,
+  depthWrite: false,
+  depthTest: false,
+  side: THREE.DoubleSide,
+  stencilWrite: true,
+  stencilRef: 1,
+  stencilFunc: THREE.AlwaysStencilFunc,
+  stencilFail: THREE.KeepStencilOp,
+  stencilZFail: THREE.KeepStencilOp,
+  stencilZPass: THREE.ReplaceStencilOp
+});
+
+// External galvanized spiral stair on the rear (+Z) elevation. Every flight
+// makes one complete turn between structural levels, so each tread sequence
+// arrives exactly at its landing and rear access door.
+function makeRearSpiralStair() {
+  const stair = new THREE.Group();
+  stair.name = 'Rear spiral staircase and operable access doors';
+  const center = new THREE.Vector3(REAR_STAIR_CENTER.x, 0, REAR_STAIR_CENTER.y);
+  const topY = REAR_STAIR_LEVELS.at(-1);
+  const outerRadius = REAR_STAIR_OUTER_RADIUS;
+  const innerRadius = REAR_STAIR_INNER_RADIUS;
+  const treadCenterRadius = (outerRadius + innerRadius) * .5;
+  const treadLength = outerRadius - innerRadius;
+  const stairSteel = mat(0x747d79, { metalness: .68, roughness: .42 });
+  const stairDarkSteel = mat(0x38413e, { metalness: .74, roughness: .36 });
+  const landingMaterial = mat(0x69736f, { metalness: .58, roughness: .5 });
+  const rearDoorGlass = new THREE.MeshPhysicalMaterial({
+    color: 0xe8f2ef, roughness: .07, transmission: .94, thickness: .01,
+    ior: 1.5, transparent: true, opacity: .2, depthWrite: false
+  });
+  const railPoints = [];
+  const outerStringerPoints = [];
+  const innerStringerPoints = [];
+  const treadSamples = [];
+
+  // Variable step counts maintain a near-constant riser while preserving one
+  // full turn per floor despite the unequal floor-to-floor dimensions.
+  for (let segment = 0; segment < REAR_STAIR_LEVELS.length - 1; segment++) {
+    const fromY = REAR_STAIR_LEVELS[segment];
+    const toY = REAR_STAIR_LEVELS[segment + 1];
+    const segmentSteps = Math.max(12, Math.round((toY - fromY) / .17));
+    for (let step = 0; step < segmentSteps; step++) {
+      const progress = step / segmentSteps;
+      treadSamples.push({
+        y: THREE.MathUtils.lerp(fromY, toY, progress),
+        angle: REAR_STAIR_START_ANGLE + (segment + progress) * Math.PI * 2
+      });
+    }
+  }
+  treadSamples.push({
+    y: topY,
+    angle: REAR_STAIR_START_ANGLE + (REAR_STAIR_LEVELS.length - 1) * Math.PI * 2
+  });
+
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, topY + .25, 14), stairDarkSteel);
+  post.position.set(center.x, (topY + .25) * .5, center.z);
+  post.castShadow = true; post.receiveShadow = true;
+  stair.add(post);
+
+  treadSamples.forEach(({ y, angle }, index) => {
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const tread = box(
+      stair,
+      [treadLength, .065, .34],
+      [center.x + cos * treadCenterRadius, y, center.z + sin * treadCenterRadius],
+      stairSteel,
+      [0, -angle, 0]
+    );
+    tread.name = `Spiral tread ${index + 1}`;
+    railPoints.push(new THREE.Vector3(center.x + cos * outerRadius, y + .96, center.z + sin * outerRadius));
+    outerStringerPoints.push(new THREE.Vector3(center.x + cos * (outerRadius - .08), y - .1, center.z + sin * (outerRadius - .08)));
+    innerStringerPoints.push(new THREE.Vector3(center.x + cos * (innerRadius + .08), y - .09, center.z + sin * (innerRadius + .08)));
+    if (index % 3 === 0) {
+      const baluster = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, .96, 8), stairDarkSteel);
+      baluster.position.set(center.x + cos * outerRadius, y + .48, center.z + sin * outerRadius);
+      baluster.castShadow = true;
+      stair.add(baluster);
+    }
+  });
+
+  function addHelix(points, radius, material) {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, points.length * 3, radius, 7, false), material);
+    tube.castShadow = true; tube.receiveShadow = true;
+    stair.add(tube);
+  }
+  addHelix(railPoints, .038, stairDarkSteel);
+  addHelix(outerStringerPoints, .045, stairDarkSteel);
+  addHelix(innerStringerPoints, .035, stairDarkSteel);
+
+  REAR_STAIR_LEVELS.forEach((level, index) => {
+    box(stair, [2.18, .11, .8], [center.x, level, 2.72], landingMaterial);
+    if (index > 0 && index < REAR_STAIR_LEVELS.length - 1) {
+      const doorwayBottom = level + .055;
+      const aperture = new THREE.Mesh(new THREE.PlaneGeometry(1.04, 1.96), shellApertureMaterial);
+      aperture.position.set(center.x, doorwayBottom + .98, 2.325);
+      aperture.renderOrder = -100;
+      stair.add(aperture);
+
+      // Static frame remains in the façade while the glazed leaf rotates about
+      // its left hinge and swings outward over the landing.
+      for (const frameX of [center.x - .55, center.x + .55]) {
+        box(stair, [.065, 2.02, .09], [frameX, doorwayBottom + 1.01, 2.34], stairDarkSteel);
+      }
+      box(stair, [1.16, .065, .09], [center.x, doorwayBottom + 2.02, 2.34], stairDarkSteel);
+
+      const door = new THREE.Group();
+      door.name = `Operable rear door floor ${index}`;
+      door.position.set(center.x - .51, doorwayBottom, 2.37);
+      box(door, [.065, 1.94, .065], [.032, .97, 0], stairDarkSteel);
+      box(door, [.065, 1.94, .065], [.988, .97, 0], stairDarkSteel);
+      box(door, [1.02, .065, .065], [.51, 1.907, 0], stairDarkSteel);
+      box(door, [1.02, .065, .065], [.51, .033, 0], stairDarkSteel);
+      box(door, [1.02, .09, .065], [.51, .67, 0], stairDarkSteel);
+      box(door, [.89, .56, .045], [.51, .34, 0], stairSteel);
+      box(door, [.86, 1.12, .035], [.51, 1.27, 0], rearDoorGlass);
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(.045, 10, 8), stairDarkSteel);
+      handle.position.set(.88, .92, .075);
+      door.add(handle);
+      stair.add(door);
+      rearDoors.push({ group: door, level: doorwayBottom, centerX: center.x, open: false, targetAngle: 0 });
+    }
+  });
+
+  for (const x of [center.x - .96, center.x + .96]) {
+    const support = new THREE.Mesh(new THREE.CylinderGeometry(.045, .055, topY, 10), stairDarkSteel);
+    support.position.set(x, topY * .5, 2.72);
+    support.castShadow = true;
+    stair.add(support);
+  }
+
+  tower.add(stair);
+  return stair;
+}
+const rearSpiralStair = makeRearSpiralStair();
 const manualShell = new THREE.Group();
 tower.add(manualShell);
 // Solid rear and side shell used only for the explanatory interior cutaway.
@@ -577,7 +911,21 @@ new GLTFLoader().load('assets/models/commentator-tower-lod2.glb', gltf => {
   officialShell.name = 'Official Bremen LoD2 commentator tower';
   officialShell.position.copy(towerPosition);
   officialShell.traverse(object => {
-    if (object.isMesh) { object.castShadow = true; object.receiveShadow = true; }
+    if (!object.isMesh) return;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    // The LoD2 mesh has no modeled openings. Window masks write stencil 1;
+    // rejecting those pixels on the shell creates real apertures through which
+    // the room geometry can be seen.
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach(material => {
+      material.stencilWrite = true;
+      material.stencilRef = 1;
+      material.stencilFunc = THREE.NotEqualStencilFunc;
+      material.stencilFail = THREE.KeepStencilOp;
+      material.stencilZFail = THREE.KeepStencilOp;
+      material.stencilZPass = THREE.KeepStencilOp;
+    });
   });
   officialShell.visible = currentView !== 'projector';
   manualShell.visible = currentView === 'projector';
@@ -588,22 +936,167 @@ new GLTFLoader().load('assets/models/commentator-tower-lod2.glb', gltf => {
 // balcony/parapet bands, panoramic glazing and the asymmetric top window.
 const facadeDetails = new THREE.Group();
 tower.add(facadeDetails);
-const darkGlass = new THREE.MeshPhysicalMaterial({ color: 0x071211, roughness: .16, transmission: .08, transparent: true, opacity: .94, side: THREE.DoubleSide });
+// Physical pane under the projection film. Three.js recommends transmission,
+// IOR and thickness rather than lowering opacity for glass, preserving the
+// strong grazing-angle reflection of a highly transmissive surface.
+const darkGlass = new THREE.MeshPhysicalMaterial({
+  color: 0xf1f8f6, metalness: 0, roughness: .045, transmission: .98,
+  thickness: .012, ior: 1.52, attenuationColor: new THREE.Color(0xe7f3ef),
+  attenuationDistance: 20, specularIntensity: 1, specularColor: new THREE.Color(0xf4ffff),
+  transparent: true, opacity: .1, side: THREE.DoubleSide, depthWrite: false
+});
 function facadePlane(width, height, x, y, material, z = -2.37) {
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
   pane.position.set(x, y, z); pane.rotation.y = Math.PI; facadeDetails.add(pane); return pane;
 }
+
+// A lightweight outer coating supplies the view-dependent sky/sun reflection
+// that screen-space transmission alone cannot show against the dark interior.
+// Fine streaks become more visible in rain without obscuring the projected film.
+const glassReflectionMaterial = new THREE.ShaderMaterial({
+  uniforms: windowReflectionUniforms,
+  vertexShader: `
+varying vec2 vGlassUv;
+varying vec3 vGlassWorldPosition;
+varying vec3 vGlassWorldNormal;
+void main() {
+  vGlassUv = uv;
+  vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+  vGlassWorldPosition = worldPosition.xyz;
+  vGlassWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * worldPosition;
+}`,
+  fragmentShader: `
+uniform vec3 skyTop;
+uniform vec3 skyHorizon;
+uniform vec3 sunColor;
+uniform vec3 sunDirection;
+uniform float daylight;
+uniform float wetness;
+uniform float time;
+varying vec2 vGlassUv;
+varying vec3 vGlassWorldPosition;
+varying vec3 vGlassWorldNormal;
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vec3 viewDirection = normalize(cameraPosition - vGlassWorldPosition);
+  vec3 glassNormal = normalize(vGlassWorldNormal);
+  if (!gl_FrontFacing) glassNormal *= -1.0;
+  float facing = abs(dot(glassNormal, viewDirection));
+  float fresnel = 0.035 + 0.34 * pow(1.0 - facing, 5.0);
+  vec3 reflectedDirection = reflect(-viewDirection, glassNormal);
+  float skyAmount = smoothstep(-0.12, 0.62, reflectedDirection.y);
+  vec3 reflection = mix(skyHorizon, skyTop, skyAmount);
+  reflection *= mix(0.82, 1.08, smoothstep(0.04, 0.96, vGlassUv.y));
+  float sunGlint = pow(max(dot(reflectedDirection, normalize(sunDirection)), 0.0), 180.0);
+  float narrowStreak = smoothstep(0.975, 1.0, sin(vGlassUv.x * 115.0 + hash21(vec2(floor(vGlassUv.x * 34.0), 2.0)) * 6.2831) * 0.5 + 0.5);
+  float settling = hash21(floor(vGlassUv * vec2(90.0, 28.0)));
+  float rainTrace = narrowStreak * smoothstep(0.67, 1.0, settling) * wetness;
+  float coatingVariation = mix(0.92, 1.08, hash21(floor(vGlassUv * vec2(180.0, 48.0)) + floor(time * 0.15)));
+  float baseReflection = mix(0.018, 0.06, daylight);
+  float alpha = (baseReflection + fresnel * mix(0.45, 0.9, daylight) + sunGlint * 0.7 + rainTrace * 0.11) * coatingVariation;
+  gl_FragColor = vec4(reflection + sunColor * sunGlint * 1.6 + vec3(rainTrace * 0.12), clamp(alpha, 0.0, 0.72));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  toneMapped: true
+});
+
 // Three window bands visible in the supplied track-side photograph.
-facadePlane(5.75, 1.5, 0, windowRows[0], darkGlass);
-facadePlane(5.75, 1.55, 0, windowRows[1], darkGlass);
-facadePlane(2.75, 1.22, 1.25, windowRows[2], darkGlass);
+const towerWindowPanes = floorSpecs.map(spec =>
+  // The physical pane is the outermost layer; diffusion film sits just inside.
+  facadePlane(spec.width, spec.height, spec.x, spec.y, darkGlass, -2.47)
+);
+towerWindowPanes.forEach(pane => { pane.renderOrder = 1; });
+
+// The official LoD2 shell contains no window holes. Invisible front-facing
+// stencil masks cut only its window pixels, revealing the integrated rooms.
+const windowApertures = floorSpecs.map(spec => {
+  const aperture = facadePlane(spec.width - .06, spec.height - .05, spec.x, spec.y, shellApertureMaterial, -2.43);
+  aperture.renderOrder = -100;
+  return aperture;
+});
+
+const roomWall = mat(0x343b38, { roughness: .94, metalness: 0 });
+const roomFloor = mat(0x222927, { roughness: .82, metalness: .04 });
+const roomFurniture = mat(0x171d1b, { roughness: .62, metalness: .18 });
+const monitorGlass = new THREE.MeshStandardMaterial({
+  color: 0x182724, emissive: 0x6ba993, emissiveIntensity: .55, roughness: .24, metalness: .08
+});
+const ceilingLightMaterial = new THREE.MeshStandardMaterial({
+  color: 0xe5e1d3, emissive: 0xfff1cf, emissiveIntensity: 1.3, roughness: .7
+});
+function makeIntegratedTowerInterior() {
+  const interior = new THREE.Group();
+  interior.name = 'Integrated commentator tower interior';
+
+  // One continuous interior envelope follows the tower shell. Floor slabs use
+  // the same elevations as the exterior balcony bands, rather than wrapping a
+  // separate little box around every window opening.
+  const width = 5.94;
+  // Keep every structural surface behind the real façade plane. The previous
+  // front edge protruded through the shell and read as boxes on the elevation.
+  const frontZ = -2.08;
+  const backZ = 2.08;
+  const depth = backZ - frontZ;
+  const centerZ = (frontZ + backZ) * .5;
+  const slabLevels = [4.27, 7.14, 10.08, 12.78];
+  const storyFloors = TOWER_STORY_FLOORS;
+  const storyCeilings = [7.05, 9.99, 12.69];
+  const envelopeBottom = slabLevels[0];
+  const envelopeTop = slabLevels[3];
+  const envelopeHeight = envelopeTop - envelopeBottom;
+
+  box(interior, [.08, envelopeHeight, depth], [-width * .5, (envelopeBottom + envelopeTop) * .5, centerZ], roomWall);
+  box(interior, [.08, envelopeHeight, depth], [width * .5, (envelopeBottom + envelopeTop) * .5, centerZ], roomWall);
+  // The official rear shell is the room's rear wall; omitting a duplicate here
+  // lets the stencil-cut stair doors open directly onto each floor.
+  slabLevels.forEach(level => box(interior, [width, .13, depth], [0, level, centerZ], roomFloor));
+
+  floorSpecs.forEach((spec, floor) => {
+    const floorY = storyFloors[floor];
+    const ceilingY = storyCeilings[floor];
+    const deskWidth = Math.min(spec.width * .7, floor === 2 ? 1.9 : 4.25);
+    const deskX = spec.x;
+
+    // Furniture is placed at normal room heights measured from the shared
+    // structural slab, so it no longer floats relative to the façade opening.
+    box(interior, [deskWidth, .08, .64], [deskX, floorY + .74, -.28], roomFurniture);
+    for (const legX of [deskX - deskWidth * .43, deskX + deskWidth * .43]) {
+      box(interior, [.07, .72, .48], [legX, floorY + .36, -.28], roomFurniture);
+    }
+
+    const monitorCount = floor === 2 ? 2 : 4;
+    for (let i = 0; i < monitorCount; i++) {
+      const t = (i + .5) / monitorCount;
+      const monitorX = deskX - deskWidth * .5 + deskWidth * t;
+      box(interior, [.38, .28, .04], [monitorX, floorY + 1.12, -.23], monitorGlass);
+      box(interior, [.035, .2, .035], [monitorX, floorY + .91, -.17], roomFurniture);
+    }
+
+    // Rear console and ceiling strip reinforce the full room depth while
+    // remaining subordinate to the projected image.
+    box(interior, [Math.min(width * .38, deskWidth), .07, .5], [deskX * .35, floorY + .71, .64], roomFurniture);
+    box(interior, [Math.min(2.7, deskWidth * .75), .035, .13], [deskX, ceilingY - .06, -.35], ceilingLightMaterial);
+    const roomLight = new THREE.PointLight(0xffedc9, floor === 2 ? 1.15 : .82, 4.4, 2);
+    roomLight.position.set(deskX, ceilingY - .18, -.22);
+    interior.add(roomLight);
+  });
+
+  tower.add(interior);
+  return interior;
+}
+const visibleInterior = makeIntegratedTowerInterior();
 // Deep white bands and overhanging slabs.
 for (const y of [4.67, 7.55, 10.48]) box(facadeDetails, [6.48, .7, .4], [0, y, -2.22], concrete);
 for (const y of [4.25, 7.14, 10.08]) box(facadeDetails, [6.9, .15, 4.7], [0, y, 0], concreteDark);
 box(facadeDetails, [7.15, .46, 4.9], [0, 12.88, 0], concrete);
 // Mullions match the repeated narrow panes in the lower panoramic bands.
-for (const y of [windowRows[0], windowRows[1]]) for (const x of [-1.9, -.95, 0, .95, 1.9]) box(facadeDetails, [.055, 1.5, .07], [x, y, -2.48], steel);
-box(facadeDetails, [.06, 1.22, .07], [1.25, windowRows[2], -2.48], steel);
+for (const spec of floorSpecs.slice(0, 2)) for (const x of [-1.9, -.95, 0, .95, 1.9]) box(facadeDetails, [.055, spec.height, .07], [x, spec.y, -2.48], steel);
+box(facadeDetails, [.06, floorSpecs[2].height, .07], [floorSpecs[2].x, floorSpecs[2].y, -2.48], steel);
 // Dark arched opening at ground level; the LoD2 shell itself has no openings.
 const arch = new THREE.Shape();
 arch.moveTo(-2.7, 0); arch.lineTo(-2.7, 2.75); arch.bezierCurveTo(-1.7, 3.8, 1.7, 3.8, 2.7, 2.75); arch.lineTo(2.7, 0); arch.closePath();
@@ -613,23 +1106,127 @@ archMesh.position.set(0, .03, -2.4); facadeDetails.add(archMesh);
 // Three independent media players let movement fracture one moment across the
 // three occupied floors. Canvas textures stand in for the later TouchDesigner feeds.
 const horseVideoUrl = 'assets/video/muybridge-race-horse.webm';
-const floorSpecs = [
-  { width: 5.75, height: 1.5, x: 0, y: windowRows[0] },
-  { width: 5.75, height: 1.55, x: 0, y: windowRows[1] },
-  { width: 2.75, height: 1.22, x: 1.25, y: windowRows[2] }
-];
+
+// Rear-projection film scatters light rather than behaving like a television.
+// Keep Three.js's color-managed MeshBasicMaterial pipeline, then add a small
+// multi-tap diffusion halo, projector hotspot and view-angle falloff.
+function makeProjectionFilmMaterial(texture) {
+  const material = new THREE.MeshBasicMaterial({
+    map: texture, color: 0xf2eee3, transparent: true, opacity: .9, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, toneMapped: true
+  });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.projectionTexel = { value: new THREE.Vector2(1 / 1024, 1 / 256) };
+    shader.uniforms.projectionTime = { value: 0 };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vProjectionWorldPosition;
+varying vec3 vProjectionWorldNormal;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vProjectionWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
+vProjectionWorldNormal = normalize(mat3(modelMatrix) * normal);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform vec2 projectionTexel;
+uniform float projectionTime;
+varying vec3 vProjectionWorldPosition;
+varying vec3 vProjectionWorldNormal;
+float projectionHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`)
+      .replace('#include <map_fragment>', `
+#ifdef USE_MAP
+  vec2 blurStep = projectionTexel * vec2(7.0, 3.5);
+  vec4 projectedCenter = texture2D(map, vMapUv);
+  vec4 projectedScatter =
+    texture2D(map, vMapUv + vec2( blurStep.x, 0.0)) +
+    texture2D(map, vMapUv + vec2(-blurStep.x, 0.0)) +
+    texture2D(map, vMapUv + vec2(0.0,  blurStep.y)) +
+    texture2D(map, vMapUv + vec2(0.0, -blurStep.y)) +
+    texture2D(map, vMapUv + blurStep) +
+    texture2D(map, vMapUv - blurStep) +
+    texture2D(map, vMapUv + vec2(blurStep.x, -blurStep.y)) +
+    texture2D(map, vMapUv + vec2(-blurStep.x, blurStep.y));
+  projectedScatter *= 0.125;
+  float facing = abs(dot(normalize(vProjectionWorldNormal), normalize(cameraPosition - vProjectionWorldPosition)));
+  float viewingGain = mix(0.42, 1.0, pow(facing, 0.45));
+  vec2 panePosition = vMapUv * 2.0 - 1.0;
+  float projectorHotspot = 1.0 - 0.2 * clamp(dot(panePosition, panePosition), 0.0, 1.0);
+  float filmGrain = mix(0.975, 1.025, projectionHash(floor(gl_FragCoord.xy * 0.5) + floor(projectionTime * 8.0)));
+  // A grey rear-projection film has a soft modulation transfer function and a
+  // slightly green lamp/film transmission, not display-like perfect whites.
+  vec3 diffusedProjection = projectedCenter.rgb * 0.68 + projectedScatter.rgb * 0.3;
+  diffusedProjection *= vec3(1.0, 0.97, 0.9);
+  diffuseColor *= vec4(diffusedProjection * viewingGain * projectorHotspot * filmGrain, projectedCenter.a * viewingGain);
+#endif`);
+    material.userData.shader = shader;
+  };
+  material.customProgramCacheKey = () => 'rear-projection-diffusion-film-v2';
+  return material;
+}
+
+// A low-energy, expanded blur approximates the projector point-spread function
+// and light scattered by the film onto the reveal and mullion edges. This is
+// deliberately separate from the image surface so blacks stay black.
+function makeProjectionBloomMaterial(texture, spec) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      map: { value: texture },
+      sourceScale: { value: new THREE.Vector2(spec.width / (spec.width + .34), spec.height / (spec.height + .24)) },
+      bloomOpacity: { value: 0 }
+    },
+    vertexShader: 'varying vec2 vBloomUv; void main(){vBloomUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+    fragmentShader: `
+uniform sampler2D map;
+uniform vec2 sourceScale;
+uniform float bloomOpacity;
+varying vec2 vBloomUv;
+vec3 boundedSample(vec2 uv) {
+  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+  return texture2D(map, clamp(uv, 0.0, 1.0)).rgb * inside.x * inside.y;
+}
+void main() {
+  vec2 sourceUv = (vBloomUv - 0.5) / sourceScale + 0.5;
+  vec2 radius = vec2(0.026, 0.055);
+  vec3 glow = boundedSample(sourceUv) * 0.14;
+  glow += boundedSample(sourceUv + vec2( radius.x, 0.0)) * 0.11;
+  glow += boundedSample(sourceUv + vec2(-radius.x, 0.0)) * 0.11;
+  glow += boundedSample(sourceUv + vec2(0.0,  radius.y)) * 0.11;
+  glow += boundedSample(sourceUv + vec2(0.0, -radius.y)) * 0.11;
+  glow += boundedSample(sourceUv + radius) * 0.08;
+  glow += boundedSample(sourceUv - radius) * 0.08;
+  glow += boundedSample(sourceUv + vec2(radius.x, -radius.y)) * 0.08;
+  glow += boundedSample(sourceUv + vec2(-radius.x, radius.y)) * 0.08;
+  float luminance = dot(glow, vec3(0.2126, 0.7152, 0.0722));
+  float edgeFade = smoothstep(0.0, 0.16, vBloomUv.x) * smoothstep(0.0, 0.16, 1.0-vBloomUv.x) *
+    smoothstep(0.0, 0.2, vBloomUv.y) * smoothstep(0.0, 0.2, 1.0-vBloomUv.y);
+  gl_FragColor = vec4(glow * vec3(0.9, 0.96, 0.86) * 0.15, luminance * bloomOpacity * edgeFade);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: true
+  });
+}
+
 const projectionFloors = floorSpecs.map((spec, floor) => {
   const canvas = document.createElement('canvas');
   canvas.width = 1024; canvas.height = 256;
   const context = canvas.getContext('2d');
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const material = new THREE.MeshBasicMaterial({
-    map: texture, transparent: true, opacity: .9, blending: THREE.AdditiveBlending,
-    depthWrite: false, side: THREE.DoubleSide, toneMapped: false
-  });
+  const material = makeProjectionFilmMaterial(texture);
   const surface = facadePlane(spec.width, spec.height, spec.x, spec.y, material, -2.445);
   surface.renderOrder = 3;
+  const bloomMaterial = makeProjectionBloomMaterial(texture, spec);
+  const bloomSurface = facadePlane(spec.width + .34, spec.height + .24, spec.x, spec.y, bloomMaterial, -2.486);
+  bloomSurface.renderOrder = 2;
+  const reflectionSurface = facadePlane(spec.width, spec.height, spec.x, spec.y, glassReflectionMaterial, -2.492);
+  reflectionSurface.renderOrder = 4;
+  const spillLight = new THREE.PointLight(0xf3eee1, 0, 2.8, 2);
+  spillLight.position.set(spec.x, spec.y, -2.62);
+  tower.add(spillLight);
   const video = document.createElement('video');
   video.src = horseVideoUrl; video.loop = true; video.muted = true;
   video.playsInline = true; video.preload = 'auto';
@@ -639,8 +1236,173 @@ const projectionFloors = floorSpecs.map((spec, floor) => {
     video.pause();
   }, { once: true });
   video.load();
-  return { ...spec, floor, canvas, context, texture, material, surface, video, phase: floor * .11, hasFrame: false };
+  return { ...spec, floor, canvas, context, texture, material, surface, bloomMaterial, bloomSurface, reflectionSurface, spillLight, video, phase: floor * .11, hasFrame: false };
 });
+
+// three-gpu-pathtracer progressively resolves the outer glass reflection while
+// the camera is still. It traces only closed pane volumes into a transparent
+// target, then composites that target over the live raster scene. The video,
+// grass and weather therefore remain interactive and unsupported instancing or
+// custom shaders never enter the path-tracing BVH.
+function pathGlassSegments(spec, floor) {
+  const edge = .035;
+  const mullionWidth = .075;
+  const left = spec.x - spec.width * .5 + edge;
+  const right = spec.x + spec.width * .5 - edge;
+  const mullions = floor < 2 ? [-1.9, -.95, 0, .95, 1.9] : [spec.x];
+  const segments = [];
+  let from = left;
+  for (const mullion of mullions) {
+    const to = Math.max(from, mullion - mullionWidth * .5);
+    if (to - from > .04) segments.push({ x: (from + to) * .5, width: to - from });
+    from = Math.min(right, mullion + mullionWidth * .5);
+  }
+  if (right - from > .04) segments.push({ x: (from + right) * .5, width: right - from });
+  return segments;
+}
+
+function createGlassPathEnvironment() {
+  const width = 256, height = 128;
+  const texture = new THREE.DataTexture(new Float32Array(width * height * 4), width, height, THREE.RGBAFormat, THREE.FloatType);
+  texture.name = 'Path-traced Bremen sky reflection';
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  return texture;
+}
+
+function updateGlassPathEnvironment() {
+  if (!glassPathEnvironment) return;
+  const { data, width, height } = glassPathEnvironment.image;
+  const top = skyUniforms.topColor.value;
+  const horizon = skyUniforms.horizonColor.value;
+  const groundSky = skyUniforms.groundColor.value;
+  const cloudLight = skyUniforms.cloudColor.value;
+  const cloudShade = skyUniforms.cloudShadowColor.value;
+  const sunDirection = windowReflectionUniforms.sunDirection.value;
+  const cloudCover = skyUniforms.cloudCover.value;
+  const cloudOpacity = skyUniforms.cloudOpacity.value;
+  const sunStrength = sun.intensity / 3.1;
+  const color = new THREE.Color();
+  const cloudColor = new THREE.Color();
+
+  for (let y = 0; y < height; y++) {
+    const v = (y + .5) / height;
+    const phi = (1 - v) * Math.PI;
+    const directionY = Math.cos(phi);
+    const sinPhi = Math.sin(phi);
+    for (let x = 0; x < width; x++) {
+      const u = (x + .5) / width;
+      const theta = (u - .5) * Math.PI * 2;
+      const directionX = sinPhi * Math.cos(theta);
+      const directionZ = sinPhi * Math.sin(theta);
+      if (directionY < 0) color.copy(groundSky);
+      else color.copy(horizon).lerp(top, THREE.MathUtils.smoothstep(directionY, 0, .68));
+
+      // Periodic low-frequency waves avoid a seam in the equirectangular map
+      // while producing broad, weather-dependent cloud banks in reflections.
+      const wave = .5 + .22 * Math.sin(theta * 3 + directionY * 8.7) +
+        .16 * Math.sin(theta * 7 - directionY * 13.1 + 1.7) +
+        .09 * Math.sin(theta * 13 + directionY * 23.3 + .4);
+      const cloudThreshold = THREE.MathUtils.lerp(.82, .28, cloudCover);
+      const cloudMask = THREE.MathUtils.smoothstep(wave, cloudThreshold, cloudThreshold + .18) *
+        THREE.MathUtils.smoothstep(directionY, -.02, .16) * cloudOpacity;
+      cloudColor.copy(cloudLight).lerp(cloudShade, THREE.MathUtils.smoothstep(wave, .48, .92) * .48 + cloudCover * .18);
+      color.lerp(cloudColor, THREE.MathUtils.clamp(cloudMask, 0, .94));
+
+      const sunDot = Math.max(0, directionX * sunDirection.x + directionY * sunDirection.y + directionZ * sunDirection.z);
+      const sunDisc = Math.pow(sunDot, 1800) * 18 * sunStrength;
+      const sunHalo = Math.pow(sunDot, 90) * 1.4 * sunStrength;
+      const offset = (y * width + x) * 4;
+      data[offset] = color.r + sun.color.r * (sunDisc + sunHalo);
+      data[offset + 1] = color.g + sun.color.g * (sunDisc + sunHalo);
+      data[offset + 2] = color.b + sun.color.b * (sunDisc + sunHalo);
+      data[offset + 3] = 1;
+    }
+  }
+  glassPathEnvironment.needsUpdate = true;
+  glassPathMaterials.forEach(material => {
+    material.roughness = THREE.MathUtils.lerp(.04, .11, windowWetness);
+  });
+  if (glassPathTracer) {
+    glassPathTracer.updateMaterials();
+    // Force a rebuild of the environment importance distribution after the
+    // DataTexture pixels change, while retaining the same allocated texture.
+    glassPathScene.environment = null;
+    glassPathTracer.updateEnvironment();
+    glassPathScene.environment = glassPathEnvironment;
+    glassPathTracer.updateEnvironment();
+  }
+}
+
+function initializeGlassPathTracer() {
+  if (!renderer.capabilities.isWebGL2) return;
+  try {
+    glassPathScene = new THREE.Scene();
+    glassPathEnvironment = createGlassPathEnvironment();
+    glassPathScene.environment = glassPathEnvironment;
+    glassPathScene.environmentIntensity = 1.05;
+    const pathTower = new THREE.Group();
+    pathTower.position.copy(towerPosition);
+    pathTower.rotation.y = towerRotation;
+    glassPathScene.add(pathTower);
+
+    floorSpecs.forEach((spec, floor) => {
+      pathGlassSegments(spec, floor).forEach(segment => {
+        // The repository's transmission preset is adapted to a 12 mm closed
+        // pane: dielectric IOR, full transmission and Beer-Lambert tinting.
+        const material = new THREE.MeshPhysicalMaterial({
+          color: 0xf4ffff,
+          metalness: 0,
+          roughness: .04,
+          transmission: 1,
+          thickness: .012,
+          ior: 1.52,
+          attenuationColor: new THREE.Color(0xc5e1dc),
+          attenuationDistance: 8,
+          specularIntensity: 1
+        });
+        glassPathMaterials.push(material);
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(segment.width, spec.height - .05, .012), material);
+        pane.position.set(segment.x, spec.y, -2.47);
+        pathTower.add(pane);
+      });
+    });
+
+    glassPathTracer = new WebGLPathTracer(renderer);
+    glassPathTracer.bounces = 3;
+    glassPathTracer.transmissiveBounces = 6;
+    glassPathTracer.filterGlossyFactor = .35;
+    glassPathTracer.multipleImportanceSampling = false;
+    // The transparent Fresnel result is stochastic. Trace a deliberately low-
+    // resolution reflection layer and hold the analytic fallback until enough
+    // samples exist, yielding a smooth result rather than isolated fireflies.
+    glassPathTracer.renderScale = window.matchMedia('(max-width: 650px)').matches ? .2 : .25;
+    glassPathTracer.tiles.set(2, 2);
+    glassPathTracer.minSamples = 24;
+    glassPathTracer.renderDelay = 70;
+    glassPathTracer.fadeDuration = 220;
+    glassPathTracer.rasterizeScene = false;
+    // WebGLPathTracer defaults to a no-blend fullscreen copy once its fade is
+    // complete. This target intentionally has a transparent background, so
+    // preserve normal alpha compositing at every accumulation stage.
+    glassPathTracer.renderToCanvasCallback = (target, pathRenderer, quad) => {
+      const autoClear = pathRenderer.autoClear;
+      pathRenderer.autoClear = false;
+      quad.material.blending = THREE.NormalBlending;
+      quad.render(pathRenderer);
+      pathRenderer.autoClear = autoClear;
+    };
+    glassPathTracer.setScene(glassPathScene, camera);
+    glassCameraMatrix.copy(camera.matrixWorld);
+    glassProjectionMatrix.copy(camera.projectionMatrix);
+    updateGlassPathEnvironment();
+  } catch (error) {
+    glassPathTracer = null;
+    console.warn('Progressive path-traced glass is unavailable; using the Fresnel glass fallback.', error);
+  }
+}
+initializeGlassPathTracer();
 
 const towerWire = new THREE.BoxHelper(tower, 0xff6345);
 towerWire.visible = false;
@@ -652,48 +1414,100 @@ scene.add(mappingGrid);
 
 // Each floor needs its own rear-projection rig. The three short beams terminate
 // on the inside face of their window bank and are exposed in the cutaway view.
+function projectionFrustumGeometry(width, height, length) {
+  const nearX = .025, nearZ = .014, farX = width * .5, farZ = height * .5;
+  const y0 = -length * .5, y1 = length * .5;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    -nearX, y0, -nearZ, nearX, y0, -nearZ, nearX, y0, nearZ, -nearX, y0, nearZ,
+    -farX, y1, -farZ, farX, y1, -farZ, farX, y1, farZ, -farX, y1, farZ
+  ], 3));
+  geometry.setIndex([
+    0, 1, 5, 0, 5, 4,
+    1, 2, 6, 1, 6, 5,
+    2, 3, 7, 2, 7, 6,
+    3, 0, 4, 3, 4, 7
+  ]);
+  geometry.computeVertexNormals();
+  return geometry;
+}
 function makeBeam(spec) {
-  const projectorLocal = new THREE.Vector3(spec.x, spec.y, 1.55);
   const targetLocal = new THREE.Vector3(spec.x, spec.y, -2.12);
+  const projectorLocal = new THREE.Vector3(spec.x, spec.y, targetLocal.z + spec.throwDistance);
   const direction = targetLocal.clone().sub(projectorLocal);
   const length = direction.length();
   const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(.08, spec.width * .53, length, 4, 1, true),
-    new THREE.MeshBasicMaterial({ color: 0xd7ff2f, transparent: true, opacity: 0.065, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
+    projectionFrustumGeometry(spec.width, spec.fullFrameHeight, length),
+    new THREE.MeshBasicMaterial({ color: 0xe6efff, transparent: true, opacity: 0.045, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })
   );
   beam.position.copy(projectorLocal).add(targetLocal).multiplyScalar(.5);
   beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
   beam.visible = false;
   tower.add(beam);
   const projector = new THREE.Group();
+  projector.name = PROJECTOR_PROFILE.model;
   projector.position.copy(projectorLocal);
-  box(projector, [1.05, .45, .75], [0, 0, 0], steel);
-  box(projector, [.26, .26, .18], [0, 0, -.46], new THREE.MeshBasicMaterial({ color: 0xd7ff2f }));
-  box(projector, [1.2, .1, .9], [0, -.3, .04], steel);
+  // Published H6517ST chassis: 314 × 93 × 223 mm.
+  box(projector, [.314, .093, .223], [0, 0, 0], steel);
+  box(projector, [.05, .05, .025], [0, 0, -.124], new THREE.MeshBasicMaterial({ color: 0xdbe9ff }));
+  box(projector, [.48, .035, .34], [0, -.075, .02], steel);
   tower.add(projector);
-  return { beam, projector, position: projectorLocal, target: targetLocal };
+  return { beam, projector, position: projectorLocal, target: targetLocal, spec };
 }
 const projectionRigs = floorSpecs.map(makeBeam);
 
+function estimatedAmbientLux(solarAltitude) {
+  // Approximate clear-sky horizontal illuminance through civil twilight. The
+  // exponential branch avoids the previous theatrical on/off dusk threshold.
+  const clearLux = solarAltitude >= 0
+    ? Math.min(100000, 400 * Math.exp(solarAltitude * .16))
+    : 400 * Math.pow(10, solarAltitude * .35);
+  const cloud = THREE.MathUtils.clamp(currentWeather.cloud_cover / 100, 0, 1);
+  const cloudFactor = solarAltitude > -6 ? 1 - cloud * .66 : 1;
+  return Math.max(.06 + cloud * .05, clearLux * cloudFactor);
+}
+
 function updateProjectionVisibility(solarAltitude) {
-  // Rear projection has finite contrast: direct/civil daylight overwhelms it.
-  // It begins to register after sunset and reaches full contrast near the end
-  // of civil twilight. The nonlinear response avoids a theatrical hard switch.
-  const twilight = THREE.MathUtils.smoothstep(-solarAltitude, -1.5, 5.5);
-  projectionVisibility = Math.pow(twilight, 1.35);
+  const ambientLux = estimatedAmbientLux(solarAltitude);
+  let visibilitySum = 0;
   projectionFloors.forEach(floor => {
-    floor.material.opacity = .9 * projectionVisibility;
-    floor.surface.visible = projectionVisibility > .008;
+    // Neutral-grey film reflects ambient light into the same viewing path as
+    // projected light. Contrast therefore rises continuously as outdoor lux
+    // falls, and the narrower top pane is brighter with the same 3000 lm unit.
+    const ambientLuminance = ambientLux * PROJECTOR_PROFILE.filmReflectance / Math.PI;
+    const signalContrast = floor.screenLuminance / (floor.screenLuminance + ambientLuminance);
+    const nightOutput = .58 + .42 * (1 - Math.exp(-floor.screenLuminance / 24));
+    floor.visibility = Math.pow(signalContrast, .86) * nightOutput;
+    floor.material.opacity = .94 * floor.visibility;
+    floor.surface.visible = floor.visibility > .004;
+    floor.bloomMaterial.uniforms.bloomOpacity.value = .22 * floor.visibility;
+    floor.bloomSurface.visible = floor.visibility > .025;
+    // Approximate outward spill from the luminous film onto nearby concrete.
+    // The smaller top frame has much higher cd/m² and therefore more spill.
+    floor.spillLight.intensity = floor.visibility * THREE.MathUtils.clamp(floor.screenLuminance * .02, .12, .8);
+    visibilitySum += floor.visibility;
   });
-  projectionRigs.forEach(rig => {
-    rig.beam.visible = (currentView === 'projector' || showGrid) && projectionVisibility > .008;
-    rig.beam.material.opacity = .065 * projectionVisibility;
+  projectionVisibility = visibilitySum / projectionFloors.length;
+  projectionRigs.forEach((rig, index) => {
+    const floorVisibility = projectionFloors[index].visibility;
+    rig.beam.visible = (currentView === 'projector' || showGrid) && floorVisibility > .004;
+    rig.beam.material.opacity = .045 * floorVisibility;
   });
 }
 
 function terrainAtTowerLocal(localX, localZ) {
-  const world = new THREE.Vector3(localX, 0, localZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition);
+  const world = new THREE.Vector3(localX, 0, localZ).applyAxisAngle(povUpAxis, towerRotation).add(towerPosition);
   return terrainHeight(world.x, world.z);
+}
+
+function terrainAtTrackLocal(localX, localZ) {
+  const world = new THREE.Vector3(localX, 0, localZ).applyAxisAngle(povUpAxis, trackRotation).add(towerPosition);
+  return terrainHeight(world.x, world.z);
+}
+
+function towerLocalToTrackLocal(localX, localZ) {
+  return new THREE.Vector3(localX, 0, localZ)
+    .applyAxisAngle(povUpAxis, towerRotation - trackRotation);
 }
 
 function seededRandom(index, offset = 0) {
@@ -705,9 +1519,9 @@ function seededRandom(index, offset = 0) {
 // bent in the vertex shader. The implementation and generated mask are local.
 const fluffyGrassUniforms = {
   time: { value: 0 },
-  baseColor: { value: new THREE.Color(0x26371d) },
-  tipColorA: { value: new THREE.Color(0x7fa46a) },
-  tipColorB: { value: new THREE.Color(0x486339) },
+  baseColor: { value: new THREE.Color(0x3d5631) },
+  tipColorA: { value: new THREE.Color(0x83a672) },
+  tipColorB: { value: new THREE.Color(0x587346) },
   windDirection: { value: new THREE.Vector2(1, 0) },
   windStrength: { value: .6 }
 };
@@ -770,23 +1584,25 @@ diffuseColor.rgb *= grassGradient * mix(0.82, 1.12, vGrassVariation);`);
 const fluffyGrassMaterial = makeFluffyGrassMaterial();
 
 function addFluffyTrackGrass(parent) {
-  const cardA = new THREE.PlaneGeometry(.4, .34, 1, 2); cardA.translate(0, .17, 0);
+  // Dense alpha-cutout tufts retain close-range depth while staying near the
+  // clipped height visible in the racecourse photographs.
+  const cardA = new THREE.PlaneGeometry(.27, .17, 1, 2); cardA.translate(0, .085, 0);
   const cardB = cardA.clone(); cardB.rotateY(Math.PI * .5);
   const cardC = cardA.clone(); cardC.rotateY(Math.PI * .25);
   const geometry = mergeGeometries([cardA, cardB, cardC], false);
   cardA.dispose(); cardB.dispose(); cardC.dispose();
 
-  const count = window.matchMedia('(max-width: 650px)').matches ? 7000 : 16000;
+  const count = window.matchMedia('(max-width: 650px)').matches ? 10000 : 24000;
   const grass = new THREE.InstancedMesh(geometry, fluffyGrassMaterial, count);
   grass.name = 'Shader-instanced racecourse grass';
   const dummy = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
     const lx = THREE.MathUtils.lerp(-89.5, 89.5, seededRandom(i, 21));
-    const lz = THREE.MathUtils.lerp(-24.8, -10.2, seededRandom(i, 22));
-    dummy.position.set(lx, terrainAtTowerLocal(lx, lz) + .03, lz);
+    const lz = THREE.MathUtils.lerp(TRACK_FAR_Z + .2, TRACK_NEAR_Z - .2, seededRandom(i, 22));
+    dummy.position.set(lx, terrainAtTrackLocal(lx, lz) + .03, lz);
     dummy.rotation.set(0, 0, 0);
-    const width = .68 + seededRandom(i, 24) * .58;
-    const height = .62 + seededRandom(i, 25) * .68;
+    const width = .74 + seededRandom(i, 24) * .42;
+    const height = .62 + seededRandom(i, 25) * .36;
     dummy.scale.set(width, height, width);
     dummy.updateMatrix();
     grass.setMatrixAt(i, dummy.matrix);
@@ -809,7 +1625,9 @@ function addGrassField() {
   for (let i = 0; i < 1900 && count < 1400; i++) {
     const lx = THREE.MathUtils.lerp(-110, 110, seededRandom(i, 1));
     const lz = THREE.MathUtils.lerp(-90, 55, seededRandom(i, 2));
-    if ((lz > -27 && lz < -8) || (Math.abs(lx) < 8 && Math.abs(lz) < 8)) continue;
+    const trackLocal = towerLocalToTrackLocal(lx, lz);
+    const overlapsTrack = Math.abs(trackLocal.x) < 91 && trackLocal.z > TRACK_FAR_Z - 1 && trackLocal.z < TRACK_NEAR_Z + 1;
+    if (overlapsTrack || (Math.abs(lx) < 8 && Math.abs(lz) < 8)) continue;
     dummy.position.set(lx, terrainAtTowerLocal(lx, lz) + .015, lz);
     dummy.rotation.set(0, seededRandom(i, 3) * Math.PI, 0);
     const scale = .65 + seededRandom(i, 4) * 1.1;
@@ -827,28 +1645,31 @@ function addGrassField() {
 }
 addGrassField();
 
-// A visible proxy for fence-mounted distance sensors. Pointer movement feeds this
-// array today; OSC/WebSocket data from TouchDesigner can call injectMotion later.
+// Tracking is infrastructure-agnostic. No glowing field sensors are modeled:
+// a protected tower-mounted phone/camera can call the same trackMotion hook.
 const sensorNodes = [];
-function addTrackSensors() {
-  const sensorGroup = new THREE.Group();
-  tower.add(sensorGroup);
+function addTrackInfrastructure() {
+  const racecourseGroup = new THREE.Group();
+  racecourseGroup.name = 'DOP10-aligned racecourse straight';
+  racecourseGroup.position.copy(towerPosition);
+  racecourseGroup.rotation.y = trackRotation;
+  scene.add(racecourseGroup);
 
-  // The race corridor crosses the tower's viewing axis: its long direction is
-  // local X, while the tower and projection face toward local -Z.
-  const trackGeometry = new THREE.PlaneGeometry(180, 15, 90, 8);
+  // This transform is independent of the tower: the two mapped rail lines
+  // diverge visibly from the grandstand frontage in the orthophoto.
+  const trackGeometry = new THREE.PlaneGeometry(180, TRACK_WIDTH, 90, 12);
   const trackPositions = trackGeometry.attributes.position;
   for (let i = 0; i < trackPositions.count; i++) {
     const lx = trackPositions.getX(i);
-    const lz = -17.5 - trackPositions.getY(i);
-    trackPositions.setZ(i, terrainAtTowerLocal(lx, lz) + .025);
+    const lz = TRACK_CENTER_Z - trackPositions.getY(i);
+    trackPositions.setZ(i, terrainAtTrackLocal(lx, lz) + .025);
   }
   trackPositions.needsUpdate = true;
   trackGeometry.computeVertexNormals();
   trackSurfaceMaterial = new THREE.MeshStandardMaterial({
     map: trackGrassTexture,
     bumpMap: trackGrassHeight,
-    bumpScale: .075,
+    bumpScale: .035,
     emissiveMap: trackGrassTexture,
     emissive: 0x263a20,
     emissiveIntensity: .32,
@@ -858,35 +1679,172 @@ function addTrackSensors() {
   });
   const trackSurface = new THREE.Mesh(trackGeometry, trackSurfaceMaterial);
   trackSurface.rotation.x = -Math.PI / 2;
-  trackSurface.position.z = -17.5;
+  trackSurface.position.z = TRACK_CENTER_Z;
   trackSurface.receiveShadow = true;
-  sensorGroup.add(trackSurface);
-  addFluffyTrackGrass(sensorGroup);
-  const laneMaterial = new THREE.MeshBasicMaterial({ color: 0xa9b98a, transparent: true, opacity: .24 });
-  for (let x = -84; x <= 84; x += 8) box(sensorGroup, [3.7, .018, .07], [x, terrainAtTowerLocal(x, -17.5) + .05, -17.5], laneMaterial);
+  racecourseGroup.add(trackSurface);
+  addFluffyTrackGrass(racecourseGroup);
 
-  const fenceMaterial = mat(0x37433b, { metalness: .45, roughness: .55 });
-  for (const z of [-10, -25]) {
-    for (let x = -85; x < 85; x += 10) {
-      const y = terrainAtTowerLocal(x + 5, z);
-      box(sensorGroup, [10.05, .055, .055], [x + 5, y + .72, z], fenceMaterial);
-      box(sensorGroup, [10.05, .045, .045], [x + 5, y + 1.12, z], fenceMaterial);
+  // Overlay the two white fence traces already visible in the orthophoto.
+  // Five-metre bays follow the subtly undulating turf profile.
+  const nearRail = mat(0xe3e5dc, { metalness: .08, roughness: .72 });
+  const farRail = mat(0xd8d4c4, { metalness: .03, roughness: .86 });
+  for (const [z, material] of [[TRACK_NEAR_Z, nearRail], [TRACK_FAR_Z, farRail]]) {
+    for (let x = -87.5; x < 87.5; x += 5) {
+      const centerX = x + 2.5;
+      const y = terrainAtTrackLocal(centerX, z);
+      box(racecourseGroup, [5.08, .1, .1], [centerX, y + .68, z], material);
+      box(racecourseGroup, [5.08, .075, .075], [centerX, y + 1.02, z], material);
     }
-  }
-  for (let side = 0; side < 2; side++) {
-    const z = side ? -25 : -10;
-    for (let i = 0; i < 18; i++) {
-      const x = -85 + i * 10;
-      const y = terrainAtTowerLocal(x, z);
-      box(sensorGroup, [.055, 1.35, .055], [x, y + .675, z], fenceMaterial);
-      const material = new THREE.MeshStandardMaterial({ color: 0x17221d, emissive: 0xd7ff2f, emissiveIntensity: .08, roughness: .3 });
-      const sensor = new THREE.Mesh(new THREE.SphereGeometry(.12, 10, 8), material);
-      sensor.position.set(x, y + 1.22, z); sensorGroup.add(sensor);
-      sensorNodes.push({ mesh: sensor, material, x, pulse: 0 });
+    for (let x = -87.5; x <= 87.5; x += 5) {
+      const y = terrainAtTrackLocal(x, z);
+      box(racecourseGroup, [.1, 1.18, .1], [x, y + .59, z], material);
     }
   }
 }
-addTrackSensors();
+addTrackInfrastructure();
+
+// Fifteen instances of the supplied rigged GLB replace the earlier procedural
+// horse shapes. Three shared idle poses, randomized positions and varied
+// headings keep the stationary herd from looking duplicated; only a barely
+// perceptible breathing/weight-shift motion is applied in place.
+const whiteHorses = [];
+const whiteHorseField = new THREE.Group();
+whiteHorseField.name = 'Fifteen white GLB horses';
+whiteHorseField.position.copy(towerPosition);
+whiteHorseField.rotation.y = trackRotation;
+scene.add(whiteHorseField);
+const whiteHorseBodyMaterial = new THREE.MeshStandardMaterial({
+  color: 0xf8f8f2, emissive: 0x3b3b36, emissiveIntensity: .18, roughness: .68, metalness: 0,
+  side: THREE.DoubleSide
+});
+const whiteHorseEyeMaterial = new THREE.MeshStandardMaterial({ color: 0x111513, roughness: .28, metalness: .04 });
+const whiteHorseHairMaterial = new THREE.MeshStandardMaterial({
+  color: 0xe6e7df, emissive: 0x252521, emissiveIntensity: .12, roughness: .86,
+  side: THREE.DoubleSide, transparent: false, alphaTest: .48
+});
+
+function bakeHorsePose(source) {
+  const geometries = {};
+  const vertex = new THREE.Vector3();
+  source.updateMatrixWorld(true);
+  source.traverse(object => {
+    if (!object.isSkinnedMesh) return;
+    object.skeleton.update();
+    const baked = object.geometry.clone();
+    const positions = baked.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      object.getVertexPosition(i, vertex);
+      positions.setXYZ(i, vertex.x, vertex.y, vertex.z);
+    }
+    positions.needsUpdate = true;
+    baked.deleteAttribute('skinIndex');
+    baked.deleteAttribute('skinWeight');
+    baked.morphAttributes = {};
+    baked.applyMatrix4(object.matrixWorld);
+    baked.computeVertexNormals();
+    baked.computeBoundingBox();
+    geometries[object.material.name] = baked;
+  });
+  return geometries;
+}
+
+new GLTFLoader().load('assets/models/Untitled.glb', gltf => {
+  const idleClip = gltf.animations.find(clip => /idle/i.test(clip.name)) || gltf.animations[0];
+  gltf.scene.traverse(object => {
+    if (object.isMesh && object.material?.name === 'M_Hair' && object.material.map) {
+      whiteHorseHairMaterial.alphaMap = object.material.map;
+      whiteHorseHairMaterial.alphaMap.needsUpdate = true;
+    }
+  });
+
+  // Bake three quiet moments from the supplied idle clip. Each horse receives
+  // one fixed pose, adding standing variation without gait or travel.
+  const poseCount = 3;
+  const poseFrames = [];
+  const sourceMixer = new THREE.AnimationMixer(gltf.scene);
+  if (idleClip) sourceMixer.clipAction(idleClip).play();
+  for (let pose = 0; pose < poseCount; pose++) {
+    if (idleClip) sourceMixer.setTime(idleClip.duration * (.12 + pose * .31));
+    poseFrames.push(bakeHorsePose(gltf.scene));
+  }
+
+  const materialNames = ['M_Body', 'M_Eye', 'M_Hair'];
+  const referenceBounds = new THREE.Box3().makeEmpty();
+  materialNames.forEach(name => {
+    const geometry = poseFrames[0][name];
+    if (geometry?.boundingBox) referenceBounds.union(geometry.boundingBox);
+  });
+  const referenceCenter = referenceBounds.getCenter(new THREE.Vector3());
+  const referenceSize = referenceBounds.getSize(new THREE.Vector3());
+  const normalizeScale = 1 / Math.max(.001, referenceSize.y);
+  poseFrames.forEach(frame => materialNames.forEach(name => {
+    const geometry = frame[name];
+    if (!geometry) return;
+    geometry.translate(-referenceCenter.x, -referenceBounds.min.y, -referenceCenter.z);
+    geometry.scale(normalizeScale, normalizeScale, normalizeScale);
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+  }));
+
+  const materials = {
+    M_Body: whiteHorseBodyMaterial,
+    M_Eye: whiteHorseEyeMaterial,
+    M_Hair: whiteHorseHairMaterial
+  };
+  const occupiedPositions = [];
+  for (let i = 0; i < 15; i++) {
+    const poseIndex = Math.min(poseCount - 1, Math.floor(seededRandom(i, 84) * poseCount));
+    const model = new THREE.Group();
+    materialNames.forEach(name => {
+      if (!poseFrames[poseIndex][name]) return;
+      const mesh = new THREE.Mesh(poseFrames[poseIndex][name], materials[name]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      model.add(mesh);
+    });
+    const targetHeight = THREE.MathUtils.lerp(1.5, 1.76, seededRandom(i, 81));
+    model.scale.setScalar(targetHeight);
+
+    // Rejection sampling breaks the former grid while retaining enough space
+    // that the detailed models do not overlap.
+    let x = 0, z = 0;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const seedIndex = i * 37 + attempt * 11;
+      x = THREE.MathUtils.lerp(-82, 82, seededRandom(seedIndex, 85));
+      z = THREE.MathUtils.lerp(TRACK_FAR_Z + 6, TRACK_NEAR_Z - 4, seededRandom(seedIndex, 86));
+      if (occupiedPositions.every(position => Math.hypot(x - position.x, (z - position.z) * 1.7) > 6.2)) break;
+    }
+    occupiedPositions.push({ x, z });
+
+    const group = new THREE.Group();
+    group.name = `White GLB horse ${i + 1}`;
+    group.add(model);
+    group.rotation.y = THREE.MathUtils.lerp(-Math.PI, Math.PI, seededRandom(i, 87));
+    const baseTiltX = THREE.MathUtils.lerp(-.012, .012, seededRandom(i, 88));
+    const baseTiltZ = THREE.MathUtils.lerp(-.016, .016, seededRandom(i, 89));
+    group.rotation.x = baseTiltX;
+    group.rotation.z = baseTiltZ;
+    group.position.set(x, terrainAtTrackLocal(x, z) + .03, z);
+    whiteHorseField.add(group);
+    whiteHorses.push({
+      group, model, x, z, baseScale: targetHeight, baseTiltX, baseTiltZ,
+      phase: seededRandom(i, 83) * Math.PI * 2
+    });
+  }
+}, undefined, error => console.warn('Supplied horse GLB could not be loaded.', error));
+
+function updateWhiteHorses(delta, now) {
+  whiteHorses.forEach(horse => {
+    const idlePhase = now * .00055 + horse.phase;
+    const groundY = terrainAtTrackLocal(horse.x, horse.z) + .03;
+    horse.group.position.set(horse.x, groundY + Math.sin(idlePhase) * .006, horse.z);
+    horse.group.rotation.z = horse.baseTiltZ + Math.sin(idlePhase * .73) * .0025;
+    horse.group.rotation.x = horse.baseTiltX + Math.cos(idlePhase * .61) * .0015;
+    const breath = 1 + Math.sin(idlePhase * 1.17) * .0018;
+    horse.model.scale.set(horse.baseScale / Math.sqrt(breath), horse.baseScale * breath, horse.baseScale / Math.sqrt(breath));
+  });
+}
 
 function labelSprite(text, sub, position) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 112;
@@ -918,7 +1876,7 @@ const presets = {
   pov: {
     // Start on the track with the tower in view. Movement is camera-relative,
     // so the visitor can turn off the track and explore the full site.
-    position: new THREE.Vector3(-22, terrainAtTowerLocal(-22, -17.5) + 1.72, -17.5).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition),
+    position: new THREE.Vector3(-22, terrainAtTrackLocal(-22, TRACK_CENTER_Z) + 1.72, TRACK_CENTER_Z).applyAxisAngle(povUpAxis, trackRotation).add(towerPosition),
     target: new THREE.Vector3(8, 3.2, -7).applyAxisAngle(new THREE.Vector3(0, 1, 0), towerRotation).add(towerPosition)
   }
 };
@@ -948,6 +1906,11 @@ function setView(name, immediate = false) {
     povVelocity.set(0, 0);
     povStride = 0;
     povBobAmount = 0;
+    povJumpOffset = 0;
+    povJumpVelocity = 0;
+    povGrounded = true;
+    povMotionBlur = 0;
+    motionHistoryValid = false;
     povHud.classList.add('active');
     canvas.focus({ preventScroll: true });
     povLockState.textContent = 'w/s to move · click to look';
@@ -956,6 +1919,11 @@ function setView(name, immediate = false) {
     movementKeys.clear();
     povVelocity.set(0, 0);
     povBobAmount = 0;
+    povJumpOffset = 0;
+    povJumpVelocity = 0;
+    povGrounded = true;
+    povMotionBlur = 0;
+    motionHistoryValid = false;
     controls.enabled = true;
     camera.fov = 40; camera.updateProjectionMatrix();
     povHud.classList.remove('active');
@@ -963,15 +1931,60 @@ function setView(name, immediate = false) {
     else cameraTween = { start: performance.now(), duration: 1150, fromP: camera.position.clone(), toP: preset.position.clone(), fromT: controls.target.clone(), toT: preset.target.clone() };
   }
 
-  projectionRigs.forEach(rig => {
-    rig.beam.visible = (name === 'projector' || showGrid) && projectionVisibility > .008;
+  projectionRigs.forEach((rig, index) => {
+    rig.beam.visible = (name === 'projector' || showGrid) && projectionFloors[index].visibility > .004;
     rig.projector.visible = true;
   });
   if (officialShell) officialShell.visible = name !== 'projector';
   manualShell.visible = !officialShell || name === 'projector';
   cutawayParts.forEach(part => { part.visible = name !== 'projector'; });
   towerLabel.visible = name === 'aerial';
+  if (name !== 'pov') doorPrompt.classList.remove('active');
   document.querySelectorAll('.view-switch button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+}
+
+function nearestRearDoor(maxDistance = 2.15) {
+  if (currentView !== 'pov') return null;
+  const footY = povLocalPosition.y - povJumpOffset - 1.72;
+  let nearest = null;
+  let nearestDistance = maxDistance;
+  rearDoors.forEach(door => {
+    const horizontal = Math.hypot(povLocalPosition.x - door.centerX, povLocalPosition.z - 2.43);
+    const vertical = Math.abs(footY - door.level);
+    const distance = Math.hypot(horizontal, vertical * 1.35);
+    if (distance < nearestDistance) {
+      nearestDistance = distance;
+      nearest = door;
+    }
+  });
+  return nearest;
+}
+
+function toggleNearestRearDoor() {
+  const door = nearestRearDoor();
+  if (!door) return;
+  door.open = !door.open;
+  // Rear doors swing outward onto the landing, away from the room circulation.
+  door.targetAngle = door.open ? -Math.PI * .56 : 0;
+}
+
+function jumpPov() {
+  if (currentView !== 'pov' || !povGrounded) return;
+  const sprintAmount = THREE.MathUtils.smoothstep(povVelocity.length(), POV_WALK_SPEED, POV_RUN_SPEED);
+  povJumpVelocity = THREE.MathUtils.lerp(5.1, 6.35, sprintAmount);
+  povGrounded = false;
+  povBobAmount *= .25;
+}
+
+function updateRearDoors(delta) {
+  rearDoors.forEach(door => {
+    const blend = 1 - Math.exp(-delta * 6.5);
+    door.group.rotation.y += (door.targetAngle - door.group.rotation.y) * blend;
+    if (Math.abs(door.targetAngle - door.group.rotation.y) < .001) door.group.rotation.y = door.targetAngle;
+  });
+  const nearbyDoor = nearestRearDoor();
+  doorPrompt.classList.toggle('active', Boolean(nearbyDoor));
+  if (nearbyDoor) doorPrompt.textContent = nearbyDoor.open ? 'E · close rear door' : 'E · open rear door';
 }
 
 function injectMotion(amount = 1, normalizedX = .5) {
@@ -1125,6 +2138,141 @@ function drawProjection(t) {
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
   camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+  if (motionCurrentTarget) {
+    const drawingSize = new THREE.Vector2();
+    renderer.getDrawingBufferSize(drawingSize);
+    motionCurrentTarget.setSize(Math.floor(drawingSize.x * MOTION_RENDER_SCALE), Math.floor(drawingSize.y * MOTION_RENDER_SCALE));
+    motionHistoryTarget.setSize(Math.floor(drawingSize.x * MOTION_RENDER_SCALE), Math.floor(drawingSize.y * MOTION_RENDER_SCALE));
+    motionHistoryValid = false;
+  }
+  if (glassPathTracer) {
+    glassPathTracer.updateCamera();
+    glassCameraChangedAt = performance.now();
+  }
+}
+
+function matrixChanged(matrix, previous, epsilon = 1e-7) {
+  const currentElements = matrix.elements;
+  const previousElements = previous.elements;
+  for (let i = 0; i < 16; i++) if (Math.abs(currentElements[i] - previousElements[i]) > epsilon) return true;
+  return false;
+}
+
+const glassCameraLocalPosition = new THREE.Vector3();
+function syncGlassPathCamera(now) {
+  if (!glassPathTracer) return;
+  camera.updateMatrixWorld();
+  if (matrixChanged(camera.matrixWorld, glassCameraMatrix) || matrixChanged(camera.projectionMatrix, glassProjectionMatrix)) {
+    glassCameraMatrix.copy(camera.matrixWorld);
+    glassProjectionMatrix.copy(camera.projectionMatrix);
+    glassPathTracer.updateCamera();
+    glassCameraChangedAt = now;
+  }
+}
+
+function ensureMotionTargets() {
+  if (motionCurrentTarget) return;
+  const drawingSize = new THREE.Vector2();
+  renderer.getDrawingBufferSize(drawingSize);
+  const options = {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+    stencilBuffer: true
+  };
+  const width = Math.max(1, Math.floor(drawingSize.x * MOTION_RENDER_SCALE));
+  const height = Math.max(1, Math.floor(drawingSize.y * MOTION_RENDER_SCALE));
+  motionCurrentTarget = new THREE.WebGLRenderTarget(width, height, options);
+  motionHistoryTarget = new THREE.WebGLRenderTarget(width, height, options);
+  motionCurrentTarget.texture.name = 'Current sprint frame';
+  motionHistoryTarget.texture.name = 'Previous sprint frame';
+}
+
+function copyCurrentMotionFrame() {
+  motionCopyMaterial.uniforms.map.value = motionCurrentTarget.texture;
+  renderer.setRenderTarget(motionHistoryTarget);
+  renderer.clear();
+  renderer.render(motionCopyScene, motionPostCamera);
+}
+
+function renderMotionBlurredScene() {
+  ensureMotionTargets();
+  projectionFloors.forEach(floor => { floor.reflectionSurface.visible = true; });
+  renderer.setRenderTarget(motionCurrentTarget);
+  renderer.clear();
+  renderer.render(scene, camera);
+  if (!motionHistoryValid) {
+    copyCurrentMotionFrame();
+    motionHistoryValid = true;
+  }
+  motionBlurMaterial.uniforms.currentFrame.value = motionCurrentTarget.texture;
+  motionBlurMaterial.uniforms.previousFrame.value = motionHistoryTarget.texture;
+  motionBlurMaterial.uniforms.blurStrength.value = povMotionBlur;
+  renderer.setRenderTarget(null);
+  renderer.clear();
+  renderer.render(motionPostScene, motionPostCamera);
+  copyCurrentMotionFrame();
+  renderer.setRenderTarget(null);
+}
+
+function renderSceneWithGlass(now) {
+  if (currentView === 'pov' && povMotionBlur > .012) {
+    renderMotionBlurredScene();
+    return;
+  }
+  motionHistoryValid = false;
+  if (!glassPathTracer) {
+    renderer.render(scene, camera);
+    return;
+  }
+  glassCameraLocalPosition.copy(camera.position).sub(towerPosition).applyAxisAngle(povUpAxis, -towerRotation);
+  const pathTracingActive = (currentView === 'audience' || currentView === 'pov') &&
+    glassCameraLocalPosition.z < -2.55 && now - glassCameraChangedAt > 110;
+  const progressiveReflectionVisible = pathTracingActive && glassPathTracer.samples >= glassPathTracer.minSamples;
+  projectionFloors.forEach(floor => { floor.reflectionSurface.visible = !progressiveReflectionVisible; });
+
+  // Always redraw the interactive raster layer. WebGLPathTracer then alpha-
+  // composites only reflected rays from its transparent glass-only scene.
+  renderer.render(scene, camera);
+  if (pathTracingActive) glassPathTracer.renderSample();
+}
+
+function nearestHeight(levels, currentHeight) {
+  return levels.reduce((best, level) => Math.abs(level - currentHeight) < Math.abs(best - currentHeight) ? level : best, levels[0]);
+}
+
+function walkSurfaceHeight(localX, localZ, currentEyeY) {
+  const terrain = terrainAtTowerLocal(localX, localZ);
+  const currentFootY = currentEyeY - 1.72;
+  const dx = localX - REAR_STAIR_CENTER.x;
+  const dz = localZ - REAR_STAIR_CENTER.y;
+  const radius = Math.hypot(dx, dz);
+
+  // Follow the helical tread surface. At any azimuth there is one candidate
+  // per floor flight; selecting the candidate nearest the current foot height
+  // keeps movement continuous across each full turn and landing.
+  if (radius > REAR_STAIR_INNER_RADIUS - .08 && radius < REAR_STAIR_OUTER_RADIUS + .16) {
+    const angle = Math.atan2(dz, dx);
+    const turnProgress = THREE.MathUtils.euclideanModulo(angle - REAR_STAIR_START_ANGLE, Math.PI * 2) / (Math.PI * 2);
+    const candidates = [];
+    for (let segment = 0; segment < REAR_STAIR_LEVELS.length - 1; segment++) {
+      candidates.push(THREE.MathUtils.lerp(REAR_STAIR_LEVELS[segment], REAR_STAIR_LEVELS[segment + 1], turnProgress) + .035);
+    }
+    const stairHeight = nearestHeight(candidates, currentFootY);
+    if (Math.abs(stairHeight - currentFootY) < .62) return stairHeight;
+  }
+
+  // Landing bridges and interior floor slabs preserve elevation while crossing
+  // an open rear door.
+  if (Math.abs(localX - REAR_STAIR_CENTER.x) < 1.16 && localZ > 2.25 && localZ < 3.18) {
+    const landingHeight = nearestHeight(REAR_STAIR_LEVELS.map(level => level + .055), currentFootY);
+    if (Math.abs(landingHeight - currentFootY) < .72) return landingHeight;
+  }
+  if (Math.abs(localX) < 2.93 && localZ > -2.04 && localZ < 2.27 && currentFootY > 3.5) {
+    const storyHeight = nearestHeight(TOWER_STORY_FLOORS, currentFootY);
+    if (Math.abs(storyHeight - currentFootY) < .82) return storyHeight;
+  }
+  return terrain;
 }
 
 function updatePov(delta) {
@@ -1151,17 +2299,43 @@ function updatePov(delta) {
   // Speed has human acceleration and braking, while heading responds directly
   // to the camera. Turning can therefore never leave W travelling sideways.
   const currentSpeed = povVelocity.length();
-  const speedChangeRate = !hasInput ? 14 : targetSpeed > currentSpeed ? (wantsToRun ? 5.5 : 7) : 10;
+  const speedChangeRate = !hasInput ? 18 : targetSpeed > currentSpeed ? (wantsToRun ? 16 : 8) : 14;
   const speedDifference = targetSpeed - currentSpeed;
   const nextSpeed = currentSpeed + THREE.MathUtils.clamp(speedDifference, -speedChangeRate * delta, speedChangeRate * delta);
   if (hasInput) {
-    povVelocity.set(targetVelocityX, targetVelocityZ).multiplyScalar(nextSpeed / targetSpeed);
+    povDesiredVelocity.set(targetVelocityX, targetVelocityZ).multiplyScalar(nextSpeed / targetSpeed);
+    const turnBlend = 1 - Math.exp(-delta * (wantsToRun ? 9 : 15));
+    povVelocity.lerp(povDesiredVelocity, turnBlend);
+    if (povVelocity.lengthSq() > 1e-6) povVelocity.setLength(nextSpeed);
   } else if (currentSpeed > 0) {
     povVelocity.multiplyScalar(nextSpeed / currentSpeed);
   }
 
+  const previousLocalX = povLocalPosition.x;
+  const previousLocalZ = povLocalPosition.z;
   povLocalPosition.x += povVelocity.x * delta;
   povLocalPosition.z += povVelocity.y * delta;
+
+  // Upper rooms can only be crossed at an open rear access door. This keeps
+  // the windows and side walls from becoming accidental entrances in Walk.
+  const footYBeforeMove = povLocalPosition.y - povJumpOffset - 1.72;
+  if (footYBeforeMove > 3.5) {
+    const wasInside = Math.abs(previousLocalX) < 2.93 && previousLocalZ > -2.04 && previousLocalZ < 2.27;
+    const isInside = Math.abs(povLocalPosition.x) < 2.93 && povLocalPosition.z > -2.04 && povLocalPosition.z < 2.27;
+    if (wasInside !== isInside) {
+      const matchingDoor = rearDoors.find(door =>
+        Math.abs(door.level - footYBeforeMove) < .72 &&
+        Math.abs(povLocalPosition.x - door.centerX) < .62 &&
+        Math.abs(door.group.rotation.y) > .7
+      );
+      const crossedRearDoor = previousLocalZ > 2.05 || povLocalPosition.z > 2.05;
+      if (!matchingDoor || !crossedRearDoor) {
+        povLocalPosition.x = previousLocalX;
+        povLocalPosition.z = previousLocalZ;
+        povVelocity.set(0, 0);
+      }
+    }
+  }
 
   // Walk anywhere on the georeferenced site instead of being locked inside
   // the race-track lane. Only the outer edge of the available terrain stops us.
@@ -1175,34 +2349,65 @@ function updatePov(delta) {
 
   const actualSpeed = povVelocity.length();
   const runMix = THREE.MathUtils.smoothstep(actualSpeed, POV_WALK_SPEED + .35, POV_RUN_SPEED);
-  const targetBobAmount = reduceCameraMotion ? 0 : THREE.MathUtils.smoothstep(actualSpeed, .15, POV_WALK_SPEED * .8);
+  // Keep sprint rendering on the normal scene path. The off-screen temporal
+  // blur pass altered perceived exposure, so it is disabled rather than
+  // attempting to compensate brightness inside the effect shader.
+  const targetMotionBlur = 0;
+  const blurResponse = targetMotionBlur > povMotionBlur ? 6.5 : 10;
+  povMotionBlur += (targetMotionBlur - povMotionBlur) * (1 - Math.exp(-delta * blurResponse));
+  const targetBobAmount = reduceCameraMotion || !povGrounded ? 0 : THREE.MathUtils.smoothstep(actualSpeed, .15, POV_WALK_SPEED * .8);
   povBobAmount += (targetBobAmount - povBobAmount) * (1 - Math.exp(-delta * 9));
 
   // A human gait alternates two footfalls per stride: the head rises during
   // single support, drops at each footfall, and sways once across both steps.
-  const stepLength = THREE.MathUtils.lerp(.72, 1.25, runMix);
+  // One phase represents a complete left/right stride. Length grows
+  // nonlinearly from 1.65 m while walking to an exaggerated 9.2 m at full
+  // sprint, producing long bounds instead of rapid baby-step cycling.
+  const strideExtension = Math.pow(runMix, 1.35);
+  const stepLength = THREE.MathUtils.lerp(1.65, 9.2, strideExtension);
   if (actualSpeed > .04) povStride += actualSpeed * delta / stepLength;
   const stepPhase = povStride * Math.PI * 2;
-  const support = -Math.cos(stepPhase);
-  const sideToSide = Math.sin(stepPhase * .5);
-  const verticalBob = support * THREE.MathUtils.lerp(.018, .042, runMix) * povBobAmount;
-  const lateralSway = sideToSide * THREE.MathUtils.lerp(.014, .026, runMix) * povBobAmount;
+  // Two vertical support pulses and one lateral transfer per complete stride:
+  // left foot, right foot, then the cycle repeats.
+  const support = -Math.cos(stepPhase * 2);
+  const sideToSide = Math.sin(stepPhase);
+  const verticalBob = support * THREE.MathUtils.lerp(.018, .085, runMix) * povBobAmount;
+  const lateralSway = sideToSide * THREE.MathUtils.lerp(.014, .05, runMix) * povBobAmount;
+  const forwardSurge = Math.sin(stepPhase) * THREE.MathUtils.lerp(.012, .24, strideExtension) * povBobAmount;
 
-  const eyeHeight = terrainAtTowerLocal(povLocalPosition.x, povLocalPosition.z) + 1.72;
-  povLocalPosition.y += (eyeHeight - povLocalPosition.y) * (1 - Math.exp(-delta * 14));
+  const baseEyeHeight = walkSurfaceHeight(povLocalPosition.x, povLocalPosition.z, povLocalPosition.y - povJumpOffset) + 1.72;
+  let smoothedBaseEye = povLocalPosition.y - povJumpOffset;
+  smoothedBaseEye += (baseEyeHeight - smoothedBaseEye) * (1 - Math.exp(-delta * 14));
+  if (!povGrounded) {
+    povJumpVelocity -= POV_JUMP_GRAVITY * delta;
+    povJumpOffset += povJumpVelocity * delta;
+    if (povJumpOffset <= 0 && povJumpVelocity < 0) {
+      povJumpOffset = 0;
+      povJumpVelocity = 0;
+      povGrounded = true;
+      povStride = Math.round(povStride * 2) / 2;
+    }
+  }
+  povLocalPosition.y = smoothedBaseEye + povJumpOffset;
   povRenderedPosition.copy(povLocalPosition);
   povRenderedPosition.y += verticalBob;
-  povRenderedPosition.x += povRight.x * lateralSway;
-  povRenderedPosition.z += povRight.y * lateralSway;
+  povRenderedPosition.x += povRight.x * lateralSway + povForward.x * forwardSurge;
+  povRenderedPosition.z += povRight.y * lateralSway + povForward.y * forwardSurge;
   camera.position.copy(povRenderedPosition.applyAxisAngle(povUpAxis, towerRotation).add(towerPosition));
 
   const lateralSpeed = povVelocity.x * povRight.x + povVelocity.y * povRight.y;
-  const gaitPitch = reduceCameraMotion ? 0 : Math.sin(stepPhase) * .0025 * povBobAmount;
+  const forwardSpeed = povVelocity.x * povForward.x + povVelocity.y * povForward.y;
+  if (actualSpeed > .01) {
+    povBlurDirection.set(lateralSpeed / actualSpeed, -forwardSpeed / actualSpeed * .08);
+  } else {
+    povBlurDirection.set(0, 0);
+  }
+  const gaitPitch = reduceCameraMotion ? 0 : Math.sin(stepPhase * 2) * .0025 * povBobAmount;
   const roll = reduceCameraMotion ? 0 : -lateralSpeed / POV_RUN_SPEED * .01 + sideToSide * .004 * povBobAmount;
   camera.rotation.set(povViewPitch + gaitPitch, povViewYaw, roll, 'YXZ');
 
-  const targetFov = 62 + (reduceCameraMotion ? 0 : runMix * 2);
-  const nextFov = camera.fov + (targetFov - camera.fov) * (1 - Math.exp(-delta * 5));
+  const targetFov = 62 + (reduceCameraMotion ? 0 : runMix * 16);
+  const nextFov = camera.fov + (targetFov - camera.fov) * (1 - Math.exp(-delta * 8));
   if (Math.abs(nextFov - camera.fov) > .001) {
     camera.fov = nextFov;
     camera.updateProjectionMatrix();
@@ -1211,8 +2416,8 @@ function updatePov(delta) {
   if (actualSpeed > .1) {
     injectMotion(THREE.MathUtils.lerp(.35, 1, Math.min(1, actualSpeed / POV_RUN_SPEED)), THREE.MathUtils.clamp((povLocalPosition.x + 85) / 170, 0, 1));
   }
-  const movementState = actualSpeed < .06 ? 'Standing' : runMix > .45 ? 'Running' : 'Walking';
-  povSpeed.textContent = `${movementState} · ${actualSpeed.toFixed(1)} m/s · x ${povWorldPosition.x.toFixed(0)} · z ${povWorldPosition.z.toFixed(0)}`;
+  const movementState = !povGrounded ? 'Airborne' : actualSpeed < .06 ? 'Standing' : runMix > .45 ? 'Sprinting' : 'Walking';
+  povSpeed.textContent = `${movementState} · ${actualSpeed.toFixed(1)} m/s · ${(actualSpeed * 3.6).toFixed(0)} km/h · x ${povWorldPosition.x.toFixed(0)} · z ${povWorldPosition.z.toFixed(0)}`;
 }
 
 function animate(now) {
@@ -1226,9 +2431,15 @@ function animate(now) {
   }
   fluffyGrassUniforms.time.value = now * .001;
   skyUniforms.weatherTime.value = now * .001;
-  updatePov(delta); updateRain(delta); updateMotion(delta, now); drawProjection(elapsed);
+  windowReflectionUniforms.time.value = now * .001;
+  projectionFloors.forEach(floor => {
+    const shader = floor.material.userData.shader;
+    if (shader) shader.uniforms.projectionTime.value = now * .001;
+  });
+  updatePov(delta); updateRearDoors(delta); updateWhiteHorses(delta, now); updateRain(delta); updateMotion(delta, now); drawProjection(elapsed);
   if (controls.enabled) controls.update();
-  renderer.render(scene, camera); requestAnimationFrame(animate);
+  syncGlassPathCamera(now);
+  renderSceneWithGlass(now); requestAnimationFrame(animate);
 }
 eveningTime.addEventListener('input', event => updateExhibitionTime(Number(event.target.value)));
 canvas.addEventListener('pointerdown', event => {
@@ -1256,7 +2467,18 @@ document.addEventListener('mousemove', event => {
 });
 const povControlCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
 window.addEventListener('keydown', event => {
-  if (currentView !== 'pov' || !povControlCodes.includes(event.code)) return;
+  if (currentView !== 'pov') return;
+  if (event.code === 'KeyE') {
+    if (!event.repeat) toggleNearestRearDoor();
+    event.preventDefault();
+    return;
+  }
+  if (event.code === 'Space') {
+    if (!event.repeat) jumpPov();
+    event.preventDefault();
+    return;
+  }
+  if (!povControlCodes.includes(event.code)) return;
   movementKeys.add(event.code);
   event.preventDefault();
 });

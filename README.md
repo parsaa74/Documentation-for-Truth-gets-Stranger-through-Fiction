@@ -1,6 +1,8 @@
-# Galopprennbahn projection demo
+# Untitled
 
 Interactive georeferenced WebGL projection previz for the commentator/steward tower at Bremen’s former Galopprennbahn.
+
+**Live:** <https://parsaa74.github.io/Untitled/>
 
 ## Run
 
@@ -13,7 +15,7 @@ Open <http://localhost:4173>.
 ## Controls
 
 - Switch between **Audience**, first-person **Walk**, interior **Inside**, and oblique **Context** views
-- In **Walk**, `W/S` moves relative to the camera, `A/D` strafes, `Shift` runs, and the mouse looks independently; movement uses eased acceleration/braking, a two-step human gait, and terrain-following camera motion. Click the scene to capture the mouse and press `Esc` to release it
+- In **Walk**, `W/S` moves relative to the camera, `A/D` strafes, `Shift` sprints, `Space` jumps, and the mouse looks independently; movement uses eased acceleration/braking, smoothed high-speed steering, a two-step human gait, and terrain-following camera motion. Sprinting reaches **12.5 m/s (45 km/h)** with a widened field of view, nonlinear full-stride gait scaling from 1.65 m walking strides to exaggerated 9.2 m sprint bounds instead of rapid baby steps, while the previous temporal/radial sprint post-process is disabled because its off-screen compositing changed perceived scene exposure; `prefers-reduced-motion` also disables the remaining sprint lens effects. The rear spiral stair is walkable and carries the camera between slab-aligned landings; press `E` near a rear door to open or close it and enter that floor. Click the scene to capture the mouse and press `Esc` to release it
 - Outside Walk mode, pointer movement simulates track activity
 - At rest the projected horse frames are held; walking releases them, while running accelerates and fractures the three floor timelines
 - Scrub every minute of the complete exhibition, Friday 18 September through Thursday 24 September 2026, with date-specific Bremen solar lighting and a six-hourly ECMWF EC46 weather-outlook scenario
@@ -26,14 +28,15 @@ Open <http://localhost:4173>.
 - The tower uses the official UTM center `492676.423 E / 5880339.965 N` (approximately `53.07249° N, 8.89069° E`).
 - The 51 buildings within 250 m of the tower use Bremen's March 2026 official LoD2 CityGML geometry, including measured footprints, elevations and roof forms. The Atlantic Hotel complex is 19.627 m high, the Turf Lounge/principal grandstand footprint 11.330 m and an adjacent block 9.220 m; the former 3 m OSM proxies are excluded. See `docs/site-context-research.md`.
 - Beyond 250 m, lightweight building masses are generated from the 630 OpenStreetMap footprints in `assets/site-buildings.json`.
-- The orthophoto ground is subdivided into subtle long undulations, with a level tower foundation and terrain-following turf track. The track combines locally generated albedo/height textures with 16,000 shader-instanced alpha-cutout tufts (7,000 on small screens), root-to-tip color variation and animated wind, adapting the MIT-licensed rendering approach demonstrated by [FluffyGrass](https://github.com/thebenezer/FluffyGrass). Terrain elevation remains a visual approximation, not surveyed DGM data.
-- The exterior shell loads from the extracted official LoD2 GLB. Façade details use `commentator-tower-ground-reference.png`: an arched base, three occupied bands, projecting white parapets/slabs, two panoramic window strips, an asymmetric top window and overhanging cap.
-- The installation is modeled as **three-floor rear projection**: one projector remains inside each occupied room and terminates at that floor’s panoramic window bank. Projection contrast is tied to solar altitude: it is absent in daylight, emerges after sunset and reaches full output near the end of civil twilight. Canvas alpha includes subtle lens/screen edge falloff.
+- The orthophoto ground is subdivided into subtle long undulations, with a level tower foundation and terrain-following turf track. The track is aligned independently of the tower to the white DOP10 fence traces about 24–48 m northeast of it, rather than the earlier assumed corridor beside the façade. It combines locally generated albedo/height textures with 24,000 short shader-instanced alpha-cutout tufts (10,000 on small screens), root-to-tip color variation and animated wind, adapting the MIT-licensed rendering approach demonstrated by [FluffyGrass](https://github.com/thebenezer/FluffyGrass). Continuous pale race rails replace the earlier road-like lane dashes and sensor fence. Terrain elevation remains a visual approximation, not surveyed DGM data.
+- The exterior shell loads from the extracted official LoD2 GLB. A galvanized rear spiral stair connects the occupied levels and roof with slab-aligned landings and operable rear access doors. Its flights make one complete turn between each structural level; in Walk mode the tread/landing height field is continuous, and upper rooms reject entry anywhere except an open rear door. Façade details use `commentator-tower-ground-reference.png`: an arched base, three occupied bands, projecting white parapets/slabs, two panoramic window strips, an asymmetric top window and overhanging cap. The image-derived clear openings are approximately `5.97 × 1.14 m`, `5.97 × 1.18 m`, and `2.63 × 1.40 m` (±0.15 m); see `docs/projector-and-window-study.md`. Restrained hotel and grandstand window runs are aligned to named OSM footprints and the retained oblique photographs; they are visual façade approximations, not LoD2 data.
+- The installation is modeled as **three-floor rear projection** using a provisional Acer H6517ST profile: 3000 ANSI lm, 1920×1080, 0.50:1 fixed throw and 85% illumination uniformity. HfK publicly lists only “Acer 6517”, so the ST suffix must be confirmed. Each opening uses a stencil-cut aperture through the otherwise solid LoD2 façade, revealing a provisional 3D control room with floor, ceiling, walls, consoles and monitors; it then layers physically transmissive glass, additive diffusion film, and an outer reflection. While an exterior camera is still, [`three-gpu-pathtracer`](https://github.com/gkjohnson/three-gpu-pathtracer) progressively traces closed 12 mm panes with an IOR of 1.52, GGX roughness, Beer–Lambert tinting, Fresnel reflection and a weather/solar equirectangular environment. It traces a glass-only BVH into a transparent quarter-resolution layer over the live raster scene, preserving animated video, rain and instanced grass; a matching Fresnel shader is used while moving and on unsupported views. Lamp age, full-frame overscan loss, film/glass efficiency and film-reflected ambient light determine each floor’s luminance and continuous daylight-to-twilight washout; the smaller top pane consequently appears sooner and brighter. Canvas alpha adds lens/screen edge falloff.
 - Walk mode starts on the lateral track but allows camera-relative free roaming across the georeferenced site; vertical look angle does not affect ground movement direction.
-- The interactive media study uses Eadweard Muybridge’s 1887 galloping race-horse sequence (public domain, via Wikimedia Commons). Pointer movement or first-person walking currently simulates a normalized fence-sensor/camera signal; the same input can later be replaced by TouchDesigner OSC/WebSocket data.
+- Fifteen stationary instances of `assets/models/Untitled.glb` stand at non-overlapping randomized positions, headings, scales, lean angles and one of three baked idle poses along the DOP10-aligned track. Only millimetre-scale breathing and weight-shift motion remains in place, with no directional travel or gait. Body/hair materials are overridden to white.
+- The interactive media study uses Eadweard Muybridge’s 1887 galloping race-horse sequence (public domain, via Wikimedia Commons). Pointer movement or first-person walking currently simulates an anonymous tower-camera signal; the same input can later be replaced by TouchDesigner OSC/WebSocket data without placing visible sensor hardware in the field.
 - The default environment is calculated for Bremen at **20:00 CEST on Friday 18 September 2026**, when the simulation reaches approximately 97% projection contrast. The timeline spans all 10,080 minutes of the seven exhibition days; its final selectable minute is 23:59 CEST on 24 September.
 - Weather drives procedural cloud cover, sunlight attenuation, haze, rain, surface wetness and grass wind. `assets/weather/bremen-ec46-2026-09-18-24.json` preserves the fetched source values and metadata. This is an **ECMWF EC46 control-member sub-seasonal scenario**, not a deterministic local forecast: the 36 km, 51-member model is not bias-corrected and should be refreshed when the exhibition enters the operational forecast window.
-- Three.js is vendored locally under `vendor/`; the demo has no runtime CDN dependency.
+- Three.js r171 and a browser bundle of `three-gpu-pathtracer` 0.0.21/`three-mesh-bvh` 0.8.3 are vendored locally under `vendor/`; the demo has no runtime CDN dependency.
 
 ## Sources
 
@@ -47,6 +50,12 @@ Open <http://localhost:4173>.
 - [Deutscher Galopp: 200-year milestones](https://www.deutscher-galopp.de/gr/200-jahre/meilensteine/) — Bremer Reit-Club/Rennverein history, 1857 founding and regular Vahr racing from 1907
 - [Eadweard Muybridge: race horse](https://commons.wikimedia.org/wiki/File:Muybridge_race_horse.webm) — 1887 galloping sequence, public domain
 - [ATLANTIC Hotel: grandstand and grounds](https://www.atlantic-hotels.de/hotel-galopprennbahn-bremen/rennbahn-gelaende/tribuene/) — grandstand, crowds and site context
+- [HfK Bremen Zentrale Ausleihe](https://www.hfk-bremen.de/de/ueber-die-hochschule/zentrale-orte/zentrale-ausleihe) — public projector inventory; confirms BenQ TH681 and an Acer 6517 with unspecified suffix
+- [BenQ TH681 specifications](https://www.projector-database.com/pro/benqth681-en.html) and [Acer H6517ST specifications](https://www.projector-database.com/pro/acerh6517st-en.html) — lumen, lens, throw, contrast and chassis references used in the feasibility study
+- [`three-gpu-pathtracer`](https://github.com/gkjohnson/three-gpu-pathtracer) — progressive GPU path-traced GGX transmission/reflection overlay for the commentator-tower panes
+- [Three.js `MeshPhysicalMaterial`](https://threejs.org/docs/#api/en/materials/MeshPhysicalMaterial) and [transmission example](https://threejs.org/examples/webgl_materials_physical_transmission.html) — physical glass transmission, IOR and thickness approach
+- [Three.js `VideoTexture`](https://threejs.org/docs/#api/en/textures/VideoTexture) — reference for GPU video-texture updates; this demo retains per-floor canvas intermediates for temporal processing
+- [Pro Display rear-projection film](https://prodisplay.com/projection-screens/rear/rear-projection-film/) — reference for neutral-grey diffusion film, viewing angle, contrast and ambient-light behavior
 
 Downloaded reference images are retained in `assets/reference/` for this local concept study and shown with links back to their source pages. The official DOP is open data with attribution; review reproduction permissions for the BremenGalopp and press images before public publication.
 
@@ -76,6 +85,6 @@ The site location, orthophoto and official outer shell are real, but LoD2 does n
 1. obtain drawings or capture full photogrammetry;
 2. measure every pane, mullion, floor level and available interior throw;
 3. survey interior obstructions, power, blackout, cooling and audience sightlines on all three floors;
-4. test lens coverage, glazing loss and rear-projection diffusion film with each intended projector;
+4. confirm whether HfK's “Acer 6517” is the assumed H6517ST, inspect lamp hours, and test lens coverage, measured output, glazing loss and rear-projection film;
 5. choose and privacy-test the fence-sensor or camera-tracking system;
 6. augment the official shell with surveyed façade/interior geometry and export projector-camera guide renders.
