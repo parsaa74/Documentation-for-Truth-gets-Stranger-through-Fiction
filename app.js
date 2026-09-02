@@ -646,9 +646,66 @@ const tower = new THREE.Group();
 tower.position.copy(towerPosition);
 tower.rotation.y = towerRotation;
 scene.add(tower);
-const concrete = mat(0xd8d8d1);
-const concreteDark = mat(0x9da19c);
-const steel = mat(0x414944, { metalness: 0.52, roughness: 0.34 });
+// The September 2026 ground photograph shows a heavily weathered, cool-grey
+// shell rather than the clean white mass implied by LoD2. Small procedural maps
+// preserve that patina at every distance without adding another image download.
+function makeFacadeFinish(kind = 'render') {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(size, size);
+  const masonry = kind === 'masonry';
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = (y * size + x) * 4;
+      const grain = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+      const noise = (grain - Math.floor(grain) - .5) * (masonry ? 9 : 13);
+      const streak = Math.sin(x * .19 + Math.sin(x * .047) * 3.1) * 4 * Math.pow(y / size, 1.7);
+      const damp = Math.max(0, (y / size - .78) / .22) * (masonry ? 23 : 31);
+      const base = masonry ? 194 : 185;
+      image.data[index] = THREE.MathUtils.clamp(base + noise - damp - streak * .35, 0, 255);
+      image.data[index + 1] = THREE.MathUtils.clamp(base + 2 + noise - damp - streak * .2, 0, 255);
+      image.data[index + 2] = THREE.MathUtils.clamp(base - 1 + noise - damp, 0, 255);
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  if (masonry) {
+    context.strokeStyle = 'rgba(72,78,75,.38)';
+    context.lineWidth = 2;
+    const course = 32;
+    for (let y = course; y < size; y += course) {
+      context.beginPath(); context.moveTo(0, y); context.lineTo(size, y); context.stroke();
+      const offset = (y / course) % 2 ? 0 : 43;
+      for (let x = offset; x < size; x += 86) {
+        context.beginPath(); context.moveTo(x, y - course); context.lineTo(x, y); context.stroke();
+      }
+    }
+  } else {
+    const gradient = context.createLinearGradient(0, 0, 0, size);
+    gradient.addColorStop(0, 'rgba(255,255,255,.07)');
+    gradient.addColorStop(.68, 'rgba(75,84,80,0)');
+    gradient.addColorStop(1, 'rgba(41,51,46,.18)');
+    context.fillStyle = gradient; context.fillRect(0, 0, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
+const renderedConcreteMap = makeFacadeFinish();
+const masonryConcreteMap = makeFacadeFinish('masonry');
+const concrete = mat(0xd0d2cc, { roughness: .96, metalness: 0 });
+concrete.map = renderedConcreteMap;
+const concreteDark = mat(0x8e9690, { roughness: .98, metalness: 0 });
+concreteDark.map = renderedConcreteMap;
+const masonryConcrete = mat(0xd1d2cb, { roughness: .98, metalness: 0 });
+masonryConcrete.map = masonryConcreteMap;
+const steel = mat(0x363e3b, { metalness: 0.52, roughness: 0.34 });
+const agedGalvanized = mat(0x87918e, { metalness: .68, roughness: .48 });
+const shutterMaterial = mat(0x252c2b, { metalness: .35, roughness: .54 });
 const glass = new THREE.MeshPhysicalMaterial({
   color: 0x9bb8b4, metalness: 0, roughness: .1, transmission: .86,
   thickness: .008, ior: 1.5, attenuationColor: new THREE.Color(0x6f9690),
@@ -747,6 +804,13 @@ const TOWER_STORY_FLOORS = [4.34, 7.22, 10.16];
 const REAR_STAIR_INNER_RADIUS = .14;
 const REAR_STAIR_OUTER_RADIUS = 1.18;
 const REAR_STAIR_START_ANGLE = -Math.PI * .5;
+const PHOTO_STAIR_CENTER_X = 4.0;
+const PHOTO_STAIR_LOWER_Z = -3.05;
+const PHOTO_STAIR_UPPER_Z = 2.07;
+const PHOTO_STAIR_RISE = 4.02;
+const PHOTO_STAIR_STEP_COUNT = 24;
+const PHOTO_STAIR_WIDTH = .92;
+const PHOTO_STAIR_LANDING_Y = 4.23;
 const shellApertureMaterial = new THREE.MeshBasicMaterial({
   colorWrite: false,
   depthWrite: false,
@@ -919,6 +983,15 @@ new GLTFLoader().load('assets/models/commentator-tower-lod2.glb', gltf => {
     // the room geometry can be seen.
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     materials.forEach(material => {
+      material.side = THREE.DoubleSide;
+      if (material.name.includes('Wall')) {
+        material.color.set(0xb8bcb7);
+        material.roughness = .96;
+      } else if (material.name.includes('Roof')) {
+        material.color.set(0x68716e);
+        material.roughness = .72;
+        material.metalness = .18;
+      }
       material.stencilWrite = true;
       material.stencilRef = 1;
       material.stencilFunc = THREE.NotEqualStencilFunc;
@@ -1052,8 +1125,23 @@ function makeIntegratedTowerInterior() {
 
   box(interior, [.08, envelopeHeight, depth], [-width * .5, (envelopeBottom + envelopeTop) * .5, centerZ], roomWall);
   box(interior, [.08, envelopeHeight, depth], [width * .5, (envelopeBottom + envelopeTop) * .5, centerZ], roomWall);
-  // The official rear shell is the room's rear wall; omitting a duplicate here
-  // lets the stencil-cut stair doors open directly onto each floor.
+  // Screen-space stencil apertures also affect farther shell fragments along
+  // the same camera ray. A segmented inner rear wall prevents a front window
+  // from revealing the tower's outside/back face while retaining real openings
+  // at the three rear stair doors.
+  const rearDoorLeft = REAR_STAIR_CENTER.x - .55;
+  const rearDoorRight = REAR_STAIR_CENTER.x + .55;
+  const roomLeft = -width * .5;
+  const roomRight = width * .5;
+  storyFloors.forEach((floorY, floor) => {
+    const ceilingY = storyCeilings[floor];
+    const leftWidth = rearDoorLeft - roomLeft;
+    const rightWidth = roomRight - rearDoorRight;
+    box(interior, [leftWidth, ceilingY - floorY, .08], [(roomLeft + rearDoorLeft) * .5, (floorY + ceilingY) * .5, backZ], roomWall);
+    box(interior, [rightWidth, ceilingY - floorY, .08], [(rearDoorRight + roomRight) * .5, (floorY + ceilingY) * .5, backZ], roomWall);
+    const headerBottom = floorY + 2.04;
+    if (ceilingY > headerBottom) box(interior, [1.1, ceilingY - headerBottom, .08], [REAR_STAIR_CENTER.x, (headerBottom + ceilingY) * .5, backZ], roomWall);
+  });
   slabLevels.forEach(level => box(interior, [width, .13, depth], [0, level, centerZ], roomFloor));
 
   floorSpecs.forEach((spec, floor) => {
@@ -1090,18 +1178,136 @@ function makeIntegratedTowerInterior() {
   return interior;
 }
 const visibleInterior = makeIntegratedTowerInterior();
-// Deep white bands and overhanging slabs.
-for (const y of [4.67, 7.55, 10.48]) box(facadeDetails, [6.48, .7, .4], [0, y, -2.22], concrete);
-for (const y of [4.25, 7.14, 10.08]) box(facadeDetails, [6.9, .15, 4.7], [0, y, 0], concreteDark);
-box(facadeDetails, [7.15, .46, 4.9], [0, 12.88, 0], concrete);
-// Mullions match the repeated narrow panes in the lower panoramic bands.
-for (const spec of floorSpecs.slice(0, 2)) for (const x of [-1.9, -.95, 0, .95, 1.9]) box(facadeDetails, [.055, spec.height, .07], [x, spec.y, -2.48], steel);
-box(facadeDetails, [.06, floorSpecs[2].height, .07], [floorSpecs[2].x, floorSpecs[2].y, -2.48], steel);
-// Dark arched opening at ground level; the LoD2 shell itself has no openings.
+// Photograph-matched block parapets, projecting balcony noses and black drip
+// lines make each storey read as a separate, slightly cantilevered volume.
+for (const y of [4.67, 7.55]) box(facadeDetails, [6.48, .7, .4], [0, y, -2.22], masonryConcrete);
+box(facadeDetails, [6.48, .7, .4], [0, 10.48, -2.22], concrete);
+for (const y of [4.25, 7.14, 10.08]) {
+  box(facadeDetails, [6.98, .17, 4.82], [0, y, 0], concreteDark);
+  box(facadeDetails, [6.92, .045, .08], [0, y - .105, -2.49], shutterMaterial);
+}
+
+// The top is a deep corrugated-metal hood in the new close photograph, not a
+// plain concrete slab. A dark soffit and fine standing ribs retain its profile
+// in silhouette and in grazing evening light.
+box(facadeDetails, [7.36, .68, 4.96], [0, 12.76, 0], agedGalvanized);
+box(facadeDetails, [7.38, .09, 4.98], [0, 12.39, 0], shutterMaterial);
+for (let index = 0; index <= 52; index++) {
+  const x = THREE.MathUtils.lerp(-3.63, 3.63, index / 52);
+  box(facadeDetails, [.025, .64, .045], [x, 12.76, -2.505], agedGalvanized);
+}
+
+function addFacadeFrame(spec, divisions, transom = false) {
+  const frameDepth = .075;
+  const left = spec.x - spec.width * .5;
+  const right = spec.x + spec.width * .5;
+  const bottom = spec.y - spec.height * .5;
+  const top = spec.y + spec.height * .5;
+  box(facadeDetails, [spec.width + .08, .075, frameDepth], [spec.x, bottom, -2.495], steel);
+  box(facadeDetails, [spec.width + .08, .075, frameDepth], [spec.x, top, -2.495], steel);
+  for (const x of [left, ...divisions, right]) box(facadeDetails, [.065, spec.height, frameDepth], [x, spec.y, -2.495], steel);
+  if (transom) box(facadeDetails, [spec.width, .055, frameDepth], [spec.x, spec.y + spec.height * .32, -2.495], steel);
+}
+addFacadeFrame(floorSpecs[0], [-1.9, -.95, 0, .95, 1.9], true);
+addFacadeFrame(floorSpecs[1], [-1.9, -.95, 0, .95, 1.9], true);
+addFacadeFrame(floorSpecs[2], [floorSpecs[2].x], false);
+
+// The left half of the upper control room is a recessed horizontal roller
+// shutter. It is as visually important as the asymmetric two-pane window.
+const shutterX = 1.39;
+const shutterWidth = 2.62;
+box(facadeDetails, [shutterWidth, 1.32, .055], [shutterX, windowRows[2], -2.46], shutterMaterial);
+for (let index = 0; index < 24; index++) {
+  const y = windowRows[2] - .63 + index * 1.26 / 23;
+  box(facadeDetails, [shutterWidth - .08, .018, .035], [shutterX, y, -2.495], steel);
+}
+for (const x of [shutterX - shutterWidth * .5, shutterX + shutterWidth * .5]) {
+  box(facadeDetails, [.075, 1.38, .075], [x, windowRows[2], -2.49], steel);
+}
+
+// The base is genuinely open in the photograph. Stencil out the LoD2 wall,
+// recess a glazed link and add the visible mullions and diagonal steel bracing.
 const arch = new THREE.Shape();
 arch.moveTo(-2.7, 0); arch.lineTo(-2.7, 2.75); arch.bezierCurveTo(-1.7, 3.8, 1.7, 3.8, 2.7, 2.75); arch.lineTo(2.7, 0); arch.closePath();
-const archMesh = new THREE.Mesh(new THREE.ShapeGeometry(arch, 24), new THREE.MeshBasicMaterial({ color: 0x07100d, side: THREE.DoubleSide }));
-archMesh.position.set(0, .03, -2.4); facadeDetails.add(archMesh);
+const archAperture = new THREE.Mesh(new THREE.ShapeGeometry(arch, 32), shellApertureMaterial);
+archAperture.position.set(0, .03, -2.43); archAperture.renderOrder = -101; facadeDetails.add(archAperture);
+const archRecess = new THREE.Mesh(
+  new THREE.ShapeGeometry(arch, 32),
+  new THREE.MeshPhysicalMaterial({ color: 0x263936, roughness: .2, metalness: .04, transmission: .38, transparent: true, opacity: .72, depthWrite: false, side: THREE.DoubleSide })
+);
+archRecess.position.set(0, .03, -2.25); archRecess.renderOrder = 0; facadeDetails.add(archRecess);
+for (const x of [-2.35, -1.18, 0, 1.18, 2.35]) box(facadeDetails, [.055, 2.65, .065], [x, 1.35, -2.31], steel);
+for (const y of [.72, 1.58, 2.42]) box(facadeDetails, [5.15, .055, .065], [0, y, -2.31], steel);
+function addArchBrace(from, to) {
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  box(facadeDetails, [Math.hypot(dx, dy), .035, .04], [(from[0] + to[0]) * .5, (from[1] + to[1]) * .5, -2.285], steel, [0, 0, Math.atan2(dy, dx)]);
+}
+addArchBrace([-2.28, .22], [-.1, 2.55]);
+addArchBrace([2.28, .22], [.1, 2.55]);
+
+// A conventional straight exterior stair is clearly visible on the tower's
+// left flank. The earlier spiral remains available only in exploratory modes.
+function makePhotoAlignedSideStair() {
+  const stair = new THREE.Group();
+  stair.name = 'Photo-aligned lower side stair';
+  const run = PHOTO_STAIR_UPPER_Z - PHOTO_STAIR_LOWER_Z;
+  for (let index = 0; index < PHOTO_STAIR_STEP_COUNT; index++) {
+    const progress = index / (PHOTO_STAIR_STEP_COUNT - 1);
+    box(stair, [PHOTO_STAIR_WIDTH, .06, .34], [PHOTO_STAIR_CENTER_X, .12 + progress * PHOTO_STAIR_RISE, PHOTO_STAIR_LOWER_Z + progress * run], agedGalvanized);
+    if (index % 3 === 0) {
+      for (const x of [PHOTO_STAIR_CENTER_X - .5, PHOTO_STAIR_CENTER_X + .5]) box(stair, [.035, .84, .035], [x, .56 + progress * PHOTO_STAIR_RISE, PHOTO_STAIR_LOWER_Z + progress * run], steel);
+    }
+  }
+  box(stair, [1, .1, 1.02], [PHOTO_STAIR_CENTER_X, PHOTO_STAIR_LANDING_Y - .05, 2.3], agedGalvanized);
+
+  // Short bridge overlaps both the side landing and the existing rear-stair
+  // landing. It clears the façade instead of driving the treads through it and
+  // turns both stairs into one continuous circulation route.
+  const connectorCenterX = 3.08;
+  const connectorWidth = 1.48;
+  box(stair, [connectorWidth, .11, .82], [connectorCenterX, 4.27, 2.72], agedGalvanized);
+  for (const x of [connectorCenterX - connectorWidth * .5, connectorCenterX + connectorWidth * .5]) {
+    box(stair, [.035, .86, .035], [x, 4.72, 3.14], steel);
+  }
+  const connectorRail = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.LineCurve3(new THREE.Vector3(2.34, 5.16, 3.14), new THREE.Vector3(3.82, 5.16, 3.14)), 12, .032, 7, false),
+    steel
+  );
+  connectorRail.castShadow = true; connectorRail.receiveShadow = true; stair.add(connectorRail);
+
+  const lower = new THREE.Vector3(PHOTO_STAIR_CENTER_X, .08, PHOTO_STAIR_LOWER_Z - .1);
+  const upper = new THREE.Vector3(PHOTO_STAIR_CENTER_X, PHOTO_STAIR_RISE + .14, PHOTO_STAIR_UPPER_Z + .07);
+  const handLower = new THREE.Vector3(PHOTO_STAIR_CENTER_X, .98, PHOTO_STAIR_LOWER_Z - .1);
+  const handUpper = new THREE.Vector3(PHOTO_STAIR_CENTER_X, PHOTO_STAIR_RISE + 1.04, PHOTO_STAIR_UPPER_Z + .07);
+  function addRail(from, to, radius) {
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 24, radius, 7, false), steel);
+    tube.castShadow = true; tube.receiveShadow = true; stair.add(tube);
+  }
+  for (const xOffset of [-.48, .48]) {
+    addRail(lower.clone().add(new THREE.Vector3(xOffset, 0, 0)), upper.clone().add(new THREE.Vector3(xOffset, 0, 0)), .035);
+    addRail(handLower.clone().add(new THREE.Vector3(xOffset, 0, 0)), handUpper.clone().add(new THREE.Vector3(xOffset, 0, 0)), .032);
+  }
+  tower.add(stair);
+  return stair;
+}
+const photoAlignedSideStair = makePhotoAlignedSideStair();
+
+// Drainage, a slim aerial and sparse ledge growth carry the small asymmetries
+// visible in the close view without turning the reconstruction into a ruin.
+const drainMaterial = mat(0x59635f, { metalness: .48, roughness: .58 });
+box(facadeDetails, [.085, 4.05, .085], [3.25, 2.05, -2.27], drainMaterial);
+box(facadeDetails, [.035, 1.15, .035], [3.18, 12.05, -2.18], drainMaterial);
+const weedMaterial = mat(0x344937, { roughness: 1, metalness: 0 });
+function addLedgeWeed(rootX, rootY, scale = 1) {
+  [[0, .58], [-.21, .38], [.24, .44], [-.3, .63], [.17, .74]].forEach(([offset, height], index) => {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(.012, .018, height * scale, 6), weedMaterial);
+    stem.position.set(rootX + offset * scale, rootY + height * scale * .5, -2.52 - index * .002);
+    stem.rotation.z = -offset * .55;
+    facadeDetails.add(stem);
+  });
+}
+addLedgeWeed(-2.35, 7.24, .72);
+addLedgeWeed(-2.75, 10.18, .48);
 
 // Three independent media players let movement fracture one moment across the
 // three occupied floors. Canvas textures stand in for the later TouchDesigner feeds.
@@ -1937,6 +2143,7 @@ function setView(name, immediate = false) {
   });
   if (officialShell) officialShell.visible = name !== 'projector';
   manualShell.visible = !officialShell || name === 'projector';
+  rearSpiralStair.visible = name === 'projector' || name === 'pov' || name === 'aerial';
   cutawayParts.forEach(part => { part.visible = name !== 'projector'; });
   towerLabel.visible = name === 'aerial';
   if (name !== 'pov') doorPrompt.classList.remove('active');
@@ -2248,6 +2455,28 @@ function walkSurfaceHeight(localX, localZ, currentEyeY) {
   const dz = localZ - REAR_STAIR_CENTER.y;
   const radius = Math.hypot(dx, dz);
 
+  // The photograph-matched straight stair is a discrete walk surface rather
+  // than decoration. Quantizing progress to the same 24 tread elevations gives
+  // each visible step a physical top; the height gate prevents stepping onto
+  // the flight from underneath or snapping up when approaching from its side.
+  const photoStairRun = PHOTO_STAIR_UPPER_Z - PHOTO_STAIR_LOWER_Z;
+  const withinPhotoStairWidth = Math.abs(localX - PHOTO_STAIR_CENTER_X) < PHOTO_STAIR_WIDTH * .5 + .08;
+  const withinPhotoStairRun = localZ > PHOTO_STAIR_LOWER_Z - .2 && localZ < PHOTO_STAIR_UPPER_Z + .2;
+  if (withinPhotoStairWidth && withinPhotoStairRun) {
+    const progress = THREE.MathUtils.clamp((localZ - PHOTO_STAIR_LOWER_Z) / photoStairRun, 0, 1);
+    const treadIndex = Math.round(progress * (PHOTO_STAIR_STEP_COUNT - 1));
+    const stairHeight = .15 + treadIndex / (PHOTO_STAIR_STEP_COUNT - 1) * PHOTO_STAIR_RISE;
+    if (Math.abs(stairHeight - currentFootY) < .62) return stairHeight;
+  }
+  if (Math.abs(localX - PHOTO_STAIR_CENTER_X) < .55 && localZ > 1.78 && localZ < 2.84) {
+    if (Math.abs(PHOTO_STAIR_LANDING_Y - currentFootY) < .64) return PHOTO_STAIR_LANDING_Y;
+  }
+  // Connector from the photo stair to the first rear landing.
+  if (localX > 2.3 && localX < 4.05 && localZ > 2.27 && localZ < 3.17) {
+    const connectorHeight = REAR_STAIR_LEVELS[1] + .055;
+    if (Math.abs(connectorHeight - currentFootY) < .64) return connectorHeight;
+  }
+
   // Follow the helical tread surface. At any azimuth there is one candidate
   // per floor flight; selecting the candidate nearest the current foot height
   // keeps movement continuous across each full turn and landing.
@@ -2281,7 +2510,15 @@ function updatePov(delta) {
   const strafeInput = (movementKeys.has('KeyD') || movementKeys.has('ArrowRight') ? 1 : 0) - (movementKeys.has('KeyA') || movementKeys.has('ArrowLeft') ? 1 : 0);
   const hasInput = forwardInput !== 0 || strafeInput !== 0;
   const wantsToRun = hasInput && (movementKeys.has('ShiftLeft') || movementKeys.has('ShiftRight'));
-  const targetSpeed = wantsToRun ? POV_RUN_SPEED : hasInput ? POV_WALK_SPEED : 0;
+  const onPhotoStairPlan = Math.abs(povLocalPosition.x - PHOTO_STAIR_CENTER_X) < .56 &&
+    povLocalPosition.z > PHOTO_STAIR_LOWER_Z - .3 && povLocalPosition.z < 2.86;
+  // A 45 km/h sprint can cross several risers in one rendered frame and skip
+  // their height gates. Brake to a plausible stair pace as soon as the player
+  // enters the flight or landing, while retaining normal acceleration outside.
+  const photoStairSpeedLimit = 2;
+  if (onPhotoStairPlan && povVelocity.length() > photoStairSpeedLimit) povVelocity.setLength(photoStairSpeedLimit);
+  let targetSpeed = wantsToRun ? POV_RUN_SPEED : hasInput ? POV_WALK_SPEED : 0;
+  if (onPhotoStairPlan) targetSpeed = Math.min(targetSpeed, photoStairSpeedLimit);
   const inputLength = Math.hypot(forwardInput, strafeInput) || 1;
 
   const lookBlend = 1 - Math.exp(-delta * 28);
@@ -2316,8 +2553,8 @@ function updatePov(delta) {
   povLocalPosition.x += povVelocity.x * delta;
   povLocalPosition.z += povVelocity.y * delta;
 
-  // Upper rooms can only be crossed at an open rear access door. This keeps
-  // the windows and side walls from becoming accidental entrances in Walk.
+  // Upper rooms can only be crossed at an open rear access door. Windows and
+  // side walls stay solid; the photo stair now connects to this rear landing.
   const footYBeforeMove = povLocalPosition.y - povJumpOffset - 1.72;
   if (footYBeforeMove > 3.5) {
     const wasInside = Math.abs(previousLocalX) < 2.93 && previousLocalZ > -2.04 && previousLocalZ < 2.27;
