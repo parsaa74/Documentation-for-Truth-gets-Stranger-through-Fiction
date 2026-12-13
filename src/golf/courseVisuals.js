@@ -98,6 +98,57 @@ function createFlagTexture(label, bgHex = '#c94932', fgHex = '#f5f0e2') {
   return tex;
 }
 
+/** Generate procedural urethane golf ball dimple normal map + crisp pro alignment stripe albedo! */
+function createGolfBallTextures() {
+  const S = 256;
+  // 1. Albedo: pearlescent urethane white + subtle grey tour alignment stripe so rolling spin is unmistakably visible!
+  const aCan = document.createElement('canvas');
+  aCan.width = aCan.height = S;
+  const actx = aCan.getContext('2d');
+  actx.fillStyle = '#f8f8f5';
+  actx.fillRect(0, 0, S, S);
+  // Subtle equator alignment line + brand stamp
+  actx.fillStyle = '#333b37';
+  actx.fillRect(0, S * 0.488, S, S * 0.024);
+  actx.fillStyle = '#c5a044';
+  actx.fillRect(S * 0.2, S * 0.494, S * 0.6, S * 0.012);
+  const albedo = new THREE.CanvasTexture(aCan);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+
+  // 2. Dimple normal map (hexagonal staggered concave dimples)
+  const nCan = document.createElement('canvas');
+  nCan.width = nCan.height = S;
+  const nctx = nCan.getContext('2d');
+  const img = nctx.createImageData(S, S);
+  const cols = 16;
+  const rows = 10;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const fy = (y / S) * rows;
+      const rowI = Math.floor(fy);
+      const fx = (x / S) * cols + (rowI % 2) * 0.5;
+      const dx = (fx - Math.floor(fx) - 0.5) * 2.0;
+      const dy = (fy - rowI - 0.5) * 2.0;
+      const r2 = dx * dx + dy * dy;
+      let nx = 0;
+      let ny = 0;
+      if (r2 < 0.62) {
+        nx = dx * 0.55;
+        ny = dy * 0.55;
+      }
+      const nz = Math.sqrt(Math.max(0.1, 1 - nx * nx - ny * ny));
+      const p = (y * S + x) * 4;
+      img.data[p] = Math.round((nx * 0.5 + 0.5) * 255);
+      img.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      img.data[p + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      img.data[p + 3] = 255;
+    }
+  }
+  nctx.putImageData(img, 0, 0);
+  const normal = new THREE.CanvasTexture(nCan);
+  return { albedo, normal };
+}
+
 export function createGolfCourseVisuals(scene, terrainSystem) {
   const { sampleTerrainHeight } = terrainSystem;
   const courseGroup = new THREE.Group();
@@ -400,20 +451,29 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
   gameplayGroup.visible = false;
   scene.add(gameplayGroup);
 
-  // High-visibility dimpled golf ball + soft contact shadow dot
+  // High-visibility dimpled urethane golf ball (with real spin alignment stripe & dimple normal map!)
+  const ballTex = createGolfBallTextures();
   const ballMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xffffff,
-    emissive: 0x3b3d38,
-    emissiveIntensity: 0.25,
-    roughness: 0.24,
+    map: ballTex.albedo,
+    normalMap: ballTex.normal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    emissive: 0x262824,
+    emissiveIntensity: 0.14,
+    roughness: 0.22,
     metalness: 0.04,
   });
-  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.032, 18, 14), ballMat);
+  const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.030, 22, 16), ballMat);
   ballMesh.castShadow = true;
   gameplayGroup.add(ballMesh);
 
-  const ballShadowMat = new THREE.MeshBasicMaterial({ color: 0x050806, transparent: true, opacity: 0.45, depthWrite: false });
-  const ballShadowMesh = new THREE.Mesh(new THREE.CircleGeometry(0.07, 14), ballShadowMat);
+  // Authentic wooden golf tee beneath the ball on tee shots
+  const teePegMat = new THREE.MeshStandardNodeMaterial({ color: 0xe6d7b8, roughness: 0.65 });
+  const teePegMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.004, 0.068, 8), teePegMat);
+  teePegMesh.visible = false;
+  gameplayGroup.add(teePegMesh);
+
+  const ballShadowMat = new THREE.MeshBasicMaterial({ color: 0x050806, transparent: true, opacity: 0.5, depthWrite: false });
+  const ballShadowMesh = new THREE.Mesh(new THREE.CircleGeometry(0.075, 14), ballShadowMat);
   ballShadowMesh.rotation.x = -Math.PI / 2;
   gameplayGroup.add(ballShadowMesh);
 
@@ -577,6 +637,36 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
     }
   }
 
+  function spawnRollSpray(pos, vel, lie = 'fairway', wetness = 0.2) {
+    // Fine turf clippings & morning dew droplets flicked backward off the spinning golf ball!
+    const isWet = wetness > 0.35 && Math.random() < 0.55;
+    const col =
+      lie === 'bunker'
+        ? new THREE.Color(0xe6d2a4)
+        : isWet
+          ? new THREE.Color(0xdceef2)
+          : new THREE.Color(0x4b7433);
+    pMat.color.copy(col);
+    const hSpd = Math.hypot(vel.x, vel.z) || 1;
+    const bx = -vel.x / hSpd;
+    const bz = -vel.z / hSpd;
+    const count = lie === 'rough' ? 5 : 3;
+    for (let i = 0; i < count; i++) {
+      const spread = (Math.random() - 0.5) * 1.4;
+      particles.push({
+        x: pos.x + (Math.random() - 0.5) * 0.08,
+        y: pos.y + 0.02,
+        z: pos.z + (Math.random() - 0.5) * 0.08,
+        vx: bx * (0.8 + Math.random() * 1.4) + -bz * spread,
+        vy: 0.8 + Math.random() * 1.5,
+        vz: bz * (0.8 + Math.random() * 1.4) + bx * spread,
+        life: 0.22 + Math.random() * 0.22,
+        maxLife: 0.45,
+      });
+      if (particles.length > maxParticles) particles.shift();
+    }
+  }
+
   function updateFromWeather(state) {
     uWindDir.value.copy(state.windVector);
     uWindSpeed.value = state.windStrength;
@@ -593,6 +683,9 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
     nowSec,
     isGolfMode,
     ballPos,
+    ballQuat,
+    isRolling,
+    showTeePeg,
     cameraPos,
     trailPoints,
     aimArc,
@@ -608,37 +701,48 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
     gameplayGroup.visible = isGolfMode;
     if (!isGolfMode) return;
 
-    // 1. Golf ball position + distance-adaptive crisp visibility scale + ground shadow dot
+    // 1. Golf ball position + real tumbling quaternion + distance-adaptive visibility scale + tee peg + shadow
     ballMesh.position.copy(ballPos);
+    if (ballQuat) ballMesh.quaternion.copy(ballQuat);
     const camDist = cameraPos ? cameraPos.distanceTo(ballPos) : 4;
-    const visScale = THREE.MathUtils.clamp(0.85 + camDist * 0.016, 0.85, 3.8);
+    // Stay crisp & physically proportioned up close while rolling through grass; scale gently at 100+ m!
+    const visScale = isRolling
+      ? THREE.MathUtils.clamp(0.95 + camDist * 0.012, 0.95, 2.2)
+      : THREE.MathUtils.clamp(0.95 + camDist * 0.018, 0.95, 3.8);
     ballMesh.scale.setScalar(visScale);
 
     const gy = sampleTerrainHeight(ballPos.x, ballPos.z);
-    ballShadowMesh.position.set(ballPos.x, gy + 0.035, ballPos.z);
-    const alt = Math.max(0, ballPos.y - gy);
-    const shScale = Math.max(0.4, 1.15 - alt * 0.04);
-    ballShadowMesh.scale.setScalar(shScale);
-    ballShadowMat.opacity = THREE.MathUtils.clamp(0.46 - alt * 0.025, 0.06, 0.46);
+    teePegMesh.visible = Boolean(showTeePeg);
+    if (showTeePeg) {
+      teePegMesh.position.set(ballPos.x, gy + 0.024, ballPos.z);
+    }
 
-    // 2. Volumetric Broadcast Shot Tracer Comet Stream
+    ballShadowMesh.position.set(ballPos.x, gy + 0.032, ballPos.z);
+    const alt = Math.max(0, ballPos.y - gy);
+    const shScale = Math.max(0.42, 1.15 - alt * 0.04);
+    ballShadowMesh.scale.setScalar(shScale);
+    ballShadowMat.opacity = THREE.MathUtils.clamp(0.5 - alt * 0.025, 0.06, 0.5);
+
+    // 2. Volumetric Broadcast Shot Tracer Comet Stream (keeps immediate space around rolling ball crystal clear!)
     if (trailPoints && trailPoints.length > 1) {
       const totalPts = trailPoints.length;
       const sampleN = Math.min(maxTracerDots, totalPts);
+      let outIdx = 0;
       for (let i = 0; i < sampleN; i++) {
         const srcIdx = Math.floor((i / Math.max(1, sampleN - 1)) * (totalPts - 1));
         const p = trailPoints[srcIdx];
-        const ageT = i / Math.max(1, sampleN - 1); // 0 = oldest tail, 1 = right behind ball
-        const distScale = THREE.MathUtils.clamp(0.45 + (cameraPos ? cameraPos.distanceTo(p) * 0.015 : 0.4), 0.45, 2.2);
+        if (isRolling && p.distanceTo(ballPos) < 1.1) continue;
+        const ageT = i / Math.max(1, sampleN - 1);
+        const distScale = THREE.MathUtils.clamp(0.4 + (cameraPos ? cameraPos.distanceTo(p) * 0.013 : 0.35), 0.4, 2.0);
         tmpDummy.position.copy(p);
         tmpDummy.rotation.set(0, 0, 0);
-        tmpDummy.scale.setScalar((0.35 + ageT * 0.95) * distScale);
+        tmpDummy.scale.setScalar((0.32 + ageT * 0.85) * distScale * (isRolling ? 0.65 : 1.0));
         tmpDummy.updateMatrix();
-        tracerInst.setMatrixAt(i, tmpDummy.matrix);
+        tracerInst.setMatrixAt(outIdx++, tmpDummy.matrix);
       }
-      tracerInst.count = sampleN;
+      tracerInst.count = outIdx;
       tracerInst.instanceMatrix.needsUpdate = true;
-      tracerInst.visible = true;
+      tracerInst.visible = outIdx > 0;
     } else {
       tracerInst.visible = false;
     }
@@ -748,6 +852,7 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
     courseGroup,
     gameplayGroup,
     spawnBurst,
+    spawnRollSpray,
     updateFromWeather,
     updateVisuals,
   };

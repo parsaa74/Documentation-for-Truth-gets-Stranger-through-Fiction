@@ -89,11 +89,15 @@ export class GolfBallPhysics {
     this.pos = new THREE.Vector3();
     this.vel = new THREE.Vector3();
     this.omega = new THREE.Vector3(); // world-space rad/s
+    this.quat = new THREE.Quaternion(); // physical 3D spin & no-slip rolling orientation!
     this.active = false;
     this.isRolling = false;
     this.holed = false;
     this.inWater = false;
     this.restTimer = 0;
+    this._sprayTimer = 0;
+    this._rollAxis = new THREE.Vector3();
+    this._dq = new THREE.Quaternion();
 
     // Shot telemetry (TrackMan-style live readout)
     this.shotStart = new THREE.Vector3();
@@ -119,6 +123,7 @@ export class GolfBallPhysics {
     this.pos.set(wx, h + yOffset, wz);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
+    this.quat.identity();
     this.active = false;
     this.isRolling = false;
     this.holed = false;
@@ -240,6 +245,14 @@ export class GolfBallPhysics {
         this.vel.addScaledVector(this._k2v, dt);
         this.omega.multiplyScalar(Math.exp(-0.08 * dt));
 
+        // Visually integrate physical airborne spin onto ball quaternion
+        const wMag = this.omega.length();
+        if (wMag > 0.2) {
+          this._rollAxis.copy(this.omega).divideScalar(wMag);
+          this._dq.setFromAxisAngle(this._rollAxis, Math.min(0.45, wMag * dt));
+          this.quat.premultiply(this._dq).normalize();
+        }
+
         // Tree trunk & canopy collisions during flight
         if (this.nature?.treeColliders && this.pos.y < groundY + 18) {
           for (let i = 0; i < this.nature.treeColliders.length; i++) {
@@ -277,7 +290,7 @@ export class GolfBallPhysics {
           }
         }
       } else {
-        // True DGM1 Slope-Break Rolling Physics!
+        // True DGM1 Slope-Break + Grass-Blade Resistance Rolling Physics!
         sampleTerrainNormal(this.terrain.sampleTerrainHeight, this.pos.x, this.pos.z, 0.32, this._nrm);
         const surf = classifyGolfSurface(this.pos.x, this.pos.z, activeHole);
         const lieP = LIE_PARAMS[surf.lie] || LIE_PARAMS.fairway;
@@ -286,15 +299,16 @@ export class GolfBallPhysics {
         const gDotN = -GRAVITY * this._nrm.y;
         const slopeAx = -gDotN * this._nrm.x;
         const slopeAz = -gDotN * this._nrm.z;
-        // Amplify subtle DGM1 putting green slopes slightly so breaks are legible & rewarding
         const slopeGain = surf.lie === 'green' ? 1.55 : 1.15;
         this.vel.x += slopeAx * slopeGain * dt;
         this.vel.z += slopeAz * slopeGain * dt;
 
-        // Wet Bremen grass slows Stimpmeter roll realistically
+        // Wet Bremen grass slows Stimpmeter roll + quadratic grass-blade deflection drag in rough/fairway!
         const wetFactor = 1.0 + wetness * (surf.lie === 'green' ? 0.34 : 0.45);
-        const decel = lieP.rollDecel * wetFactor;
         const hSpeed = Math.hypot(this.vel.x, this.vel.z);
+        const bladeQuadDrag =
+          surf.lie === 'rough' ? 0.14 : surf.lie === 'fairway' ? 0.035 : surf.lie === 'bunker' ? 0.42 : 0.008;
+        const decel = (lieP.rollDecel + bladeQuadDrag * hSpeed * hSpeed) * wetFactor;
         if (hSpeed > 0.001) {
           const drop = Math.min(hSpeed, decel * dt);
           const scale = (hSpeed - drop) / hSpeed;
@@ -310,8 +324,37 @@ export class GolfBallPhysics {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
         const nextGround = this.terrain.sampleTerrainHeight(this.pos.x, this.pos.z);
-        this.pos.y = nextGround + BALL_RADIUS;
+
+        // Authentic turf nestling depth + tiny fast-roll grass chatter in thick rough/fairway
+        const nestleScale =
+          surf.lie === 'bunker' ? 0.56 : surf.lie === 'rough' ? 0.68 : surf.lie === 'fairway' ? 0.92 : 1.0;
+        const chatterAmp = surf.lie === 'rough' ? 0.009 : surf.lie === 'fairway' ? 0.003 : 0;
+        const chatter = chatterAmp * Math.min(1, hSpeed / 6) * Math.abs(Math.sin(this.flightTime * 42));
+        this.pos.y = nextGround + BALL_RADIUS * nestleScale + chatter;
         this.vel.y = 0;
+
+        // True no-slip rolling rotation: omega_roll = (n x v) / R -> ball physically tumbles across blades!
+        if (hSpeed > 0.015) {
+          this._rollAxis.set(
+            this._nrm.y * this.vel.z - this._nrm.z * 0,
+            this._nrm.z * this.vel.x - this._nrm.x * this.vel.z,
+            this._nrm.x * 0 - this._nrm.y * this.vel.x
+          );
+          const axLen = this._rollAxis.length();
+          if (axLen > 1e-4) {
+            this._rollAxis.divideScalar(axLen);
+            const angle = (hSpeed * dt) / BALL_RADIUS;
+            this._dq.setFromAxisAngle(this._rollAxis, angle);
+            this.quat.premultiply(this._dq).normalize();
+          }
+        }
+
+        // Kick up fine grass flecks & morning dew spray when rolling briskly through turf!
+        this._sprayTimer += dt;
+        if (hSpeed > 2.4 && surf.lie !== 'green' && this._sprayTimer > 0.045) {
+          this._sprayTimer = 0;
+          callbacks.onGrassRoll?.(this.pos.clone(), this.vel.clone(), surf.lie, hSpeed);
+        }
       }
 
       // Check real carved OSM water pond hazards!

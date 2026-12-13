@@ -424,7 +424,11 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
       ball.step(simDelta, weatherState, playMode === 'course' ? currentHole() : null, playMode === 'course' ? currentPinXZ() : null, {
         onBounce: (p, lie, spd) => {
           soundscape?.playGolfBounce?.(lie, spd);
-          if (lie === 'bunker' && spd > 2.5) visuals.spawnBurst(p, 'bunker', 16);
+          if (lie === 'bunker' && spd > 1.8) visuals.spawnBurst(p, 'bunker', 18);
+          else if (spd > 3.2) visuals.spawnBurst(p, 'turf', 10);
+        },
+        onGrassRoll: (p, v, lie) => {
+          visuals.spawnRollSpray(p, v, lie, weatherState.wetness || 0);
         },
         onWaterHazard: handleWaterHazard,
         onCupDrop: handleCupDrop,
@@ -467,18 +471,23 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
       desiredCamPos.set(ball.pos.x - dirX * 26, groundY + 46, ball.pos.z - dirZ * 26);
       desiredCamLook.set(midX, terrainSystem.sampleTerrainHeight(midX, midZ) + 2, midZ);
     } else if (phase === 'flight' || phase === 'swingAnim') {
-      // PGA TV Follow Tracer Camera smoothly tracking the soaring ball!
+      // PGA TV Follow Camera: soaring aerial chase -> intimate low grass-level rolling cam on touchdown!
       const velXZ = Math.hypot(ball.vel.x, ball.vel.z);
-      const trackDirX = velXZ > 1.2 ? ball.vel.x / velXZ : dirX;
-      const trackDirZ = velXZ > 1.2 ? ball.vel.z / velXZ : dirZ;
-      const behind = ball.isRolling ? 4.8 : 9.5;
-      const lift = ball.isRolling ? 2.4 : 4.2;
+      const trackDirX = velXZ > 0.6 ? ball.vel.x / velXZ : dirX;
+      const trackDirZ = velXZ > 0.6 ? ball.vel.z / velXZ : dirZ;
+      const behind = ball.isRolling ? 2.65 : 8.5;
+      const lift = ball.isRolling ? 1.18 : 3.8;
       desiredCamPos.set(
         ball.pos.x - trackDirX * behind,
-        Math.max(groundY + 1.5, ball.pos.y + lift),
+        Math.max(groundY + 0.95, ball.pos.y + lift),
         ball.pos.z - trackDirZ * behind
       );
-      desiredCamLook.set(ball.pos.x + trackDirX * 8, ball.pos.y + 0.3, ball.pos.z + trackDirZ * 8);
+      const lookAhead = ball.isRolling ? 3.2 : 8.5;
+      desiredCamLook.set(
+        ball.pos.x + trackDirX * lookAhead,
+        ball.pos.y + (ball.isRolling ? 0.08 : 0.35),
+        ball.pos.z + trackDirZ * lookAhead
+      );
     } else if (club.putter || currentLie === 'green') {
       // Low tactile green-reading putting camera!
       desiredCamPos.set(ball.pos.x - dirX * 3.8, groundY + 1.48, ball.pos.z - dirZ * 3.8);
@@ -514,6 +523,9 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
       nowSec,
       isGolfMode: true,
       ballPos: ball.pos,
+      ballQuat: ball.quat,
+      isRolling: ball.isRolling,
+      showTeePeg: currentLie === 'tee' && (phase === 'idle' || phase === 'power' || phase === 'accuracy'),
       cameraPos: camera.position,
       trailPoints: ball.trailPoints,
       aimArc: cachedAimArc,
@@ -601,6 +613,7 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
     triggerSwingAction,
     update,
     getSnapshot,
+    getBallPhysicsState: () => (active ? { pos: ball.pos, vel: ball.vel, active: ball.active } : null),
     onChange(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

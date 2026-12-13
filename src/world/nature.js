@@ -16,7 +16,6 @@ import {
   cos,
   dot,
   fract,
-  floor,
   vec2,
   vec3,
   vec4,
@@ -42,13 +41,14 @@ import {
   towerLocalToTrackLocal,
   worldToTowerLocal,
 } from '../config/site.js';
-import { isShortMowedGolfZone } from '../golf/courseData.js';
+import { classifyGolfSurface, isShortMowedGolfZone } from '../golf/courseData.js';
 
 /**
- * Build a genuine 3D curved, tapered multi-blade grass tuft geometry (no flat alpha-billboard cutouts!).
- * Each tuft has `bladeCount` individual arched 3D grass ribbons with varying height, lean, width & curl.
+ * Build a lush 3D curved, tapered multi-blade grass cluster geometry.
+ * Includes angled outward ground-cover blades so soil gaps disappear up close,
+ * plus taller arching crown blades that catch wind waves and sunlight!
  */
-function create3DGrassClusterGeometry(bladeCount = 11, radius = 0.22, minH = 0.14, maxH = 0.29) {
+function create3DGrassClusterGeometry(bladeCount = 15, radius = 0.25, minH = 0.09, maxH = 0.27) {
   const segs = 3;
   const positions = [];
   const normals = [];
@@ -57,35 +57,40 @@ function create3DGrassClusterGeometry(bladeCount = 11, radius = 0.22, minH = 0.1
   let vertOffset = 0;
 
   for (let b = 0; b < bladeCount; b++) {
-    const angle = (b / bladeCount) * Math.PI * 2 + seededRandom(b, 601) * 0.65;
-    const r = Math.pow(seededRandom(b, 602), 0.65) * radius;
+    const isUnderstory = b < Math.floor(bladeCount * 0.35);
+    const angle = (b / bladeCount) * Math.PI * 2 + seededRandom(b, 601) * 0.72;
+    const r = Math.pow(seededRandom(b, 602), 0.62) * radius;
     const bx = Math.cos(angle) * r;
     const bz = Math.sin(angle) * r;
-    const yaw = seededRandom(b, 603) * Math.PI * 2;
-    const h = THREE.MathUtils.lerp(minH, maxH, seededRandom(b, 604));
-    const baseW = THREE.MathUtils.lerp(0.018, 0.032, seededRandom(b, 605));
-    const lean = THREE.MathUtils.lerp(0.04, 0.15, seededRandom(b, 606));
+    const yaw = isUnderstory ? angle + (seededRandom(b, 603) - 0.5) * 0.7 : seededRandom(b, 603) * Math.PI * 2;
+    const h = isUnderstory
+      ? THREE.MathUtils.lerp(minH * 0.8, minH * 1.45, seededRandom(b, 604))
+      : THREE.MathUtils.lerp(minH * 1.15, maxH, seededRandom(b, 604));
+    const baseW = THREE.MathUtils.lerp(0.022, 0.036, seededRandom(b, 605));
+    // Understory blades splay wider outward to carpet the floor seamlessly
+    const lean = isUnderstory
+      ? THREE.MathUtils.lerp(0.11, 0.21, seededRandom(b, 606))
+      : THREE.MathUtils.lerp(0.045, 0.16, seededRandom(b, 606));
     const sideX = Math.cos(yaw);
     const sideZ = Math.sin(yaw);
     const fwdX = -sideZ;
     const fwdZ = sideX;
 
-    // 3 quad levels + tapered pointed tip vertex
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
       const arch = t * t * lean;
-      const y = h * (t - 0.12 * t * t * t);
+      const y = h * (t - 0.14 * t * t * t);
       const cx = bx + fwdX * arch;
       const cz = bz + fwdZ * arch;
 
-      // Normal tilts gently upward toward sky for soft continuous turf lighting
-      const nx = fwdX * (0.28 + 0.35 * t);
-      const ny = 0.88 - 0.18 * t;
-      const nz = fwdZ * (0.28 + 0.35 * t);
+      // Soft blended upward/outward normal for velvety continuous meadow shading
+      const nx = fwdX * (0.24 + 0.32 * t);
+      const ny = 0.90 - 0.16 * t;
+      const nz = fwdZ * (0.24 + 0.32 * t);
       const nLen = Math.hypot(nx, ny, nz) || 1;
 
       if (s < segs) {
-        const halfW = baseW * (1 - t * 0.78) * 0.5;
+        const halfW = baseW * (1 - t * 0.76) * 0.5;
         positions.push(cx - sideX * halfW, y, cz - sideZ * halfW);
         normals.push(nx / nLen, ny / nLen, nz / nLen);
         uvs.push(0, t);
@@ -94,20 +99,17 @@ function create3DGrassClusterGeometry(bladeCount = 11, radius = 0.22, minH = 0.1
         normals.push(nx / nLen, ny / nLen, nz / nLen);
         uvs.push(1, t);
       } else {
-        // Pointed blade tip
         positions.push(cx, y, cz);
         normals.push(nx / nLen, ny / nLen, nz / nLen);
         uvs.push(0.5, 1.0);
       }
     }
 
-    // Triangles for the lower quads
     for (let s = 0; s < segs - 1; s++) {
       const row0 = vertOffset + s * 2;
       const row1 = row0 + 2;
       indices.push(row0, row0 + 1, row1, row0 + 1, row1 + 1, row1);
     }
-    // Tip triangle
     const lastRow = vertOffset + (segs - 1) * 2;
     const tipIdx = lastRow + 2;
     indices.push(lastRow, lastRow + 1, tipIdx);
@@ -122,9 +124,8 @@ function create3DGrassClusterGeometry(bladeCount = 11, radius = 0.22, minH = 0.1
   return geom;
 }
 
-/** Build a tall 7-stalk swaying shoreline reed / sedge clump geometry for the 12 Bremen ponds. */
 function create3DReedClumpGeometry() {
-  return create3DGrassClusterGeometry(8, 0.24, 0.72, 1.38);
+  return create3DGrassClusterGeometry(9, 0.25, 0.72, 1.38);
 }
 
 export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
@@ -138,13 +139,158 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     sampleHardMaskCpu,
   } = terrainSystem;
 
-  // Shared live weather & player interaction uniforms
+  // Shared live weather, player & golf-ball interaction uniforms
   const uWindDir = uniform(new THREE.Vector2(1, 0));
   const uWindStrength = uniform(0.6);
   const uWetness = uniform(0.25);
   const uSunDir = uniform(new THREE.Vector3(0.3, 0.4, -0.8));
   const uDaylight = uniform(0.2);
   const uPlayerPos = uniform(new THREE.Vector3(9999, 0, 9999));
+  const uBallPos = uniform(new THREE.Vector3(9999, 99, 9999));
+  const uBallVelXZ = uniform(new THREE.Vector2(0, 0));
+
+  // -------------------------------------------------------------------------
+  // 0. Live Persistent GPU Grass-Wake & Bend Field (128x128 world-anchored DataTexture!)
+  //    R = bendX (-1..1), G = bendZ (-1..1), B = flatten/trample (0..1)
+  //    Stamps continuous rolling golf ball furrows & footsteps that spring back over ~3.5 s!
+  // -------------------------------------------------------------------------
+  const WAKE_RES = 128;
+  const WAKE_SPAN = 44.0; // covers 44 m x 44 m high-res wake window (~0.34 m/texel)
+  const wakeData = new Uint8Array(WAKE_RES * WAKE_RES * 4);
+  for (let i = 0; i < WAKE_RES * WAKE_RES; i++) {
+    wakeData[i * 4] = 128;
+    wakeData[i * 4 + 1] = 128;
+    wakeData[i * 4 + 2] = 0;
+    wakeData[i * 4 + 3] = 255;
+  }
+  const wakeTex = new THREE.DataTexture(wakeData, WAKE_RES, WAKE_RES, THREE.RGBAFormat, THREE.UnsignedByteType);
+  wakeTex.minFilter = THREE.LinearFilter;
+  wakeTex.magFilter = THREE.LinearFilter;
+  wakeTex.wrapS = THREE.ClampToEdgeWrapping;
+  wakeTex.wrapT = THREE.ClampToEdgeWrapping;
+  wakeTex.needsUpdate = true;
+
+  const uWakeCenter = uniform(new THREE.Vector2(TOWER_POSITION.x, TOWER_POSITION.z));
+  let wakeOriginX = TOWER_POSITION.x;
+  let wakeOriginZ = TOWER_POSITION.z;
+  let wakeDirty = false;
+  let wakeActivePixels = 0;
+  let prevBallStamp = null;
+
+  function recenterWake(targetX, targetZ) {
+    const texelSize = WAKE_SPAN / WAKE_RES;
+    const dxTex = Math.round((targetX - wakeOriginX) / texelSize);
+    const dzTex = Math.round((targetZ - wakeOriginZ) / texelSize);
+    if (Math.abs(dxTex) < 10 && Math.abs(dzTex) < 10) return;
+
+    // Shift existing wake buffer by exact integer texels so carved trails stay world-locked!
+    const copy = new Uint8Array(wakeData);
+    for (let z = 0; z < WAKE_RES; z++) {
+      const srcZ = z + dzTex;
+      for (let x = 0; x < WAKE_RES; x++) {
+        const srcX = x + dxTex;
+        const dstI = (z * WAKE_RES + x) * 4;
+        if (srcX >= 0 && srcX < WAKE_RES && srcZ >= 0 && srcZ < WAKE_RES) {
+          const srcI = (srcZ * WAKE_RES + srcX) * 4;
+          wakeData[dstI] = copy[srcI];
+          wakeData[dstI + 1] = copy[srcI + 1];
+          wakeData[dstI + 2] = copy[srcI + 2];
+          wakeData[dstI + 3] = 255;
+        } else {
+          wakeData[dstI] = 128;
+          wakeData[dstI + 1] = 128;
+          wakeData[dstI + 2] = 0;
+          wakeData[dstI + 3] = 255;
+        }
+      }
+    }
+    wakeOriginX += dxTex * texelSize;
+    wakeOriginZ += dzTex * texelSize;
+    uWakeCenter.value.set(wakeOriginX, wakeOriginZ);
+    wakeDirty = true;
+  }
+
+  function stampWakeDisc(wx, wz, radiusM, strength, dirX = 0, dirZ = 0) {
+    const u = (wx - wakeOriginX) / WAKE_SPAN + 0.5;
+    const v = (wz - wakeOriginZ) / WAKE_SPAN + 0.5;
+    if (u < 0.02 || u > 0.98 || v < 0.02 || v > 0.98) return;
+
+    const texelSize = WAKE_SPAN / WAKE_RES;
+    const cx = u * (WAKE_RES - 1);
+    const cz = v * (WAKE_RES - 1);
+    const rTex = Math.max(1.2, radiusM / texelSize);
+    const x0 = Math.max(0, Math.floor(cx - rTex));
+    const x1 = Math.min(WAKE_RES - 1, Math.ceil(cx + rTex));
+    const z0 = Math.max(0, Math.floor(cz - rTex));
+    const z1 = Math.min(WAKE_RES - 1, Math.ceil(cz + rTex));
+
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        const rx = x - cx;
+        const rz = z - cz;
+        const dist = Math.hypot(rx, rz);
+        if (dist > rTex) continue;
+        const falloff = 1 - dist / rTex;
+        const smoothF = falloff * falloff * (3 - 2 * falloff);
+        const flatAdd = Math.min(1, smoothF * strength);
+
+        // Blend radial outward parting + forward momentum push!
+        let px = dist > 0.05 ? rx / dist : dirX;
+        let pz = dist > 0.05 ? rz / dist : dirZ;
+        px = px * 0.72 + dirX * 0.45;
+        pz = pz * 0.72 + dirZ * 0.45;
+        const pLen = Math.hypot(px, pz) || 1;
+        px /= pLen;
+        pz /= pLen;
+
+        const idx = (z * WAKE_RES + x) * 4;
+        const curFlat = wakeData[idx + 2] / 255;
+        const nextFlat = Math.min(1, Math.max(curFlat, flatAdd));
+        if (nextFlat > 0.01) {
+          const curBx = (wakeData[idx] - 128) / 127;
+          const curBz = (wakeData[idx + 1] - 128) / 127;
+          const blend = Math.min(1, flatAdd * 0.85);
+          const nBx = THREE.MathUtils.clamp(curBx * (1 - blend) + px * blend, -1, 1);
+          const nBz = THREE.MathUtils.clamp(curBz * (1 - blend) + pz * blend, -1, 1);
+          wakeData[idx] = Math.round(128 + nBx * 127);
+          wakeData[idx + 1] = Math.round(128 + nBz * 127);
+          wakeData[idx + 2] = Math.round(nextFlat * 255);
+          wakeDirty = true;
+          wakeActivePixels++;
+        }
+      }
+    }
+  }
+
+  function stepWakeRecovery(delta) {
+    if (wakeActivePixels <= 0 && !wakeDirty) return;
+    // Elastic spring-back over ~3.5 seconds so parted golf trails stay visible then recover organically!
+    const decay = Math.max(1, Math.round(delta * 68));
+    let stillActive = 0;
+    for (let i = 0; i < WAKE_RES * WAKE_RES; i++) {
+      const idx = i * 4;
+      const flat = wakeData[idx + 2];
+      if (flat > 0) {
+        const nextF = Math.max(0, flat - decay);
+        wakeData[idx + 2] = nextF;
+        if (nextF === 0) {
+          wakeData[idx] = 128;
+          wakeData[idx + 1] = 128;
+        } else {
+          // Relax bend direction gently toward neutral
+          wakeData[idx] += Math.sign(128 - wakeData[idx]);
+          wakeData[idx + 1] += Math.sign(128 - wakeData[idx + 1]);
+          stillActive++;
+        }
+        wakeDirty = true;
+      }
+    }
+    wakeActivePixels = stillActive;
+    if (wakeDirty) {
+      wakeTex.needsUpdate = true;
+      wakeDirty = false;
+    }
+  }
 
   const texLoader = new THREE.TextureLoader();
   const loadColorTex = (url, repeat = false) => {
@@ -160,177 +306,241 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   };
 
   // -------------------------------------------------------------------------
-  // 1. AAA 3D Curved-Blade Grass & Meadow System (with subsurface sun translucency + player parting)
+  // 1. AAA Interactive 3D Curved-Blade Grass & Meadow System (~1,000,000+ blades!)
+  //    Multi-layer traveling wind gusts + live golf ball parting + persistent wake trails!
   // -------------------------------------------------------------------------
   const grassMat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
-    roughness: 0.84,
+    roughness: 0.82,
     metalness: 0.0,
   });
 
-  // Organic gusting wind wave + radial player trampling bend in TSL vertex stage
+  // Helper to sample wake texture in TSL (returns vec3(bendX, bendZ, flatten))
+  const sampleGrassWake = Fn(([worldXZ]) => {
+    const wuv = worldXZ.sub(uWakeCenter).div(WAKE_SPAN).add(0.5);
+    const inBounds =
+      smoothstep(0.0, 0.06, wuv.x)
+        .mul(smoothstep(1.0, 0.94, wuv.x))
+        .mul(smoothstep(0.0, 0.06, wuv.y))
+        .mul(smoothstep(1.0, 0.94, wuv.y));
+    const raw = texture(wakeTex, wuv.clamp(0.005, 0.995));
+    const bx = raw.r.sub(0.5).mul(2.0).mul(inBounds);
+    const bz = raw.g.sub(0.5).mul(2.0).mul(inBounds);
+    const flat = raw.b.mul(inBounds);
+    return vec3(bx, bz, flat);
+  });
+
   grassMat.positionNode = Fn(() => {
     const pos = positionLocal.toVar();
     const h = clamp(uv().y, 0.0, 1.0);
-    const bendWeight = pow(h, 1.85);
+    const bendWeight = pow(h, 1.75);
 
     const worldOrigin = modelWorldMatrix.mul(vec4(0, 0, 0, 1)).xyz;
-    const windPhase = dot(worldOrigin.xz, uWindDir.mul(0.11));
-    const gustPhase = dot(worldOrigin.xz, vec2(uWindDir.y.negate(), uWindDir.x).mul(0.058));
-    const speed = float(0.88).add(uWindStrength.mul(1.65));
+    // Domain-warped traveling Bremen wind gusts + cross-eddies + crisp resonant blade flutter
+    const warp = sin(worldOrigin.x.mul(0.032).add(time.mul(0.45)))
+      .mul(cos(worldOrigin.z.mul(0.028).sub(time.mul(0.38))))
+      .mul(1.8);
+    const windPhase = dot(worldOrigin.xz, uWindDir.mul(0.095)).add(warp);
+    const crossPhase = dot(worldOrigin.xz, vec2(uWindDir.y.negate(), uWindDir.x).mul(0.14));
+    const speed = float(1.15).add(uWindStrength.mul(2.1));
 
-    // Rolling macro wind wave across the 30 ha meadow + crisp tip flutter
-    const wave = sin(time.mul(speed).add(windPhase))
-      .mul(0.72)
-      .add(sin(time.mul(speed.mul(1.9)).add(windPhase.mul(2.3)).add(gustPhase)).mul(0.28));
-    const gustBoost = float(0.55).add(sin(time.mul(0.55).add(gustPhase)).mul(0.45));
-    const sway = bendWeight.mul(wave.add(0.32).mul(gustBoost)).mul(float(0.042).add(uWindStrength.mul(0.072)));
+    const macroGust = sin(time.mul(speed).sub(windPhase)).mul(0.62).add(0.45);
+    const eddy = sin(time.mul(speed.mul(1.75)).sub(windPhase.mul(2.1)).add(crossPhase)).mul(0.32);
+    const tipFlutter = sin(time.mul(float(3.6).add(uWindStrength.mul(3.4))).add(dot(worldOrigin.xz, vec2(3.7, 5.1)))).mul(0.14);
 
-    // Interactive radial player parting when walking/sprinting through the turf
-    const toBlade = worldOrigin.xz.sub(uPlayerPos.xz);
-    const playerDist = length(toBlade);
-    const pushStrength = smoothstep(1.38, 0.16, playerDist).mul(bendWeight).mul(0.24);
-    const pushDir = toBlade.div(max(playerDist, 0.001));
+    // Steady directional wind lean + dynamic gust waves (compressing height slightly as blades arc over!)
+    const windAmp = float(0.038).add(uWindStrength.mul(0.088));
+    const swayAlong = bendWeight.mul(macroGust.add(eddy).add(tipFlutter)).mul(windAmp);
+    const swayCross = bendWeight.mul(eddy.mul(0.55).add(tipFlutter.mul(0.6))).mul(windAmp);
 
-    pos.x.addAssign(sway.mul(uWindDir.x).add(pushDir.x.mul(pushStrength)));
-    pos.z.addAssign(sway.mul(uWindDir.y).add(pushDir.y.mul(pushStrength)));
-    pos.y.subAssign(pushStrength.mul(0.36));
+    // 1. Live instantaneous golf-ball parting (razor-sharp radial separation right around the rolling ball!)
+    const toBallXZ = worldOrigin.xz.sub(uBallPos.xz);
+    const ballDistXZ = length(toBallXZ);
+    const ballHeightGate = smoothstep(0.62, 0.05, worldOrigin.y.sub(uBallPos.y).abs());
+    const ballPush = smoothstep(0.68, 0.06, ballDistXZ).mul(ballHeightGate).mul(bendWeight);
+    const ballDir = toBallXZ.div(max(ballDistXZ, 0.002));
+    // Blend radial outward parting with ball velocity push
+    const ballBendX = ballDir.x.mul(0.92).add(uBallVelXZ.x.mul(0.32)).mul(ballPush).mul(0.34);
+    const ballBendZ = ballDir.y.mul(0.92).add(uBallVelXZ.y.mul(0.32)).mul(ballPush).mul(0.34);
+
+    // 2. Persistent GPU wake furrow behind rolling ball & walking player!
+    const wake = sampleGrassWake(worldOrigin.xz);
+    const wakeBend = wake.z.mul(bendWeight);
+    const wakeDispX = wake.x.mul(wakeBend).mul(0.30);
+    const wakeDispZ = wake.y.mul(wakeBend).mul(0.30);
+
+    // 3. Live player footstep parting in Walk mode
+    const toPlayer = worldOrigin.xz.sub(uPlayerPos.xz);
+    const playerDist = length(toPlayer);
+    const playerPush = smoothstep(1.38, 0.16, playerDist).mul(bendWeight).mul(0.24);
+    const playerDir = toPlayer.div(max(playerDist, 0.001));
+
+    const totalX = swayAlong.mul(uWindDir.x).sub(swayCross.mul(uWindDir.y)).add(ballBendX).add(wakeDispX).add(playerDir.x.mul(playerPush));
+    const totalZ = swayAlong.mul(uWindDir.y).add(swayCross.mul(uWindDir.x)).add(ballBendZ).add(wakeDispZ).add(playerDir.y.mul(playerPush));
+    const totalFlatten = clamp(ballPush.mul(0.88).add(wakeBend.mul(0.68)).add(playerPush.mul(1.4)), 0.0, 0.88);
+
+    pos.x.addAssign(totalX);
+    pos.z.addAssign(totalZ);
+    // Preserve arc length as blades bend down cleanly toward soil!
+    pos.y.mulAssign(float(1.0).sub(totalFlatten.mul(0.72)));
     return pos;
   })();
 
-  // Linear-space North-German meadow palette with root AO + subsurface sun translucency!
   grassMat.colorNode = Fn(() => {
     const worldOrigin = modelWorldMatrix.mul(vec4(0, 0, 0, 1)).xyz;
     const variation = fract(sin(dot(worldOrigin.xz, vec2(12.9898, 78.233))).mul(43758.5453));
-    const macroPatch = sin(worldOrigin.x.mul(0.035)).mul(cos(worldOrigin.z.mul(0.032))).mul(0.5).add(0.5);
+    const macroPatch = sin(worldOrigin.x.mul(0.038)).mul(cos(worldOrigin.z.mul(0.032))).mul(0.5).add(0.5);
     const h = clamp(uv().y, 0.0, 1.0);
 
-    // Eastern rewilded infield (x > 30) transitions naturally into September golden-ochre sedge (matching 2025 DOP10!)
+    // Eastern rewilded infield shifts organically into September golden-ochre sedge (matching 2025 DOP10!)
     const rewildMix = smoothstep(20.0, 185.0, worldOrigin.x).mul(smoothstep(140.0, 40.0, worldOrigin.z));
 
-    const rootGreen = vec3(0.028, 0.048, 0.016);
-    const rootGolden = vec3(0.068, 0.058, 0.026);
-    const tipLush = vec3(0.105, 0.165, 0.046);
-    const tipDry = vec3(0.185, 0.162, 0.064);
+    const rootGreen = vec3(0.025, 0.046, 0.014);
+    const rootGolden = vec3(0.065, 0.056, 0.024);
+    const tipLush = vec3(0.108, 0.172, 0.048);
+    const tipDry = vec3(0.188, 0.165, 0.064);
     const tipWild = vec3(0.285, 0.238, 0.102);
 
     const rootColor = mix(rootGreen, rootGolden, rewildMix);
-    const tipBase = mix(tipLush, tipDry, variation.mul(0.65).add(macroPatch.mul(0.35)));
+    const tipBase = mix(tipLush, tipDry, variation.mul(0.62).add(macroPatch.mul(0.38)));
     const tipColor = mix(tipBase, tipWild, rewildMix.mul(0.84));
-    let col = mix(rootColor, tipColor, smoothstep(0.04, 0.92, h));
-    col = col.mul(mix(0.82, 1.16, variation));
+    let col = mix(rootColor, tipColor, smoothstep(0.04, 0.90, h));
+    col = col.mul(mix(0.80, 1.18, variation));
+
+    // Subtle visual wake sheen: parted/bent turf shows slightly lighter underside sheen like real grass!
+    const wake = sampleGrassWake(worldOrigin.xz);
+    col = col.mul(float(1.0).add(wake.z.mul(0.22).mul(h)));
+
     // Wet darkening on damp Bremen grass
     col = col.mul(mix(float(1.0), float(0.62), uWetness.mul(0.72)));
 
-    // Subsurface backlighting when looking into low morning/evening sun across the grass blades!
+    // Subsurface sunlight translucency through thin grass tips!
     const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const backLight = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.2);
-    const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.045).add(backLight.mul(0.24)));
-    return col.add(vec3(0.26, 0.30, 0.08).mul(sss));
+    const backLight = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.0);
+    const sss = pow(h, 1.75).mul(uDaylight).mul(float(0.05).add(backLight.mul(0.28)));
+    return col.add(vec3(0.26, 0.31, 0.08).mul(sss));
   })();
 
-  grassMat.roughnessNode = Fn(() => mix(float(0.86), float(0.34), uWetness.mul(0.78)))();
+  grassMat.roughnessNode = Fn(() => mix(float(0.84), float(0.32), uWetness.mul(0.78)))();
 
-  const nearTuftGeo = create3DGrassClusterGeometry(12, 0.23, 0.13, 0.27);
-  const midTuftGeo = create3DGrassClusterGeometry(7, 0.26, 0.16, 0.32);
+  const heroTuftGeo = create3DGrassClusterGeometry(15, 0.24, 0.09, 0.26);
+  const midTuftGeo = create3DGrassClusterGeometry(9, 0.28, 0.12, 0.30);
+  const farTuftGeo = create3DGrassClusterGeometry(6, 0.30, 0.15, 0.32);
   const reedClumpGeo = create3DReedClumpGeometry();
 
   const isSmallScreen = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 560px)').matches;
-  const nearCount = Math.round((isSmallScreen ? 5500 : 15500) * Math.min(1.15, qualityScale));
-  const baseTrackCount = Math.round((isSmallScreen ? 15000 : 38000) * qualityScale);
-  const baseLawnCount = Math.round((isSmallScreen ? 10000 : 28000) * qualityScale);
+  const heroCount = Math.round((isSmallScreen ? 7500 : 22000) * Math.min(1.2, qualityScale));
+  const midRingCount = Math.round((isSmallScreen ? 9000 : 25000) * Math.min(1.2, qualityScale));
+  const baseTrackCount = Math.round((isSmallScreen ? 15000 : 34000) * qualityScale);
+  const baseLawnCount = Math.round((isSmallScreen ? 10000 : 26000) * qualityScale);
 
   const dummy = new THREE.Object3D();
 
-  // Helper: check if world position is clear for natural grass growth (excludes buildings, asphalt, Sandbahn & ponds)
+  // Check if world (wx, wz) grows natural grass and return ecological height multiplier (fairway mowed vs wild rough!)
   const tmpTowerLoc = new THREE.Vector3();
   const cosNegTr = Math.cos(-TRACK_ROTATION);
   const sinNegTr = Math.sin(-TRACK_ROTATION);
-  function canGrowGrassAt(wx, wz) {
-    if (Math.abs(wx) > GROUND_WIDTH * 0.49 || Math.abs(wz) > GROUND_DEPTH * 0.49) return false;
-    if (isInPond(wx, wz, 0.6)) return false;
-    if (isShortMowedGolfZone(wx, wz)) return false;
-    if (sampleHardMaskCpu(wx, wz) > 0.48) return false;
+  function sampleGrassHeightMul(wx, wz) {
+    if (Math.abs(wx) > GROUND_WIDTH * 0.49 || Math.abs(wz) > GROUND_DEPTH * 0.49) return 0;
+    if (isInPond(wx, wz, 0.5)) return 0;
+    if (isShortMowedGolfZone(wx, wz)) return 0;
+    if (sampleHardMaskCpu(wx, wz) > 0.48) return 0;
 
-    // Exclude tower, historic grandstand, rear glass canopy, and ATLANTIC hotel footprints
     tmpTowerLoc.set(wx, 0, wz);
     worldToTowerLocal(tmpTowerLoc, tmpTowerLoc);
     const tx = tmpTowerLoc.x;
     const tz = tmpTowerLoc.z;
-    if (tx > -92 && tx < 65 && tz > -5.4 && tz < 32) return false;
-    if (tx > -5 && tx < 5.5 && tz > -4 && tz < 5) return false;
+    if (tx > -92 && tx < 65 && tz > -5.4 && tz < 32) return 0;
+    if (tx > -5 && tx < 5.5 && tz > -4 && tz < 5) return 0;
 
-    // Exclude the tan compacted Sandbahn service lane (leave only its turf borders)
     const rx = wx - TOWER_POSITION.x;
     const rz = wz - TOWER_POSITION.z;
     const trX = rx * cosNegTr + rz * sinNegTr;
     const trZ = -rx * sinNegTr + rz * cosNegTr;
     const rOval = ovalRadialDistance(trX, trZ);
-    if (rOval > OVAL_SPEC.rOuter + 0.6 && rOval < OVAL_SPEC.rSandOuter - 0.3) return false;
-    // Public S-curved gravel crossing
-    if (trZ > -53 && trZ < -19 && trX > 246 && trX < 268) return false;
-    return true;
+    if (rOval > OVAL_SPEC.rOuter + 0.6 && rOval < OVAL_SPEC.rSandOuter - 0.3) return 0;
+    if (trZ > -53 && trZ < -19 && trX > 246 && trX < 268) return 0;
+
+    // Course-aware mowing: crisp manicured golf fairways (~5-6 cm), lush tall rough (~20-28 cm!)
+    const surf = classifyGolfSurface(wx, wz);
+    if (surf.lie === 'fairway') return 0.30;
+    if (surf.lie === 'fringe') return 0.22;
+    if (rOval >= OVAL_SPEC.rInner && rOval <= OVAL_SPEC.rOuter) return 0.72;
+    return 1.08;
   }
 
-  // --- Zone 0: Player-Centered Ultra-Dense 3D Grass Carpet (0..26 m around viewer in Walk/Audience!) ---
-  const nearGrass = new THREE.InstancedMesh(nearTuftGeo, grassMat, nearCount);
-  nearGrass.name = 'Player-centered dense 3D grass carpet';
-  nearGrass.receiveShadow = true;
-  nearGrass.frustumCulled = false;
-  scene.add(nearGrass);
+  // --- Tier 1: Ultra-Dense Hero 3D Grass Carpet (0..15.5 m around active ball / player, ~390 blades/m²!) ---
+  const heroGrass = new THREE.InstancedMesh(heroTuftGeo, grassMat, heroCount);
+  heroGrass.name = 'Tier 1 ultra-dense interactive 3D hero grass carpet';
+  heroGrass.receiveShadow = true;
+  heroGrass.frustumCulled = false;
+  scene.add(heroGrass);
 
-  // Precompute deterministic world-snapped jittered polar/grid offsets for zero-popping streaming
-  const nearRadius = 25.0;
-  const nearGridStep = 2.0;
-  let lastNearCellX = 99999;
-  let lastNearCellZ = 99999;
+  // --- Tier 2: Seamless Mid-Field 3D Grass Ring (13.5..52 m around viewer/ball, zero bald transitions!) ---
+  const midGrass = new THREE.InstancedMesh(midTuftGeo, grassMat, midRingCount);
+  midGrass.name = 'Tier 2 mid-field continuous 3D meadow carpet';
+  midGrass.receiveShadow = true;
+  midGrass.frustumCulled = false;
+  scene.add(midGrass);
 
-  function rebuildNearGrass(anchorX, anchorZ, force = false) {
-    const cx = Math.round(anchorX / nearGridStep) * nearGridStep;
-    const cz = Math.round(anchorZ / nearGridStep) * nearGridStep;
-    if (!force && cx === lastNearCellX && cz === lastNearCellZ) return;
-    lastNearCellX = cx;
-    lastNearCellZ = cz;
+  let lastHeroCellX = 99999;
+  let lastHeroCellZ = 99999;
+  let lastMidCellX = 99999;
+  let lastMidCellZ = 99999;
 
-    const side = Math.ceil(Math.sqrt(nearCount));
-    const cellW = (nearRadius * 2) / side;
+  function rebuildStreamingRing(mesh, count, rMin, rMax, snapStep, anchorX, anchorZ, lastX, lastZ, force) {
+    const cx = Math.round(anchorX / snapStep) * snapStep;
+    const cz = Math.round(anchorZ / snapStep) * snapStep;
+    if (!force && cx === lastX && cz === lastZ) return [lastX, lastZ];
+
+    const side = Math.ceil(Math.sqrt(count * (rMin > 0 ? 1.38 : 1.28)));
+    const cellW = (rMax * 2) / side;
     let idx = 0;
 
-    for (let gy = 0; gy < side && idx < nearCount; gy++) {
-      for (let gx = 0; gx < side && idx < nearCount; gx++) {
-        // World-stable cell coordinates so blades NEVER shimmer or swim as the player walks!
-        const wxBase = cx - nearRadius + gx * cellW;
-        const wzBase = cz - nearRadius + gy * cellW;
+    for (let gy = 0; gy < side && idx < count; gy++) {
+      const wzBase = cz - rMax + gy * cellW;
+      for (let gx = 0; gx < side && idx < count; gx++) {
+        const wxBase = cx - rMax + gx * cellW;
         const cellHash = Math.round(wxBase * 10) * 73856093 + Math.round(wzBase * 10) * 19349663;
-        const jx = (seededRandom(cellHash, 1) - 0.5) * cellW * 0.92;
-        const jz = (seededRandom(cellHash, 2) - 0.5) * cellW * 0.92;
-        const wx = wxBase + jx;
-        const wz = wzBase + jz;
+        const wx = wxBase + (seededRandom(cellHash, 1) - 0.5) * cellW * 0.95;
+        const wz = wzBase + (seededRandom(cellHash, 2) - 0.5) * cellW * 0.95;
 
         const dist = Math.hypot(wx - cx, wz - cz);
-        if (dist > nearRadius) continue;
-        if (!canGrowGrassAt(wx, wz)) continue;
+        if (dist > rMax || dist < rMin) continue;
+        const hMul = sampleGrassHeightMul(wx, wz);
+        if (hMul <= 0) continue;
 
-        const edgeFade = 1 - THREE.MathUtils.smoothstep(dist, nearRadius * 0.68, nearRadius);
+        const outerFade = 1 - THREE.MathUtils.smoothstep(dist, rMax * 0.62, rMax);
+        const innerFade = rMin > 0 ? THREE.MathUtils.smoothstep(dist, rMin, rMin + 6.5) : 1.0;
+        const fade = outerFade * innerFade;
         const h = sampleTerrainHeight(wx, wz);
-        dummy.position.set(wx, h - 0.008, wz);
+        dummy.position.set(wx, h - 0.01, wz);
         dummy.rotation.set(0, seededRandom(cellHash, 3) * Math.PI * 2, 0);
-        const scW = (0.85 + seededRandom(cellHash, 4) * 0.55) * (0.45 + 0.55 * edgeFade);
-        const scH = (0.78 + seededRandom(cellHash, 5) * 0.68) * (0.35 + 0.65 * edgeFade);
+        const scW = (0.92 + seededRandom(cellHash, 4) * 0.62) * (0.52 + 0.48 * fade);
+        const scH = (0.82 + seededRandom(cellHash, 5) * 0.65) * hMul * (0.42 + 0.58 * fade);
         dummy.scale.set(scW, scH, scW);
         dummy.updateMatrix();
-        nearGrass.setMatrixAt(idx++, dummy.matrix);
+        mesh.setMatrixAt(idx++, dummy.matrix);
       }
     }
-    nearGrass.count = idx;
-    nearGrass.instanceMatrix.needsUpdate = true;
+    mesh.count = idx;
+    mesh.instanceMatrix.needsUpdate = true;
+    return [cx, cz];
   }
 
-  // Initialize dense near-field carpet around the Walk spawn / foreground immediately
-  rebuildNearGrass(TOWER_POSITION.x + 18, TOWER_POSITION.z - 34, true);
+  function updateStreamingGrass(anchorX, anchorZ, force = false) {
+    [lastHeroCellX, lastHeroCellZ] = rebuildStreamingRing(
+      heroGrass, heroCount, 0, 16.5, 1.5, anchorX, anchorZ, lastHeroCellX, lastHeroCellZ, force
+    );
+    [lastMidCellX, lastMidCellZ] = rebuildStreamingRing(
+      midGrass, midRingCount, 8.5, 55.0, 5.0, anchorX, anchorZ, lastMidCellX, lastMidCellZ, force
+    );
+  }
 
-  // --- Zone A: Full 1.8 km Curved Oval Racecourse Turf (3D curved blades!) ---
-  const trackGrass = new THREE.InstancedMesh(midTuftGeo, grassMat, baseTrackCount);
+  updateStreamingGrass(TOWER_POSITION.x + 18, TOWER_POSITION.z - 34, true);
+
+  // --- Tier 3A: Full 1.8 km Curved Oval Racecourse Turf ---
+  const trackGrass = new THREE.InstancedMesh(farTuftGeo, grassMat, baseTrackCount);
   trackGrass.name = 'GPU-animated 3D curved oval racecourse turf';
   trackGrass.position.copy(TOWER_POSITION);
   trackGrass.rotation.y = TRACK_ROTATION;
@@ -375,9 +585,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
 
     if (lz > -52 && lz < -20 && lx > 246 && lx < 268) continue;
 
-    dummy.position.set(lx, terrainAtTrackLocal(lx, lz) - 0.005, lz);
+    dummy.position.set(lx, terrainAtTrackLocal(lx, lz) - 0.006, lz);
     dummy.rotation.set(0, seededRandom(i, 23) * Math.PI * 2, 0);
-    const w = 0.85 + seededRandom(i, 24) * 0.65;
+    const w = 0.88 + seededRandom(i, 24) * 0.65;
     const h = 0.72 + seededRandom(i, 25) * 0.68;
     dummy.scale.set(w, h, w);
     dummy.updateMatrix();
@@ -387,8 +597,8 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   trackGrass.instanceMatrix.needsUpdate = true;
   scene.add(trackGrass);
 
-  // --- Zone B: Tightly Bounded Sloping Foreground Lawn + Rewilded Infield Meadows ---
-  const lawnGrass = new THREE.InstancedMesh(midTuftGeo, grassMat, baseLawnCount);
+  // --- Tier 3B: Sloping Foreground Lawn + Rewilded Infield Meadows ---
+  const lawnGrass = new THREE.InstancedMesh(farTuftGeo, grassMat, baseLawnCount);
   lawnGrass.name = 'Tower sloping lawn & rewilded Galopprennbahn infield meadow';
   lawnGrass.position.copy(TOWER_POSITION);
   lawnGrass.rotation.y = TOWER_ROTATION;
@@ -424,13 +634,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       const wxCheck = TOWER_POSITION.x + lx * Math.cos(TOWER_ROTATION) + lz * Math.sin(TOWER_ROTATION);
       const wzCheck = TOWER_POSITION.z - lx * Math.sin(TOWER_ROTATION) + lz * Math.cos(TOWER_ROTATION);
       if (isShortMowedGolfZone(wxCheck, wzCheck)) continue;
-      wildScale = tx > 240 ? 2.15 : 1.38;
+      wildScale = tx > 240 ? 2.1 : 1.32;
     }
 
-    dummy.position.set(lx, terrainAtTowerLocal(lx, lz) - 0.005, lz);
+    dummy.position.set(lx, terrainAtTowerLocal(lx, lz) - 0.006, lz);
     dummy.rotation.set(0, seededRandom(i, 33) * Math.PI * 2, 0);
-    const w = (0.88 + seededRandom(i, 34) * 0.65) * wildScale;
-    const h = (0.76 + seededRandom(i, 35) * 0.78) * wildScale;
+    const w = (0.90 + seededRandom(i, 34) * 0.65) * wildScale;
+    const h = (0.76 + seededRandom(i, 35) * 0.76) * wildScale;
     dummy.scale.set(w, h, w);
     dummy.updateMatrix();
     lawnGrass.setMatrixAt(placedLawn++, dummy.matrix);
@@ -439,7 +649,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   lawnGrass.instanceMatrix.needsUpdate = true;
   scene.add(lawnGrass);
 
-  // --- Zone C: Shoreline Reeds & Cattails + Unmowed White Rail-Post Weed Clumps ---
+  // --- Tier 3C: Pond Shoreline Reeds & Unmowed Rail-Post Tufts ---
   const reedPositions = [];
   if (natureData?.water?.length) {
     for (const pond of natureData.water) {
@@ -460,7 +670,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       }
     }
   }
-  // Also tuck tall unmowed grass tufts right around white racecourse rail post bases (real-world mowing detail!)
   if (railPostWorldPositions?.length) {
     for (let i = 0; i < railPostWorldPositions.length; i++) {
       const [px, pz] = railPostWorldPositions[i];
@@ -492,15 +701,11 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
 
   // -------------------------------------------------------------------------
   // 2. Multi-Species Handcrafted Botanical GLB Forest + Hawthorn Scrub Undergrowth
-  //    (Bremen Oak/Linden, Silver Birch, Pond Willow, Hawthorn Scrub)
   // -------------------------------------------------------------------------
   const treeRecords = [];
   if (natureData?.trees?.length) {
-    for (const t of natureData.trees) {
-      treeRecords.push(t);
-    }
+    for (const t of natureData.trees) treeRecords.push(t);
   }
-  // Ensure iconic mature Bremen oaks frame the tower & curved Führring saddle paddock behind the grandstand
   const backdropTrees = [
     [-22, 16, 17.5, 6.2, 0],
     [-12, 18, 19.5, 6.8, 0],
@@ -511,7 +716,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     [46, 32, 19.0, 6.5, 0],
     [58, 30, 18.4, 6.4, 0],
     [-34, 24, 17.8, 6.2, 0],
-    [14, 42, 18.2, 6.2, 1], // Silver Birch beside paddock ring
+    [14, 42, 18.2, 6.2, 1],
     [28, 40, 19.4, 6.8, 0],
     [44, 45, 19.0, 6.6, 0],
     [66, 26, 17.5, 6.2, 0],
@@ -524,7 +729,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     }
   }
 
-  // Populate Rapier trunk colliders synchronously right now (with exact ground y + trunk height!)
   const treeColliders = [];
   for (const [wx, wz, height] of treeRecords) {
     if (Math.hypot(wx - TOWER_POSITION.x, wz - TOWER_POSITION.z) < 220) {
@@ -538,7 +742,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     }
   }
 
-  // Group tree instances by species (0 = Bremen Oak, 1 = Silver Birch, 2 = Pond Willow)
   const bySpecies = [[], [], []];
   treeRecords.forEach((rec) => {
     const sp = rec[4] === 1 ? 1 : rec[4] === 2 ? 2 : 0;
@@ -546,7 +749,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   });
   const scrubRecords = natureData?.scrub || [];
 
-  // Shared PBR bark textures + species botanical leaf atlases
   const barkNormalTex = loadDataTex('./assets/textures/pbr/bark-normal.png', true);
   const oakBarkTex = loadColorTex('./assets/textures/pbr/bark-oak.jpg', true);
   const birchBarkTex = loadColorTex('./assets/textures/pbr/bark-birch.jpg', true);
@@ -577,7 +779,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       metalness: 0.0,
     });
 
-    // Wind sway on outer upper canopy boughs
     mat.positionNode = Fn(() => {
       const pos = positionLocal.toVar();
       const worldOrigin = modelWorldMatrix.mul(vec4(0, 0, 0, 1)).xyz;
@@ -592,7 +793,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
 
     mat.opacityNode = Fn(() => texture(leafTex, uv()).a)();
 
-    // Rich botanical albedo * baked spherical crown AO * per-tree autumn variation + sunlit leaf translucency!
     mat.colorNode = Fn(() => {
       const texCol = texture(leafTex, uv()).rgb;
       const vCol = attribute('color', 'vec3');
@@ -603,7 +803,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       let col = texCol.mul(vCol).mul(seasonalTint).mul(mix(0.84, 1.12, treeHash));
       col = col.mul(mix(float(1.0), float(0.66), uWetness.mul(0.7)));
 
-      // Soft sun subsurface glow through leaf edges
       const viewDir = normalize(cameraPosition.sub(positionWorld));
       const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 2.8);
       const rimGlow = vec3(0.18, 0.24, 0.07).mul(backSun.mul(uDaylight).mul(0.28));
@@ -662,9 +861,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       if (matName.includes('bark') || !woodGeo) {
         if (!woodGeo && !matName.includes('foliage')) woodGeo = obj.geometry;
       }
-      if (matName.includes('foliage')) {
-        foliageGeo = obj.geometry;
-      }
+      if (matName.includes('foliage')) foliageGeo = obj.geometry;
     });
     return { woodGeo, foliageGeo };
   }
@@ -709,7 +906,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     );
   }
 
-  // Mount ~232 Hawthorn / Scrub undergrowth thickets around tree bases, ditches & pond banks!
   if (scrubRecords.length > 0) {
     const scrubFoliageMat = createFoliageMaterial(
       './assets/textures/foliage/scrub-leaves.png',
@@ -753,25 +949,20 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   const rainPos = new Float32Array(rainCount * 6);
   const rainMeta = [];
   for (let i = 0; i < rainCount; i++) {
-    const rx = (seededRandom(i, 101) - 0.5) * 90;
-    const ry = seededRandom(i, 102) * 34;
-    const rz = (seededRandom(i, 103) - 0.5) * 90;
-    const speed = 15 + seededRandom(i, 104) * 9;
-    rainMeta.push({ rx, ry, rz, speed });
+    rainMeta.push({
+      rx: (seededRandom(i, 101) - 0.5) * 90,
+      ry: seededRandom(i, 102) * 34,
+      rz: (seededRandom(i, 103) - 0.5) * 90,
+      speed: 15 + seededRandom(i, 104) * 9,
+    });
   }
   rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-  const rainMat = new THREE.LineBasicMaterial({
-    color: 0xc8dae2,
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-  });
+  const rainMat = new THREE.LineBasicMaterial({ color: 0xc8dae2, transparent: true, opacity: 0.0, depthWrite: false });
   const rainLines = new THREE.LineSegments(rainGeo, rainMat);
   rainLines.frustumCulled = false;
   rainLines.visible = false;
   scene.add(rainLines);
 
-  // Low-lying marshland ground mist ribbons drifting across ponds & infield
   const mistCanvas = document.createElement('canvas');
   mistCanvas.width = mistCanvas.height = 128;
   const mctx = mistCanvas.getContext('2d');
@@ -806,7 +997,6 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   }
   scene.add(mistGroup);
 
-  // Ambient Bremen birds gliding above the infield ponds & trees during daylight
   const birdCount = 12;
   const birdWingGeo = new THREE.BufferGeometry();
   birdWingGeo.setAttribute(
@@ -845,17 +1035,77 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     birdGroup.visible = state.daylight > 0.18 && state.rainStrength < 0.6;
   }
 
-  function update(delta, nowSec, state, camPos, playerPos) {
+  /**
+   * Update nature & live interactive grass wake physics.
+   * @param {object|null} golfBallState - Optional { pos: Vector3, vel: Vector3, active: boolean }
+   */
+  function update(delta, nowSec, state, camPos, playerPos, golfBallState = null) {
+    let anchorX = null;
+    let anchorZ = null;
+
+    if (golfBallState?.pos) {
+      const bp = golfBallState.pos;
+      const bv = golfBallState.vel;
+      const gy = sampleTerrainHeight(bp.x, bp.z);
+      const alt = bp.y - gy;
+      uBallPos.value.copy(bp);
+      const bSpd = Math.hypot(bv.x, bv.z);
+      uBallVelXZ.value.set(bSpd > 0.05 ? bv.x / bSpd : 0, bSpd > 0.05 ? bv.z / bSpd : 0);
+
+      // Anchor ultra-dense hero grass & wake window cleanly on the golf ball (or camera during flight)!
+      anchorX = bp.x;
+      anchorZ = bp.z;
+      recenterWake(bp.x, bp.z);
+
+      // Stamp continuous grass furrow wake wherever the ball skims, bounces, or rolls through grass!
+      if (alt < 0.42) {
+        const dirX = bSpd > 0.05 ? bv.x / bSpd : 0;
+        const dirZ = bSpd > 0.05 ? bv.z / bSpd : 0;
+        const wakeStr = THREE.MathUtils.clamp(0.45 + bSpd * 0.08, 0.42, 1.0);
+        if (prevBallStamp && prevBallStamp.distanceTo(bp) < 6.0) {
+          const segDist = prevBallStamp.distanceTo(bp);
+          const steps = Math.max(1, Math.min(12, Math.ceil(segDist / 0.25)));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            stampWakeDisc(
+              prevBallStamp.x + (bp.x - prevBallStamp.x) * t,
+              prevBallStamp.z + (bp.z - prevBallStamp.z) * t,
+              0.56,
+              wakeStr,
+              dirX,
+              dirZ
+            );
+          }
+        } else {
+          stampWakeDisc(bp.x, bp.z, 0.56, wakeStr, dirX, dirZ);
+        }
+        prevBallStamp = bp.clone();
+      } else {
+        prevBallStamp = null;
+      }
+    } else {
+      uBallPos.value.set(9999, 99, 9999);
+      prevBallStamp = null;
+    }
+
     if (playerPos) {
       uPlayerPos.value.copy(playerPos);
-      rebuildNearGrass(playerPos.x, playerPos.z);
-    } else if (camPos) {
+      anchorX = playerPos.x;
+      anchorZ = playerPos.z;
+      recenterWake(playerPos.x, playerPos.z);
+      stampWakeDisc(playerPos.x, playerPos.z, 1.05, 0.85, 0, 0);
+    } else {
       uPlayerPos.value.set(9999, 0, 9999);
-      // Keep dense near-field 3D grass anchored around camera when hovering near ground
-      if (camPos.y < 32) {
-        rebuildNearGrass(camPos.x, camPos.z);
+      if (anchorX === null && camPos && camPos.y < 36) {
+        anchorX = camPos.x;
+        anchorZ = camPos.z;
       }
     }
+
+    if (anchorX !== null && anchorZ !== null) {
+      updateStreamingGrass(anchorX, anchorZ);
+    }
+    stepWakeRecovery(delta);
 
     if (rainLines.visible && camPos) {
       const posAttr = rainGeo.attributes.position;
@@ -909,7 +1159,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   return {
     treeCount: treeRecords.length,
     scrubCount: scrubRecords.length,
-    grassCount: nearCount + placedTrack + placedLawn + placedReeds,
+    grassCount: heroCount + midRingCount + placedTrack + placedLawn + placedReeds,
     treeColliders,
     updateFromWeather,
     update,

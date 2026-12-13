@@ -716,7 +716,7 @@ async function bootstrap() {
 
     architecture.updateDoors(delta);
     atmosphere.update(delta, weatherState);
-    nature.update(delta, nowSec, weatherState, camera.position, playerPos);
+    nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf.getBallPhysicsState());
     soundscape.update(nowSec, weatherState, surfaceType);
 
     const motion = projection.update(delta, now);
