@@ -36,6 +36,7 @@
         <button data-view="pov" type="button">Walk</button>
         <button data-view="projector" type="button">Inside</button>
         <button data-view="aerial" type="button">Context</button>
+        <button data-view="golf" type="button">Golf</button>
       </div>
       <button class="hud-panel icon-btn" id="audioToggle" type="button" aria-pressed="false">Sound off</button>
       <button class="hud-panel icon-btn" id="studioToggle" type="button" aria-expanded="false">World &amp; 3DGS</button>
@@ -164,6 +165,118 @@
       </div>
       <div class="hud-panel door-prompt" id="doorPrompt">Press E to open rear door</div>
       <div class="hud-panel pov-help">W/A/S/D move &nbsp;·&nbsp; Shift sprint &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; E use door &nbsp;·&nbsp; Esc release mouse</div>
+    </div>
+
+    <!-- Hyper-Real Bremen Galopprennbahn Golf HUD -->
+    <div class="golf-hud" id="golfHud" aria-label="Galopprennbahn Bremen golf controls">
+      <header class="hud-panel golf-top-bar">
+        <div class="golf-hole-nav">
+          <button id="golfPrevHole" type="button" title="Previous hole">‹</button>
+          <div class="golf-hole-title">
+            <strong id="golfHoleLabel">Hole 1 · Startbahn West</strong>
+            <span id="golfHoleMeta">Par 4 · 258 m · Stroke 1</span>
+          </div>
+          <button id="golfNextHole" type="button" title="Next hole">›</button>
+        </div>
+        <div class="golf-score-pill">
+          <span>Round</span>
+          <b id="golfRoundScore">E</b>
+        </div>
+        <div class="golf-mode-actions">
+          <button class="active" id="golfModeCourse" type="button">9-Hole</button>
+          <button id="golfModeRange" type="button">Range</button>
+          <button id="golfScoutBtn" type="button">Scout</button>
+          <button id="golfCardBtn" type="button">Card</button>
+        </div>
+      </header>
+
+      <div class="hud-panel golf-banner" id="golfBanner" aria-live="polite">
+        <strong id="golfBannerTitle"></strong>
+        <span id="golfBannerSub"></span>
+      </div>
+
+      <!-- Bottom left: Live Bremen wind compass, distance/lie & TrackMan telemetry -->
+      <section class="hud-panel golf-telemetry">
+        <div class="golf-pin-row">
+          <div>
+            <span>To Pin</span>
+            <b id="golfDistPin">258.0 m</b>
+          </div>
+          <div>
+            <span>Lie</span>
+            <b id="golfLie">Tee</b>
+          </div>
+          <div class="golf-wind-box">
+            <i class="golf-wind-arrow" id="golfWindArrow" aria-hidden="true">↑</i>
+            <div>
+              <span>Wind</span>
+              <b id="golfWindVal">10 km/h W</b>
+            </div>
+          </div>
+        </div>
+        <div class="golf-trackman" id="golfTrackman">
+          <div><span>Carry</span><b id="golfCarry">—</b></div>
+          <div><span>Total</span><b id="golfTotal">—</b></div>
+          <div><span>Apex</span><b id="golfApex">—</b></div>
+          <div><span>Speed</span><b id="golfBallSpeed">—</b></div>
+          <div><span>Spin</span><b id="golfSpin">—</b></div>
+        </div>
+      </section>
+
+      <!-- Bottom center: 3-Click Precision Swing Meter -->
+      <section class="hud-panel golf-swing-dock">
+        <div class="golf-swing-track" id="golfSwingTrack">
+          <div class="golf-sweet-zone" title="Pure Strike Sweet Spot"></div>
+          <div class="golf-power-fill" id="golfPowerFill"></div>
+          <div class="golf-target-tick" id="golfTargetTick" title="Recommended target power"></div>
+          <div class="golf-cursor" id="golfSwingCursor"></div>
+        </div>
+        <div class="golf-swing-controls">
+          <button class="golf-swing-btn" id="golfSwingBtn" type="button">Swing (Space)</button>
+          <span class="golf-keys-hint">A/D or drag aim · Q/E club · Z/X shape · Tab scout · Space swing</span>
+        </div>
+      </section>
+
+      <!-- Bottom right: 11-Club Bag & Draw/Fade/Loft Shot Shaper -->
+      <section class="hud-panel golf-bag-dock">
+        <div class="golf-club-row">
+          <button id="golfClubPrev" type="button" title="Longer club (Q)">‹</button>
+          <div class="golf-club-info">
+            <strong id="golfClubName">DR · Driver</strong>
+            <span id="golfClubCarry">Carry ~235 m · 10.5°</span>
+          </div>
+          <button id="golfClubNext" type="button" title="Shorter club (E)">›</button>
+        </div>
+        <div class="golf-shape-row">
+          <div class="golf-pill-group" role="group" aria-label="Shot shape">
+            <button data-shape="-1" type="button">Draw</button>
+            <button class="active" data-shape="0" type="button">Str</button>
+            <button data-shape="1" type="button">Fade</button>
+          </div>
+          <div class="golf-pill-group" role="group" aria-label="Trajectory height">
+            <button data-loft="-1" type="button">Low</button>
+            <button class="active" data-loft="0" type="button">Std</button>
+            <button data-loft="1" type="button">High</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Collapsible 9-Hole Galopprennbahn Scorecard -->
+      <aside class="hud-panel golf-scorecard" id="golfScorecard">
+        <div class="golf-sc-head">
+          <strong>Galopprennbahn Bremen · 9-Hole Card (Par 34)</strong>
+          <div>
+            <button id="golfResetRound" type="button">Reset</button>
+            <button id="golfCloseCard" type="button">✕</button>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>#</th><th>Hole</th><th>Par</th><th>Dist</th><th>Score</th></tr>
+          </thead>
+          <tbody id="golfScoreRows"></tbody>
+        </table>
+      </aside>
     </div>
 
     <div class="drop-overlay" id="dropOverlay">

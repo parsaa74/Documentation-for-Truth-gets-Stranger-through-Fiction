@@ -151,6 +151,116 @@ export function createSoundscape() {
     src.start(t, Math.random() * 2.2, 0.16);
   }
 
+  function playGolfStrike(club, lie = 'fairway', power = 0.9) {
+    if (!enabled || !ctx || !noiseBuffer) return;
+    const t = ctx.currentTime;
+    const amp = THREE.MathUtils.clamp(0.18 + power * 0.28, 0.12, 0.52);
+
+    // 1. Clubhead impact transient (titanium ring for woods, crisp steel click for irons, soft tock for putter)
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    if (club?.putter) {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(290, t);
+      osc.frequency.exponentialRampToValueAtTime(145, t + 0.045);
+      oscGain.gain.setValueAtTime(amp * 0.45, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.055);
+    } else if (club?.id === 'DR' || club?.id === '3W') {
+      // Iconic hollow titanium driver "PING-CRACK"
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1680, t);
+      osc.frequency.exponentialRampToValueAtTime(720, t + 0.085);
+      oscGain.gain.setValueAtTime(amp * 0.72, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.11);
+    } else {
+      // Crisp forged iron compression click
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1180, t);
+      osc.frequency.exponentialRampToValueAtTime(360, t + 0.055);
+      oscGain.gain.setValueAtTime(amp * 0.62, t);
+      oscGain.gain.exponentialRampToValueAtTime(0.0005, t + 0.075);
+    }
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+    osc.start(t);
+    osc.stop(t + 0.13);
+
+    // 2. Turf divot thump or bunker sand whoosh
+    if (!club?.putter) {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      const env = ctx.createGain();
+      flt.type = 'bandpass';
+      flt.frequency.value = lie === 'bunker' ? 1950 : 540;
+      flt.Q.value = lie === 'bunker' ? 0.75 : 1.1;
+      env.gain.setValueAtTime(0.001, t);
+      env.gain.exponentialRampToValueAtTime(amp * (lie === 'bunker' ? 0.95 : 0.65), t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + (lie === 'bunker' ? 0.24 : 0.13));
+      src.connect(flt);
+      flt.connect(env);
+      env.connect(masterGain);
+      src.start(t, Math.random() * 2.0, 0.28);
+    }
+  }
+
+  function playGolfBounce(lie = 'fairway', impactSpeed = 6) {
+    if (!enabled || !ctx || !noiseBuffer) return;
+    const t = ctx.currentTime;
+    const amp = THREE.MathUtils.clamp((impactSpeed / 18) * 0.26, 0.03, 0.28);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = lie === 'bunker' ? 980 : 420;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(amp, t);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.08);
+    src.connect(flt);
+    flt.connect(env);
+    env.connect(masterGain);
+    src.start(t, Math.random() * 2.0, 0.1);
+  }
+
+  function playGolfWaterSplash() {
+    if (!enabled || !ctx || !noiseBuffer) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(1400, t);
+    flt.frequency.exponentialRampToValueAtTime(520, t + 0.42);
+    flt.Q.value = 0.8;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.002, t);
+    env.gain.exponentialRampToValueAtTime(0.42, t + 0.025);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.48);
+    src.connect(flt);
+    flt.connect(env);
+    env.connect(masterGain);
+    src.start(t, Math.random() * 1.8, 0.52);
+  }
+
+  function playGolfCupDrop() {
+    if (!enabled || !ctx) return;
+    const t = ctx.currentTime;
+    // Two quick hollow plastic cup rattles ("clack-clink!")
+    [0, 0.075].forEach((offset, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(i === 0 ? 640 : 880, t + offset);
+      osc.frequency.exponentialRampToValueAtTime(i === 0 ? 320 : 480, t + offset + 0.07);
+      g.gain.setValueAtTime(0.28, t + offset);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + offset + 0.09);
+      osc.connect(g);
+      g.connect(masterGain);
+      osc.start(t + offset);
+      osc.stop(t + offset + 0.1);
+    });
+  }
+
   return {
     get enabled() {
       return enabled;
@@ -158,5 +268,9 @@ export function createSoundscape() {
     setEnabled,
     update,
     triggerFootstep,
+    playGolfStrike,
+    playGolfBounce,
+    playGolfWaterSplash,
+    playGolfCupDrop,
   };
 }

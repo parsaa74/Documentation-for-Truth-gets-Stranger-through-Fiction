@@ -42,6 +42,7 @@ import {
   towerLocalToTrackLocal,
   worldToTowerLocal,
 } from '../config/site.js';
+import { isShortMowedGolfZone } from '../golf/courseData.js';
 
 /**
  * Build a genuine 3D curved, tapered multi-blade grass tuft geometry (no flat alpha-billboard cutouts!).
@@ -248,6 +249,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
   function canGrowGrassAt(wx, wz) {
     if (Math.abs(wx) > GROUND_WIDTH * 0.49 || Math.abs(wz) > GROUND_DEPTH * 0.49) return false;
     if (isInPond(wx, wz, 0.6)) return false;
+    if (isShortMowedGolfZone(wx, wz)) return false;
     if (sampleHardMaskCpu(wx, wz) > 0.48) return false;
 
     // Exclude tower, historic grandstand, rear glass canopy, and ATLANTIC hotel footprints
@@ -419,6 +421,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
       const dRot = TRACK_ROTATION - TOWER_ROTATION;
       lx = tx * Math.cos(dRot) + tz * Math.sin(dRot);
       lz = -tx * Math.sin(dRot) + tz * Math.cos(dRot);
+      const wxCheck = TOWER_POSITION.x + lx * Math.cos(TOWER_ROTATION) + lz * Math.sin(TOWER_ROTATION);
+      const wzCheck = TOWER_POSITION.z - lx * Math.sin(TOWER_ROTATION) + lz * Math.cos(TOWER_ROTATION);
+      if (isShortMowedGolfZone(wxCheck, wzCheck)) continue;
       wildScale = tx > 240 ? 2.15 : 1.38;
     }
 

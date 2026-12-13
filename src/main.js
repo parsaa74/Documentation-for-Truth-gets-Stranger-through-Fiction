@@ -15,6 +15,8 @@ import { createProjectionSystem } from './world/projection.js';
 import { createSplatSystem } from './world/splats.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
+import { createGolfGame, formatScoreToPar } from './golf/golfGame.js';
+import { GOLF_HOLES, holeDistanceMeters } from './golf/courseData.js';
 
 const dom = {
   canvas: document.querySelector('#scene'),
@@ -64,6 +66,42 @@ const dom = {
   povSpeed: document.querySelector('#povSpeed'),
   doorPrompt: document.querySelector('#doorPrompt'),
   dropOverlay: document.querySelector('#dropOverlay'),
+  golfHud: document.querySelector('#golfHud'),
+  golfHoleLabel: document.querySelector('#golfHoleLabel'),
+  golfHoleMeta: document.querySelector('#golfHoleMeta'),
+  golfRoundScore: document.querySelector('#golfRoundScore'),
+  golfPrevHole: document.querySelector('#golfPrevHole'),
+  golfNextHole: document.querySelector('#golfNextHole'),
+  golfModeCourse: document.querySelector('#golfModeCourse'),
+  golfModeRange: document.querySelector('#golfModeRange'),
+  golfScoutBtn: document.querySelector('#golfScoutBtn'),
+  golfCardBtn: document.querySelector('#golfCardBtn'),
+  golfBanner: document.querySelector('#golfBanner'),
+  golfBannerTitle: document.querySelector('#golfBannerTitle'),
+  golfBannerSub: document.querySelector('#golfBannerSub'),
+  golfDistPin: document.querySelector('#golfDistPin'),
+  golfLie: document.querySelector('#golfLie'),
+  golfWindArrow: document.querySelector('#golfWindArrow'),
+  golfWindVal: document.querySelector('#golfWindVal'),
+  golfCarry: document.querySelector('#golfCarry'),
+  golfTotal: document.querySelector('#golfTotal'),
+  golfApex: document.querySelector('#golfApex'),
+  golfBallSpeed: document.querySelector('#golfBallSpeed'),
+  golfSpin: document.querySelector('#golfSpin'),
+  golfPowerFill: document.querySelector('#golfPowerFill'),
+  golfTargetTick: document.querySelector('#golfTargetTick'),
+  golfSwingCursor: document.querySelector('#golfSwingCursor'),
+  golfSwingBtn: document.querySelector('#golfSwingBtn'),
+  golfClubPrev: document.querySelector('#golfClubPrev'),
+  golfClubNext: document.querySelector('#golfClubNext'),
+  golfClubName: document.querySelector('#golfClubName'),
+  golfClubCarry: document.querySelector('#golfClubCarry'),
+  golfShapeButtons: Array.from(document.querySelectorAll('[data-shape]')),
+  golfLoftButtons: Array.from(document.querySelectorAll('[data-loft]')),
+  golfScorecard: document.querySelector('#golfScorecard'),
+  golfScoreRows: document.querySelector('#golfScoreRows'),
+  golfResetRound: document.querySelector('#golfResetRound'),
+  golfCloseCard: document.querySelector('#golfCloseCard'),
 };
 
 function ease(t) {
@@ -139,6 +177,69 @@ async function bootstrap() {
   // 9. Procedural Weather-Coupled Spatial WebAudio
   const soundscape = createSoundscape();
 
+  // 9b. Hyper-Real 9-Hole Galopprennbahn Bremen Golf Course & Driving Range Gameplay
+  const golf = createGolfGame(scene, terrain, nature, soundscape);
+
+  function renderGolfHud(snap) {
+    if (!dom.golfHud) return;
+    if (snap.playMode === 'range') {
+      dom.golfHoleLabel.textContent = 'Covered Driving Range';
+      dom.golfHoleMeta.textContent = `Shot #${snap.strokeCount} · Targets 50–200 m`;
+    } else {
+      dom.golfHoleLabel.textContent = `Hole ${snap.hole.number} · ${snap.hole.name}`;
+      dom.golfHoleMeta.textContent = `Par ${snap.hole.par} · ${snap.holeDistanceM} m · Stroke ${snap.strokeCount}`;
+    }
+    dom.golfRoundScore.textContent = formatScoreToPar(snap.scoreToPar);
+    dom.golfModeCourse.classList.toggle('active', snap.playMode === 'course');
+    dom.golfModeRange.classList.toggle('active', snap.playMode === 'range');
+    dom.golfScoutBtn.classList.toggle('active', snap.scoutMode);
+
+    dom.golfBanner.classList.toggle('active', Boolean(snap.bannerText));
+    if (snap.bannerText) {
+      dom.golfBannerTitle.textContent = snap.bannerText;
+      dom.golfBannerSub.textContent = snap.bannerSub || '';
+    }
+
+    dom.golfDistPin.textContent = snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
+    dom.golfLie.textContent = snap.lie;
+    dom.golfWindVal.textContent = `${snap.windSpeedKmh} km/h ${snap.windCardinal}`;
+    dom.golfWindArrow.style.transform = `rotate(${snap.windRelativeDeg}deg)`;
+
+    const t = snap.telemetry;
+    dom.golfCarry.textContent = t.carryM > 0 ? `${t.carryM} m` : '—';
+    dom.golfTotal.textContent = t.totalM > 0 ? `${t.totalM} m` : '—';
+    dom.golfApex.textContent = t.apexM > 0 ? `${t.apexM.toFixed(1)} m` : '—';
+    dom.golfBallSpeed.textContent = t.ballSpeedKmh > 0 ? `${t.ballSpeedKmh} km/h` : '—';
+    dom.golfSpin.textContent = t.spinRpm > 0 ? `${t.spinRpm}` : '—';
+
+    dom.golfClubName.textContent = `${snap.club.id} · ${snap.club.name}`;
+    dom.golfClubCarry.textContent = snap.club.putter
+      ? `Max roll ~${snap.club.carryM} m · DGM1 break`
+      : `Carry ~${snap.club.carryM} m · ${snap.club.loftDeg}°`;
+
+    dom.golfShapeButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.shape) === snap.shotShape));
+    dom.golfLoftButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.loft) === snap.loftBias));
+
+    const targetPct = 17.5 + Math.min(1.05, snap.targetPower) * 76;
+    dom.golfTargetTick.style.left = `${targetPct}%`;
+
+    if (snap.phase === 'idle') dom.golfSwingBtn.textContent = 'Swing (Space)';
+    else if (snap.phase === 'power') dom.golfSwingBtn.textContent = 'Lock Power';
+    else if (snap.phase === 'accuracy') dom.golfSwingBtn.textContent = 'Strike!';
+    else if (snap.phase === 'flight') dom.golfSwingBtn.textContent = 'Fast-Fwd';
+    else if (snap.phase === 'holeOut') dom.golfSwingBtn.textContent = 'Next Hole';
+
+    // Update 9-hole scorecard table
+    dom.golfScoreRows.innerHTML = snap.scorecard
+      .map((row, idx) => {
+        const dist = holeDistanceMeters(GOLF_HOLES[idx]);
+        const cur = snap.playMode === 'course' && idx === snap.holeIndex ? ' class="current"' : '';
+        return `<tr data-hole="${idx}"${cur}><td>${row.hole}</td><td>${row.name}</td><td>${row.par}</td><td>${dist} m</td><td>${row.strokes ?? '—'}</td></tr>`;
+      })
+      .join('');
+  }
+  golf.onChange(renderGolfHud);
+
   // 10. Dual-Mode Weather & Bremen Solar Ephemeris (Exhibition 18–24 Sep + Live Bremen Now)
   const weatherCtrl = new WeatherController();
   let weatherState = weatherCtrl.getState();
@@ -199,12 +300,27 @@ async function bootstrap() {
   }
 
   function setView(name, immediate = false) {
-    if (!presets[name]) return;
+    if (name !== 'golf' && !presets[name]) return;
     const leavingPov = currentView === 'pov' && name !== 'pov';
     currentView = name;
     const preset = presets[name];
 
-    if (name === 'pov') {
+    document.body.classList.toggle('golf-mode', name === 'golf');
+    dom.golfHud?.classList.toggle('active', name === 'golf');
+    golf.setActive(name === 'golf');
+
+    if (name === 'golf') {
+      if (leavingPov && document.pointerLockElement === dom.canvas) {
+        document.exitPointerLock?.();
+      }
+      cameraTween = null;
+      controls.enabled = false;
+      camera.fov = 48;
+      camera.updateProjectionMatrix();
+      dom.povHud.classList.remove('active');
+      dom.doorPrompt.classList.remove('active');
+      dom.canvas.focus({ preventScroll: true });
+    } else if (name === 'pov') {
       cameraTween = null;
       controls.enabled = false;
       camera.fov = 62;
@@ -256,6 +372,28 @@ async function bootstrap() {
   // UI & Input Wiring
   // -------------------------------------------------------------------------
   dom.viewButtons.forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
+
+  // Golf UI wiring
+  dom.golfPrevHole?.addEventListener('click', () => golf.startHole((golf.getSnapshot().holeIndex + 8) % 9));
+  dom.golfNextHole?.addEventListener('click', () => golf.startHole((golf.getSnapshot().holeIndex + 1) % 9));
+  dom.golfModeCourse?.addEventListener('click', () => golf.startHole(golf.getSnapshot().holeIndex));
+  dom.golfModeRange?.addEventListener('click', () => golf.startDrivingRange());
+  dom.golfScoutBtn?.addEventListener('click', () => golf.toggleScout());
+  dom.golfCardBtn?.addEventListener('click', () => dom.golfScorecard?.classList.toggle('open'));
+  dom.golfCloseCard?.addEventListener('click', () => dom.golfScorecard?.classList.remove('open'));
+  dom.golfResetRound?.addEventListener('click', () => golf.resetRound());
+  dom.golfSwingBtn?.addEventListener('click', () => golf.triggerSwingAction());
+  dom.golfClubPrev?.addEventListener('click', () => golf.selectClub(-1));
+  dom.golfClubNext?.addEventListener('click', () => golf.selectClub(1));
+  dom.golfShapeButtons.forEach((b) => b.addEventListener('click', () => golf.setShotShape(Number(b.dataset.shape))));
+  dom.golfLoftButtons.forEach((b) => b.addEventListener('click', () => golf.setLoftBias(Number(b.dataset.loft))));
+  dom.golfScoreRows?.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-hole]');
+    if (tr) {
+      golf.startHole(Number(tr.dataset.hole));
+      dom.golfScorecard?.classList.remove('open');
+    }
+  });
 
   dom.modeExhibition.addEventListener('click', () => {
     weatherCtrl.setMode('exhibition');
@@ -381,15 +519,31 @@ async function bootstrap() {
 
   // Pointer & keyboard interaction
   let pointerSample = null;
-  dom.canvas.addEventListener('pointerdown', () => {
+  let golfDragging = false;
+  let golfDragLastX = 0;
+  dom.canvas.addEventListener('pointerdown', (e) => {
     if (currentView === 'pov') {
       if (document.pointerLockElement !== dom.canvas) requestPointerLock();
+    } else if (currentView === 'golf') {
+      golfDragging = true;
+      golfDragLastX = e.clientX;
     } else {
       projection.injectMotion(0.75);
     }
   });
+  window.addEventListener('pointerup', () => {
+    golfDragging = false;
+  });
   dom.canvas.addEventListener('pointermove', (e) => {
     if (currentView === 'pov') return;
+    if (currentView === 'golf') {
+      if (golfDragging) {
+        const dx = e.clientX - golfDragLastX;
+        golfDragLastX = e.clientX;
+        golf.adjustAim(dx * 0.0032);
+      }
+      return;
+    }
     const now = performance.now();
     if (pointerSample) {
       const dt = Math.max(8, now - pointerSample.time);
@@ -421,6 +575,33 @@ async function bootstrap() {
     'ShiftLeft', 'ShiftRight',
   ]);
   window.addEventListener('keydown', (e) => {
+    if (currentView === 'golf') {
+      if (e.code === 'Space' && !e.repeat) {
+        golf.triggerSwingAction();
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'KeyQ' && !e.repeat) { golf.selectClub(-1); e.preventDefault(); return; }
+      if (e.code === 'KeyE' && !e.repeat) { golf.selectClub(1); e.preventDefault(); return; }
+      if (e.code === 'KeyZ' && !e.repeat) {
+        const cur = golf.getSnapshot().shotShape;
+        golf.setShotShape(cur <= -1 ? 1 : cur - 1);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'KeyX' && !e.repeat) {
+        const cur = golf.getSnapshot().shotShape;
+        golf.setShotShape(cur >= 1 ? -1 : cur + 1);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Tab' && !e.repeat) { golf.toggleScout(); e.preventDefault(); return; }
+      if (moveCodes.has(e.code)) {
+        movementKeys.add(e.code);
+        e.preventDefault();
+      }
+      return;
+    }
     if (currentView !== 'pov') return;
     if (e.code === 'KeyE' && !e.repeat) {
       const door = physics.nearestRearDoor();
@@ -458,6 +639,7 @@ async function bootstrap() {
       weatherCtrl.setWeatherPreset(p);
     },
     injectMotion: (amt) => projection.injectMotion(amt),
+    golf,
     getTelemetry: () => ({
       backend: engine.backendLabel,
       rapierReady: physics.rapierReady,
@@ -510,8 +692,26 @@ async function bootstrap() {
       if (nearDoor) {
         dom.doorPrompt.textContent = nearDoor.open ? 'Press E to close rear door' : 'Press E to open rear door';
       }
-    } else if (controls.enabled) {
-      controls.update();
+    } else if (currentView === 'golf') {
+      golf.update(delta, nowSec, weatherState, camera, movementKeys);
+      const snap = golf.getSnapshot();
+      // Keep smooth 60fps swing cursor & live flight telemetry synced in DOM
+      const cursorPct = THREE.MathUtils.clamp(17.5 + snap.swingCursor * 76, 2, 98);
+      dom.golfSwingCursor.style.left = `${cursorPct}%`;
+      const fillAmt = snap.phase === 'power' ? snap.swingCursor : snap.phase === 'accuracy' || snap.phase === 'swingAnim' ? snap.lockedPower : 0;
+      dom.golfPowerFill.style.width = `${Math.max(0, Math.min(82, fillAmt * 76))}%`;
+      if (snap.phase === 'flight' || snap.phase === 'swingAnim') {
+        dom.golfCarry.textContent = snap.telemetry.carryM > 0 ? `${snap.telemetry.carryM} m` : '—';
+        dom.golfTotal.textContent = `${snap.telemetry.totalM} m`;
+        dom.golfApex.textContent = `${snap.telemetry.apexM.toFixed(1)} m`;
+        dom.golfBallSpeed.textContent = `${snap.telemetry.ballSpeedKmh} km/h`;
+        dom.golfSpin.textContent = `${snap.telemetry.spinRpm}`;
+        dom.golfDistPin.textContent =
+          snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
+      }
+    } else {
+      golf.update(delta, nowSec, weatherState, camera, null);
+      if (controls.enabled) controls.update();
     }
 
     architecture.updateDoors(delta);
