@@ -4,17 +4,18 @@
  * World coordinates match src/config/site.js (+X East, -Z North, origin = site center).
  */
 
+// Real TrackMan-calibrated dynamic launch angles, ball speeds & spin rates (PGA Tour / scratch amateur)
 export const GOLF_CLUBS = [
-  { id: 'DR', name: 'Driver', loftDeg: 10.5, launchSpeed: 68.5, backspinRpm: 2550, carryM: 235, putter: false, color: '#e9d59c' },
-  { id: '3W', name: '3-Wood', loftDeg: 15.0, launchSpeed: 63.5, backspinRpm: 3450, carryM: 210, putter: false, color: '#d8cfa6' },
-  { id: '4H', name: '4-Hybrid', loftDeg: 21.0, launchSpeed: 58.2, backspinRpm: 4550, carryM: 185, putter: false, color: '#cbd2be' },
-  { id: '5I', name: '5-Iron', loftDeg: 25.5, launchSpeed: 54.6, backspinRpm: 5300, carryM: 168, putter: false, color: '#bcc8be' },
-  { id: '6I', name: '6-Iron', loftDeg: 29.5, launchSpeed: 51.8, backspinRpm: 6050, carryM: 155, putter: false, color: '#bcc8be' },
-  { id: '7I', name: '7-Iron', loftDeg: 33.5, launchSpeed: 49.0, backspinRpm: 6850, carryM: 142, putter: false, color: '#bcc8be' },
-  { id: '8I', name: '8-Iron', loftDeg: 37.5, launchSpeed: 46.2, backspinRpm: 7750, carryM: 130, putter: false, color: '#bcc8be' },
-  { id: '9I', name: '9-Iron', loftDeg: 41.5, launchSpeed: 43.4, backspinRpm: 8650, carryM: 118, putter: false, color: '#bcc8be' },
-  { id: 'PW', name: 'Pitching Wedge', loftDeg: 46.5, launchSpeed: 40.2, backspinRpm: 9400, carryM: 104, putter: false, color: '#b0c0b8' },
-  { id: 'SW', name: 'Sand Wedge', loftDeg: 55.0, launchSpeed: 34.5, backspinRpm: 10400, carryM: 78, putter: false, color: '#d5c18f' },
+  { id: 'DR', name: 'Driver', loftDeg: 13.4, launchSpeed: 76.2, backspinRpm: 2550, carryM: 238, putter: false, color: '#e9d59c' },
+  { id: '3W', name: '3-Wood', loftDeg: 14.5, launchSpeed: 68.0, backspinRpm: 3350, carryM: 215, putter: false, color: '#d8cfa6' },
+  { id: '4H', name: '4-Hybrid', loftDeg: 16.5, launchSpeed: 62.5, backspinRpm: 4300, carryM: 203, putter: false, color: '#cbd2be' },
+  { id: '5I', name: '5-Iron', loftDeg: 18.2, launchSpeed: 58.5, backspinRpm: 5100, carryM: 189, putter: false, color: '#bcc8be' },
+  { id: '6I', name: '6-Iron', loftDeg: 20.0, launchSpeed: 55.2, backspinRpm: 5900, carryM: 176, putter: false, color: '#bcc8be' },
+  { id: '7I', name: '7-Iron', loftDeg: 22.0, launchSpeed: 52.0, backspinRpm: 6800, carryM: 162, putter: false, color: '#bcc8be' },
+  { id: '8I', name: '8-Iron', loftDeg: 24.4, launchSpeed: 48.8, backspinRpm: 7700, carryM: 149, putter: false, color: '#bcc8be' },
+  { id: '9I', name: '9-Iron', loftDeg: 27.2, launchSpeed: 45.6, backspinRpm: 8600, carryM: 137, putter: false, color: '#bcc8be' },
+  { id: 'PW', name: 'Pitching Wedge', loftDeg: 30.5, launchSpeed: 42.2, backspinRpm: 9400, carryM: 124, putter: false, color: '#b0c0b8' },
+  { id: 'SW', name: 'Sand Wedge', loftDeg: 35.0, launchSpeed: 36.8, backspinRpm: 10400, carryM: 101, putter: false, color: '#d5c18f' },
   { id: 'PT', name: 'Putter', loftDeg: 3.5, launchSpeed: 13.8, backspinRpm: 180, carryM: 32, putter: true, color: '#9ec4b5' },
 ];
 

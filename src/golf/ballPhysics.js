@@ -9,14 +9,14 @@ const AIR_DENSITY = 1.225; // kg/m^3 (sea-level Bremen)
 const GRAVITY = 9.80665; // m/s^2
 const CUP_RADIUS = 0.054; // m (108 mm regulation golf hole)
 
-// Surface lie & impact parameters (calibrated for authentic PGA/Links feel)
+// Surface lie & impact parameters (calibrated to Haake/Penner real turf physics & TrackMan rollout!)
 export const LIE_PARAMS = {
-  tee: { label: 'Tee', powerMul: 1.0, spinMul: 1.0, bounce: 0.44, rollDecel: 2.3, checkMul: 0.9 },
-  fairway: { label: 'Fairway', powerMul: 0.99, spinMul: 0.98, bounce: 0.43, rollDecel: 2.25, checkMul: 0.95 },
-  green: { label: 'Green', powerMul: 1.0, spinMul: 1.0, bounce: 0.34, rollDecel: 0.78, checkMul: 1.15 },
-  fringe: { label: 'Fringe', powerMul: 0.97, spinMul: 0.92, bounce: 0.36, rollDecel: 1.75, checkMul: 0.85 },
-  rough: { label: 'Rough', powerMul: 0.80, spinMul: 0.56, bounce: 0.24, rollDecel: 5.2, checkMul: 0.45 },
-  bunker: { label: 'Sand Bunker', powerMul: 0.68, spinMul: 0.88, bounce: 0.09, rollDecel: 11.5, checkMul: 0.35 },
+  tee: { label: 'Tee', powerMul: 1.0, spinMul: 1.0, bounce: 0.30, rollDecel: 2.35, checkMul: 0.9 },
+  fairway: { label: 'Fairway', powerMul: 0.99, spinMul: 0.98, bounce: 0.29, rollDecel: 2.30, checkMul: 0.95 },
+  green: { label: 'Green', powerMul: 1.0, spinMul: 1.0, bounce: 0.25, rollDecel: 0.82, checkMul: 1.25 },
+  fringe: { label: 'Fringe', powerMul: 0.97, spinMul: 0.92, bounce: 0.24, rollDecel: 1.85, checkMul: 0.85 },
+  rough: { label: 'Rough', powerMul: 0.82, spinMul: 0.56, bounce: 0.14, rollDecel: 5.4, checkMul: 0.40 },
+  bunker: { label: 'Sand Bunker', powerMul: 0.70, spinMul: 0.88, bounce: 0.04, rollDecel: 12.0, checkMul: 0.30 },
 };
 
 /** Compute smooth DGM1 terrain surface normal at (wx, wz). */
@@ -342,33 +342,44 @@ export class GolfBallPhysics {
         sampleTerrainNormal(this.terrain.sampleTerrainHeight, this.pos.x, this.pos.z, 0.35, this._nrm);
         const vn = this.vel.dot(this._nrm);
         if (vn < 0) {
-          const wetSoft = 1 - wetness * 0.24;
-          const e = lieP.bounce * wetSoft;
+          const impactVn = Math.abs(vn);
+          const wetSoft = 1 - wetness * 0.28;
+          // Turf yields plastically at high impact speed (Penner/Haake model: never bounces higher than impact!)
+          const e = (lieP.bounce * wetSoft) / (1 + 0.022 * impactVn);
 
-          // Tangential velocity & backspin bite/check physics!
+          // Tangential component (vn * n already removed!)
           const tx = this.vel.x - vn * this._nrm.x;
           const ty = this.vel.y - vn * this._nrm.y;
           const tz = this.vel.z - vn * this._nrm.z;
           const tSpeed = Math.hypot(tx, tz);
 
-          // Spin surface velocity = omega x (-R * n) -> high backspin opposes forward velocity!
-          const spinBrakeX = (this.omega.y * -this._nrm.z - this.omega.z * -this._nrm.y) * BALL_RADIUS;
-          const spinBrakeZ = (this.omega.x * -this._nrm.y - this.omega.y * -this._nrm.x) * BALL_RADIUS;
-          const tangRetain = surf.lie === 'bunker' ? 0.22 : surf.lie === 'rough' ? 0.56 : 0.74;
+          // Bottom-of-ball slip velocity from spin = omega x (-R * n); friction OPPOSES slip (-v_spin)!
+          const slipX = (this.omega.y * -this._nrm.z - this.omega.z * -this._nrm.y) * BALL_RADIUS;
+          const slipZ = (this.omega.x * -this._nrm.y - this.omega.y * -this._nrm.x) * BALL_RADIUS;
+          const tangRetain =
+            surf.lie === 'bunker' ? 0.16 : surf.lie === 'rough' ? 0.42 : surf.lie === 'green' ? 0.54 : 0.64;
 
-          this.vel.x = tx * tangRetain + spinBrakeX * 0.28 * lieP.checkMul - (1 + e) * vn * this._nrm.x;
-          this.vel.y = Math.max(0, ty * tangRetain - (1 + e) * vn * this._nrm.y);
-          this.vel.z = tz * tangRetain + spinBrakeZ * 0.28 * lieP.checkMul - (1 + e) * vn * this._nrm.z;
+          // Correct post-bounce velocity = tangential_after + (-e * vn) * normal (strictly dissipative!)
+          const reboundN = -e * vn; // positive scalar since vn < 0
+          const checkK = 0.36 * lieP.checkMul;
+          this.vel.x = tx * tangRetain - slipX * checkK + reboundN * this._nrm.x;
+          this.vel.y = Math.max(0, ty * tangRetain + reboundN * this._nrm.y);
+          this.vel.z = tz * tangRetain - slipZ * checkK + reboundN * this._nrm.z;
 
-          // Damp spin significantly on each turf impact
-          this.omega.multiplyScalar(surf.lie === 'green' ? 0.42 : 0.32);
+          // Damp spin significantly on each turf impact (transferring spin into check/roll)
+          this.omega.multiplyScalar(surf.lie === 'green' ? 0.35 : 0.24);
 
-          if (Math.abs(vn) > 2.2) {
-            callbacks.onBounce?.(this.pos.clone(), surf.lie, Math.abs(vn));
+          if (impactVn > 2.2) {
+            callbacks.onBounce?.(this.pos.clone(), surf.lie, impactVn);
           }
 
-          // Transition cleanly into smooth rolling once vertical rebound is small (or plugged in bunker)
-          if (this.vel.y < 0.85 || (surf.lie === 'bunker' && this.vel.y < 1.8) || (tSpeed < 1.2 && this.vel.y < 1.1)) {
+          // Transition cleanly into smooth rolling once vertical rebound is small (or plugged in sand/rough)
+          if (
+            this.vel.y < 0.72 ||
+            (surf.lie === 'bunker' && this.vel.y < 1.6) ||
+            (surf.lie === 'rough' && this.vel.y < 1.15) ||
+            (tSpeed < 1.0 && this.vel.y < 0.95)
+          ) {
             this.isRolling = true;
             this.vel.y = 0;
           }
