@@ -1,16 +1,45 @@
-# Untitled
+# Galopprennbahn Bremen — WebGPU Open World & Projection Study
 
-Interactive georeferenced WebGL projection previz for the commentator/steward tower at Bremen’s former Galopprennbahn.
+Interactive georeferenced **WebGPU + TSL + Rapier3D physics + 3D Gaussian Splatting (3DGS)** open-world and three-floor rear-projection previsualization for the commentator/steward tower at Bremen’s former Galopprennbahn (`53.0725° N, 8.8907° E`).
 
-**Live:** <https://parsaa74.github.io/Untitled/>
+**Live:** <https://parsaa74.github.io/Documentation-for-Truth-gets-Stranger-through-Fiction/>
 
-## Run
+**Historical map sketches:** `./map-sketches/`
+
+**Historical topology study:** `./topology/` (local research preview; protected 1951–2019 aerials are gitignored and omitted from `dist/`)
+
+## Run & Build
 
 ```bash
-python -m http.server 4173
+npm install
+npm run dev      # http://localhost:4173
+npm run build    # outputs GitHub-Pages-ready static bundle in dist/
+npm run preview  # preview dist/ locally
 ```
 
-Open <http://localhost:4173>.
+Refresh real Bremen open geodata (1 m LiDAR DGM1 + DOM1 canopy + OSM nature/water):
+
+```bash
+npm run data:bremen
+```
+
+## What's New in the WebGPU Open-World + 3DGS Architecture
+
+- **Three.js `0.187.0` `WebGPURenderer` + TSL (`src/engine/renderer.js`):** Automatic WebGL2 fallback, Cascaded Shadow Maps (`CSMShadowNode`), Ground Truth Ambient Occlusion (`GTAONode`), selective HDR `BloomNode`, and `Balanced` / `High` / `Ultra` quality tiers.
+- **Real Surveyed Bremen Geodata (`scripts/fetch_bremen_world_data.py` → `assets/geodata/`):**
+  - Streams Bremen’s official **1 m LiDAR DGM1** tiles via HTTP Range requests (`4,000,000` points; tower base surveyed at `5.190 m` DHHN2016) into `dgm1-terrain.bin`.
+  - Cross-references Bremen **DOM1**, **DOP10 2025**, and **OpenStreetMap** (`15` water ponds, `33` waterways, `365` paths, `486` georeferenced trees) into `site-nature.json` and `site-surface-mask.png`.
+- **Live Real-Time Bremen Weather + Exhibition Timeline (`src/data/weather.js`, `src/world/atmosphere.js`):**
+  - Switch between **Exhibition (18–24 Sep 2026)** and **Live Bremen** (live CORS feed from Open-Meteo DWD ICON-D2 with DWD Bright Sky fallback), plus manual weather overrides.
+  - Physical Preetham `SkyMesh` with volumetric clouds, dynamic `PMREMGenerator` sky IBL, twilight cloud veil, astronomical starfield, dew-point ground mist, and wind-driven rain streaks.
+- **Dynamic Nature & Weather-Coupled Materials (`src/world/terrain.js`, `src/world/nature.js`):**
+  - Multi-scale TSL terrain shader forming reflective rainwater puddles with animated ripples in genuine DGM1 topographic depressions, plus animated Fresnel ponds.
+  - Up to **96,000+ GPU-animated grass tufts** with live Bremen wind waves and interactive player footstep parting, plus **486 instanced botanical trees** with live canopy wind sway and backlit leaf translucency.
+- **Rapier3D WASM Physics (`src/physics/worldPhysics.js`):** Real `129×129` DGM1 heightfield collider, solid tower walls/slabs/arch piers, walkable photo-aligned side stair + rear spiral stair treads, toggleable rear door colliders (`E`), and tree trunk colliders.
+- **Hybrid 3D Gaussian Splatting (`src/world/splats.js`, `scripts/splat_pipeline/`):**
+  - Native Three.js WebGPU `GaussianSplat` loader supporting `.spz`, `.ply`, `.ksplat`, and `.splat` via manifest (`assets/splats/manifest.json`) or drag-and-drop, with live alignment sliders and procedural-shell replacement so real photogrammetry splats composite directly around the live 3-floor Muybridge rear-projection windows.
+  - Includes `scripts/splat_pipeline/extract_frames.py` and `train_splat.sh` for your on-site Lumix/Sony footage.
+- **Procedural Spatial WebAudio (`src/audio/soundscape.js`):** Opt-in weather-coupled wind gusts, rain, interior room muffling, and surface-aware footsteps.
 
 ## Controls
 
@@ -42,6 +71,8 @@ Open <http://localhost:4173>.
 
 - [Open-Meteo Seasonal Forecast API](https://open-meteo.com/en/docs/seasonal-forecast-api) — ECMWF EC46 sub-seasonal outlook used for the six-hourly weather scenario; fetched 21 August 2026
 - [GeoInformation Bremen: official aerial products](https://www.geo.bremen.de/produkte/luftbildprodukte-11703) — 2025 DOP10 true orthophoto, open data; attribution: © GeoBasis-DE / GeoInformation Bremen
+- [MetaVer: Historische Karten von Bremen](https://metaver.de/trefferanzeige?docuuid=1D24581D-B379-4B58-976B-7CC133721B2B) — official georeferenced 1860 and 1924 map scans used in the standalone data-visualization sketches; source credit: Freie Hansestadt Bremen, Senator für Kultur, CC BY
+- [MetaVer: Orthophotos und Historische Luftbilder Land Bremen](https://metaver.de/trefferanzeige?docuuid=92DDABFD-65BD-453A-9312-CCBE833456A3) — 1951–2019 chronology used in the local 3D topology study; the metadata marks historical imagery as fee-based and legally protected, so reproduction rights must be obtained before public deployment
 - [GeoInformation Bremen: official LoD1/LoD2 building models](https://www.geo.bremen.de/produkte/3d-produkte/3d-gebaeudemodelle-11892) — source of the tower’s current exterior GLB
 - [OpenStreetMap](https://www.openstreetmap.org/way/211047902) — racecourse and surrounding building footprints; © OpenStreetMap contributors
 - [BremenGalopp aerial photographs](https://www.bremengalopp.de/galopprennbahn-in-der-vahr/luftaufnahmen/) — oblique tower/site reference; photographs credited there to Bremer Rennverein e.V.

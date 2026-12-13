@@ -1,0 +1,15 @@
+{
+  "enabled": false,
+  "name": "galopprennbahn-tower.spz",
+  "url": "./assets/splats/galopprennbahn-tower.spz",
+  "notes": "Drop your trained .spz / .ply / .ksplat splat here (or drag-and-drop into the live app to calibrate), then set enabled: true.",
+  "transform": {
+    "offsetX": 0,
+    "offsetY": 0,
+    "offsetZ": 0,
+    "yawDeg": 0,
+    "scale": 1,
+    "flipY": true,
+    "hideProceduralShell": true
+  }
+}

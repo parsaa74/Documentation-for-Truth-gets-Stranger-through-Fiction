@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.vite/
+.DS_Store
+*.log
+assets/splats/*.ply
+assets/splats/*.splat
+assets/splats/*.ksplat
+assets/splats/*.spz
+!assets/splats/README.md
+!assets/splats/manifest.json
+scripts/splat_pipeline/work/

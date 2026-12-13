@@ -1,0 +1,26 @@
+{
+  "source": "Landesamt GeoInformation Bremen \u2014 DGM1 Stadt Bremen (1 m LiDAR, CC BY 4.0)",
+  "source_url": "https://gdi2.geo.bremen.de/inspire/download/DGM/data/Gitternetz_DGM1_2017_HB_ASCII_XYZ.zip",
+  "tiles": [
+    "Gitternetz_DGM1_2017/dgm1_32492_5879_1_hb.xyz",
+    "Gitternetz_DGM1_2017/dgm1_32493_5879_1_hb.xyz",
+    "Gitternetz_DGM1_2017/dgm1_32492_5880_1_hb.xyz",
+    "Gitternetz_DGM1_2017/dgm1_32493_5880_1_hb.xyz"
+  ],
+  "retrieved_at": "2026-12-13T23:47:35+01:00",
+  "bounds": {
+    "south": 53.069,
+    "north": 53.078,
+    "west": 8.885,
+    "east": 8.902
+  },
+  "groundWidthM": 1136.959,
+  "groundDepthM": 1001.88,
+  "width": 256,
+  "height": 256,
+  "towerBaseElevationDHHN2016": 5.19,
+  "minElevationDHHN2016": 1.285,
+  "maxElevationDHHN2016": 6.686,
+  "minRelativeM": -3.905,
+  "maxRelativeM": 1.496
+}
