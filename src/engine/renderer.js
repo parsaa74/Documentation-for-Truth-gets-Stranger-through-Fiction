@@ -60,8 +60,8 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
   const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.8);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(tierConfig.shadowMapSize, tierConfig.shadowMapSize);
-  sunLight.shadow.bias = -0.00045;
-  sunLight.shadow.normalBias = 0.032;
+  sunLight.shadow.bias = -0.00032;
+  sunLight.shadow.normalBias = 0.024;
   sunLight.shadow.camera.near = 1;
   sunLight.shadow.camera.far = 320;
   sunLight.shadow.camera.left = -95;
@@ -73,9 +73,9 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
   try {
     csmNode = new CSMShadowNode(sunLight, {
       cascades: tierConfig.csmCascades,
-      maxFar: 240,
+      maxFar: 185,
       mode: 'practical',
-      lightMargin: 120,
+      lightMargin: 100,
     });
     csmNode.fade = true;
     sunLight.shadow.shadowNode = csmNode;

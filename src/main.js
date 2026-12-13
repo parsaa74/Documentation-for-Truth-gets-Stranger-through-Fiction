@@ -119,7 +119,7 @@ async function bootstrap() {
   // 4. Georeferenced Biome Nature (479+ trees, GPU wind-swaying grass, rain, mist, birds)
   const grassScale = initialTier === 'ultra' ? 1.35 : initialTier === 'balanced' ? 0.55 : 1.0;
   const nature = createNatureSystem(scene, terrain, grassScale);
-  dom.telNature.textContent = `${nature.treeCount} trees · ${Math.round(nature.grassCount / 1000)}k tufts`;
+  dom.telNature.textContent = `${nature.treeCount} trees · ${nature.scrubCount} scrub · ${Math.round(nature.grassCount / 1000)}k 3D tufts`;
 
   // 5. Photo-Grounded Commentator Tower PBR Shell + 3-Floor Interiors + LoD2 Context
   const architecture = createArchitectureSystem(scene, engine.renderer, terrain);

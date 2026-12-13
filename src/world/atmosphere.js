@@ -203,12 +203,12 @@ export function createAtmosphere(scene, renderer, lights) {
       weather,
     } = state;
 
-    // Update physical Preetham sky + clouds
+    // Update physical Preetham sky + clouds (controlled Mie glow prevents sunrise/sunset white-out clipping!)
     sky.sunPosition.value.copy(sunDirection).multiplyScalar(450000);
-    sky.turbidity.value = THREE.MathUtils.lerp(1.9, 8.8, cloud * 0.68 + humidity * 0.32);
-    sky.rayleigh.value = THREE.MathUtils.lerp(2.9, 0.95, cloud * 0.65) * THREE.MathUtils.lerp(0.35, 1.0, daylight);
-    sky.mieCoefficient.value = THREE.MathUtils.lerp(0.0026, 0.016, humidity * 0.45 + goldenHour * 0.55);
-    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.84, 0.72, cloud);
+    sky.turbidity.value = THREE.MathUtils.lerp(1.8, 7.6, cloud * 0.65 + humidity * 0.35);
+    sky.rayleigh.value = THREE.MathUtils.lerp(2.7, 0.9, cloud * 0.65) * THREE.MathUtils.lerp(0.35, 1.0, daylight);
+    sky.mieCoefficient.value = THREE.MathUtils.lerp(0.0018, 0.0054, humidity * 0.45 + goldenHour * 0.55);
+    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.89, 0.78, cloud);
 
     const lowCloud = (weather.cloud_cover_low ?? weather.cloud_cover) / 100;
     sky.cloudCoverage.value = THREE.MathUtils.clamp(0.12 + cloud * 0.78, 0.08, 0.94);
@@ -282,15 +282,15 @@ export function createAtmosphere(scene, renderer, lights) {
       .lerp(new THREE.Color(0xd8a27c), goldenHour * 0.42)
       .lerp(new THREE.Color(0x788082), cloud * 0.48 + rainStrength * 0.22);
 
-    // Calibrated ACES exposure: ~1.04 at twilight, ~0.64 at golden hour, ~0.48 at bright midday sun
+    // Calibrated ACES exposure: ~1.04 at twilight, ~0.56 at golden hour (preserves amber sunrise), ~0.48 at midday
     const highSun = THREE.MathUtils.smoothstep(solar.altitude, 6, 26);
     renderer.toneMappingExposure =
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.04, 0.66, daylight), 0.48, highSun) *
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.04, 0.56, daylight), 0.48, highSun) *
       (1 + cloud * 0.14 * daylight);
 
     if (lights.bloomNode) {
       // Restrained optical halo only at twilight/night; effectively zero on bright sunlit skies
-      lights.bloomNode.strength.value = THREE.MathUtils.lerp(0.24, 0.03, daylight);
+      lights.bloomNode.strength.value = THREE.MathUtils.lerp(0.22, 0.015, daylight);
     }
 
     refreshEnvironment(state);

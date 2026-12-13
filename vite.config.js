@@ -27,8 +27,9 @@ function copyStaticSubsitesPlugin() {
         cpSync(src, resolve(dist, rel), { recursive: true, filter });
       };
 
-      // Copy runtime assets (models, textures, weather, geodata, video, fonts, reference, splats)
+      // Copy runtime assets, vendor (for topology subsite), and study subsites
       copyDir('assets');
+      copyDir('vendor');
       copyDir('map-sketches');
       // Copy topology/ while respecting topology/.gitignore (protected 1951-2019 aerials)
       copyDir('topology', (srcPath) => {
@@ -57,9 +58,15 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'bundle',
     sourcemap: false,
-    chunkSizeWarningLimit: 1800,
+    chunkSizeWarningLimit: 2400,
     rollupOptions: {
       input: resolve(process.cwd(), 'index.html'),
+      output: {
+        manualChunks(id) {
+          if (id.includes('@dimforge/rapier3d-compat')) return 'rapier-physics';
+          if (id.includes('/node_modules/three/')) return 'three-webgpu';
+        },
+      },
     },
   },
   plugins: [copyStaticSubsitesPlugin()],

@@ -4,6 +4,15 @@ import {
   uv,
   uniform,
   instanceIndex,
+  positionWorld,
+  normalWorld,
+  cameraPosition,
+  normalize,
+  dot,
+  pow,
+  max,
+  abs,
+  clamp,
   float,
   vec2,
   vec3,
@@ -645,34 +654,69 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
 
   // --- Shared architectural materials for the real neighboring venue landmarks ---
   const uDuskWindowGlow = uniform(0.35);
+  const uDaylightArch = uniform(0.35);
   const venueWindowMat = new THREE.MeshStandardNodeMaterial({
-    roughness: 0.14,
-    metalness: 0.2,
+    roughness: 0.11,
+    metalness: 0.24,
   });
 
   const windowSeed = Fn(() => fract(sin(float(instanceIndex).mul(12.9898).add(78.233)).mul(43758.5453)));
   const windowLitMask = Fn(() => {
     const s = windowSeed();
-    return step(0.78, s).mul(mix(0.35, 0.95, fract(s.mul(17.3))));
+    return step(0.76, s).mul(mix(0.38, 0.98, fract(s.mul(17.3))));
   });
 
+  // Interior Parallax Room + Fresnel Sky Reflection Shader (gives real 3D hotel room depth behind glass!)
   venueWindowMat.colorNode = Fn(() => {
     const u = uv();
-    const border = step(0.05, u.x).mul(step(u.x, 0.95)).mul(step(0.06, u.y)).mul(step(u.y, 0.94));
-    const mullion = step(0.024, u.x.sub(0.5).abs());
-    const frameMask = border.mul(mullion);
-    const glassCol = mix(vec3(0.09, 0.14, 0.18), vec3(0.18, 0.26, 0.31), smoothstep(0.08, 0.92, u.y));
-    const frameCol = vec3(0.14, 0.16, 0.17);
+    const border = step(0.055, u.x).mul(step(u.x, 0.945)).mul(step(0.065, u.y)).mul(step(u.y, 0.935));
+    const mullion = step(0.025, u.x.sub(0.5).abs());
+    const transom = step(0.02, u.y.sub(0.74).abs());
+    const frameMask = border.mul(mullion).mul(transom);
+
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const nDotV = clamp(abs(dot(normalize(normalWorld), viewDir)), 0.0, 1.0);
+    const fresnel = pow(float(1.0).sub(nDotV), 3.6);
+
+    // Virtual 3D recessed interior room parallax (depth offset proportional to viewing angle)
+    const pShift = vec2(viewDir.x.mul(0.22), viewDir.y.mul(-0.18));
+    const roomUv = clamp(u.add(pShift), 0.0, 1.0);
+    const backWall = smoothstep(0.18, 0.22, roomUv.x)
+      .mul(smoothstep(0.82, 0.78, roomUv.x))
+      .mul(smoothstep(0.16, 0.22, roomUv.y))
+      .mul(smoothstep(0.86, 0.80, roomUv.y));
+    const ceilingMask = smoothstep(0.76, 0.88, roomUv.y);
+    const curtainMask = smoothstep(0.22, 0.08, u.x).add(smoothstep(0.78, 0.92, u.x)).clamp(0.0, 1.0);
+
+    // Dark recessed interior depth + pale curtain edges + cool Bremen sky Fresnel reflection
+    const interiorBase = mix(vec3(0.032, 0.042, 0.052), vec3(0.068, 0.075, 0.078), backWall.mul(0.6).add(ceilingMask.mul(0.4)));
+    const withCurtain = mix(interiorBase, vec3(0.13, 0.135, 0.125), curtainMask.mul(0.45));
+    const skyRefl = mix(vec3(0.08, 0.13, 0.18), vec3(0.28, 0.36, 0.42), uDaylightArch);
+    const glassCol = mix(withCurtain, skyRefl, clamp(fresnel.mul(0.78).add(0.14), 0.0, 0.92));
+    const frameCol = vec3(0.11, 0.125, 0.132);
     return mix(frameCol, glassCol, frameMask);
   })();
 
   venueWindowMat.emissiveNode = Fn(() => {
     const u = uv();
-    const border = step(0.06, u.x).mul(step(u.x, 0.94)).mul(step(0.08, u.y)).mul(step(u.y, 0.92));
+    const border = step(0.06, u.x).mul(step(u.x, 0.94)).mul(step(0.075, u.y)).mul(step(u.y, 0.925));
     const mullion = step(0.028, u.x.sub(0.5).abs());
-    const curtain = mix(0.65, 1.0, smoothstep(0.15, 0.78, u.y));
-    const warmTint = mix(vec3(0.95, 0.75, 0.46), vec3(0.86, 0.82, 0.74), fract(windowSeed().mul(9.7)));
-    return warmTint.mul(windowLitMask()).mul(border).mul(mullion).mul(curtain).mul(uDuskWindowGlow).mul(0.55);
+    const transom = step(0.022, u.y.sub(0.74).abs());
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const roomUv = clamp(u.add(vec2(viewDir.x.mul(0.20), viewDir.y.mul(-0.16))), 0.0, 1.0);
+    // Warm ceiling bounce & recessed back-wall lamp pool inside lit rooms
+    const lampPool = smoothstep(0.95, 0.25, roomUv.sub(vec2(0.5, 0.62)).length());
+    const curtainShade = mix(1.0, 0.42, smoothstep(0.20, 0.06, u.x).add(smoothstep(0.80, 0.94, u.x)).clamp(0.0, 1.0));
+    const warmTint = mix(vec3(1.0, 0.76, 0.44), vec3(0.90, 0.85, 0.72), fract(windowSeed().mul(9.7)));
+    return warmTint
+      .mul(windowLitMask())
+      .mul(border)
+      .mul(mullion)
+      .mul(transom)
+      .mul(curtainShade)
+      .mul(float(0.35).add(lampPool.mul(0.75)))
+      .mul(uDuskWindowGlow)
+      .mul(0.68);
   })();
 
   const grandstandWoodMat = makeMat(0xdfdcd2, { roughness: 0.84, metalness: 0.02 });
@@ -758,29 +802,111 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       }
     }
   }
-  // Overhanging dark slate grandstand eave & scalloped white fascia strip
-  addBox(grandstandGroup, [gsLen + 0.8, 0.22, 1.45], [gsMidX, 5.62, gsFrontZ - 0.25], grandstandSlateMat, [0.22, 0, 0]);
-  addBox(grandstandGroup, [gsLen + 0.6, 0.18, 0.08], [gsMidX, 5.42, gsFrontZ - 0.86], grandstandWoodMat);
+  // Overhanging dark slate grandstand eave, scalloped fascia & exposed wooden rafters + knee braces
+  addBox(grandstandGroup, [gsLen + 0.8, 0.22, 1.55], [gsMidX, 5.62, gsFrontZ - 0.28], grandstandSlateMat, [0.22, 0, 0]);
+  addBox(grandstandGroup, [gsLen + 0.6, 0.18, 0.08], [gsMidX, 5.42, gsFrontZ - 0.92], grandstandWoodMat);
+  for (let i = 0; i <= gsBayCount * 2; i++) {
+    const rx = gsStartX + (gsLen * i) / (gsBayCount * 2);
+    addBox(grandstandGroup, [0.09, 0.16, 1.52], [rx, 5.46, gsFrontZ - 0.26], grandstandWoodMat, [0.22, 0, 0]);
+  }
+  // White loge handrail & dark rainwater gutter along eave front
+  addBox(grandstandGroup, [gsLen - 0.2, 0.07, 0.09], [gsMidX, 1.15, gsFrontZ - 0.18], grandstandWoodMat);
+  addBox(grandstandGroup, [gsLen + 0.8, 0.09, 0.11], [gsMidX, 5.33, gsFrontZ - 0.98], agedGalvanized);
 
   // Lush dark-green manicured boxwood hedge along the front base of the grandstand (from photo!)
   addBox(grandstandGroup, [gsLen * 0.62, 1.35, 1.15], [gsStartX + gsLen * 0.34, 0.65, gsFrontZ - 0.72], hedgeMat);
 
-  // Rear Turquoise Glass Conservatory Canopy (Glasdach over Führring paddock: towerLocal X=+5..+63, Z=+19.2..+31.2)
+  // Rear Turquoise Glass Conservatory Canopy (Glasdach over Führring paddock: towerLocal X=+5..+63, Z=+19.4..+31.2)
   const canopyLen = 58.0;
   const canopyMidX = 34.0;
-  const canopyGeo = new THREE.BoxGeometry(canopyLen, 0.1, 12.2);
+  const canopyGeo = new THREE.BoxGeometry(canopyLen, 0.09, 11.8);
   const canopyMesh = new THREE.Mesh(canopyGeo, pergolaGlassMat);
-  canopyMesh.position.set(canopyMidX, 6.2, 25.2);
-  canopyMesh.rotation.x = 0.12;
+  canopyMesh.position.set(canopyMidX, 6.22, 25.3);
+  canopyMesh.rotation.x = 0.13;
   canopyMesh.castShadow = true;
   grandstandGroup.add(canopyMesh);
+  // Horizontal steel roof purlins & slender cross-trusses tying cleanly to grandstand rear eave
+  for (const pz of [20.4, 23.6, 26.8, 30.2]) {
+    const py = 6.22 - (pz - 25.3) * Math.tan(0.13) - 0.14;
+    addBox(grandstandGroup, [canopyLen, 0.09, 0.09], [canopyMidX, py, pz], hotelWhiteMat);
+  }
   for (let i = 0; i <= 12; i++) {
     const rx = 5.2 + (canopyLen * i) / 12;
-    addBox(grandstandGroup, [0.14, 0.22, 12.3], [rx, 6.08, 25.2], hotelWhiteMat, [0.12, 0, 0]);
+    addBox(grandstandGroup, [0.14, 0.22, 11.9], [rx, 6.10, 25.3], hotelWhiteMat, [0.13, 0, 0]);
     if (i % 2 === 0) {
       addBox(grandstandGroup, [0.16, 5.6, 0.16], [rx, 2.75, 30.8], hotelWhiteMat);
+      addBox(grandstandGroup, [0.11, 1.4, 0.11], [rx, 4.95, 30.2], hotelWhiteMat, [-0.65, 0, 0]);
     }
   }
+
+  // --- A2. Twin-Octagon Historic Tote / Führring Pavilion (east of grandstand, exact LoD2 X=83..103, Z=16..45) ---
+  const toteGroup = new THREE.Group();
+  toteGroup.name = 'Historic twin-octagon Tote & Führring pavilion trim';
+  tower.add(toteGroup);
+  const toteCenters = [
+    { x: 92.9, z: 23.8, r: 9.95 },
+    { x: 92.9, z: 36.6, r: 9.85 },
+  ];
+  for (const tc of toteCenters) {
+    // Overhanging dark slate octagonal fascia eave + white cornice trim + dark panoramic window band
+    const eaveRim = new THREE.Mesh(new THREE.CylinderGeometry(tc.r + 0.55, tc.r + 0.85, 0.34, 8), grandstandSlateMat);
+    eaveRim.position.set(tc.x, 6.12, tc.z);
+    eaveRim.rotation.y = Math.PI / 8;
+    eaveRim.castShadow = true;
+    toteGroup.add(eaveRim);
+
+    const fasciaBand = new THREE.Mesh(new THREE.CylinderGeometry(tc.r + 0.22, tc.r + 0.22, 0.26, 8), grandstandWoodMat);
+    fasciaBand.position.set(tc.x, 5.82, tc.z);
+    fasciaBand.rotation.y = Math.PI / 8;
+    toteGroup.add(fasciaBand);
+
+    const glassBand = new THREE.Mesh(new THREE.CylinderGeometry(tc.r + 0.08, tc.r + 0.08, 1.75, 8), restaurantGlassMat);
+    glassBand.position.set(tc.x, 4.42, tc.z);
+    glassBand.rotation.y = Math.PI / 8;
+    toteGroup.add(glassBand);
+
+    // 8 crisp white vertical corner pilasters
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = tc.x + Math.cos(a) * (tc.r + 0.06);
+      const pz = tc.z + Math.sin(a) * (tc.r + 0.06);
+      addBox(toteGroup, [0.22, 5.9, 0.22], [px, 2.95, pz], grandstandWoodMat, [0, -a, 0]);
+    }
+  }
+
+  // --- A3. Soft Ground-Contact Ambient Occlusion Skirts & Commentator Tower Sill Drip Ledges ---
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = aoCanvas.height = 128;
+  const aoCtx = aoCanvas.getContext('2d');
+  const aoGrad = aoCtx.createRadialGradient(64, 64, 16, 64, 64, 62);
+  aoGrad.addColorStop(0, 'rgba(6, 10, 8, 0.62)');
+  aoGrad.addColorStop(0.55, 'rgba(6, 10, 8, 0.30)');
+  aoGrad.addColorStop(1, 'rgba(6, 10, 8, 0.0)');
+  aoCtx.fillStyle = aoGrad;
+  aoCtx.fillRect(0, 0, 128, 128);
+  const aoDecalTex = new THREE.CanvasTexture(aoCanvas);
+  const aoDecalMat = new THREE.MeshBasicMaterial({
+    map: aoDecalTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const addContactAo = (w, d, lx, lz) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), aoDecalMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(lx, terrainSystem.terrainAtTowerLocal(lx, lz) + 0.03, lz);
+    tower.add(m);
+  };
+  addContactAo(11.5, 9.5, 0, 0.3); // Commentator Tower ground contact AO
+  addContactAo(64.0, 9.5, gsMidX, -1.6); // Historic Grandstand ground contact AO
+  addContactAo(34.0, 9.0, -19.0, -4.8); // ATLANTIC Hotel Terrace contact AO
+
+  // Weathered aluminum window sill drip ledges + roof coping on Commentator Tower
+  for (const wy of WINDOW_ROWS) {
+    addBox(exteriorShellGroup, [TOWER_WIDTH + 0.22, 0.075, 0.24], [0, wy - 0.66, -TOWER_DEPTH * 0.5 - 0.06], agedGalvanized);
+  }
+  addBox(exteriorShellGroup, [TOWER_WIDTH + 0.28, 0.1, TOWER_DEPTH + 0.28], [0, TOWER_HEIGHT + 0.04, 0], agedGalvanized);
 
   // --- B. ATLANTIC Hotel Panoramic Terrace, Cantilevered Glass Pergola & White Upper Wing (RIGHT of tower) ---
   const hotelDetailGroup = new THREE.Group();
@@ -834,18 +960,20 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   addBox(hotelDetailGroup, [11.5, 1.15, 4.6], [-41.0, 16.6, 11.2], agedGalvanized);
   addBox(hotelDetailGroup, [8.5, 1.05, 4.2], [-84.0, 16.5, 10.8], hotelWhiteMat);
 
-  // South (Ludwig-Roselius-Allee facing) ATLANTIC Hotel glazing flush against exact CityGML south wall (Z=+20.12)
+  // South (Ludwig-Roselius-Allee facing) ATLANTIC Hotel glazing + pale concrete horizontal sills (Z=+20.12)
   const southWinRows = [5.1, 8.1, 10.8, 13.5];
   const southWinCols = 26;
   const southWinSpan = 65.0; // X = -84.5 .. -19.5
-  const southWinGeo = new THREE.BoxGeometry((southWinSpan / southWinCols) * 0.62, 1.18, 0.08);
+  const southWinGeo = new THREE.BoxGeometry((southWinSpan / southWinCols) * 0.62, 1.18, 0.16);
   const southWinMesh = new THREE.InstancedMesh(southWinGeo, venueWindowMat, southWinRows.length * southWinCols);
   const swDummy = new THREE.Object3D();
   let swIdx = 0;
   for (const wy of southWinRows) {
+    // Recessed concrete sill ledge beneath every floor's window row
+    addBox(hotelDetailGroup, [southWinSpan + 1.2, 0.12, 0.24], [-52.0, wy - 0.65, 20.22], concrete);
     for (let c = 0; c < southWinCols; c++) {
       const t = (c + 0.5) / southWinCols;
-      swDummy.position.set(THREE.MathUtils.lerp(-84.5, -19.5, t), wy, 20.22);
+      swDummy.position.set(THREE.MathUtils.lerp(-84.5, -19.5, t), wy, 20.20);
       swDummy.rotation.set(0, 0, 0);
       swDummy.updateMatrix();
       southWinMesh.setMatrixAt(swIdx++, swDummy.matrix);
@@ -944,6 +1072,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     // Warm evening window glow in Atlantic Hotel / Grandstand as darkness falls
     const duskGlow = 1 - THREE.MathUtils.smoothstep(state.solar.altitude, -3, 8);
     uDuskWindowGlow.value = duskGlow;
+    uDaylightArch.value = state.daylight;
     grandstandLampMat.emissiveIntensity = 0.08 + duskGlow * 1.35;
     roomLights.forEach((pt, idx) => {
       pt.intensity = (idx === 2 ? 2.6 : 1.9) * (0.45 + duskGlow * 0.65);

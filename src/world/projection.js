@@ -306,22 +306,43 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
   scene.add(horseField);
 
   const horseBodyMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xf8f8f2,
-    emissive: 0x363631,
-    emissiveIntensity: 0.16,
-    roughness: 0.64,
-    metalness: 0.0,
+    color: 0xf4f3ec,
+    emissive: 0x262622,
+    emissiveIntensity: 0.08,
+    roughness: 0.54,
+    metalness: 0.02,
     side: THREE.DoubleSide,
   });
-  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.24, metalness: 0.06 });
+  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.22, metalness: 0.06 });
   const horseHairMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xe6e7df,
-    emissive: 0x22221e,
-    emissiveIntensity: 0.12,
-    roughness: 0.86,
+    color: 0xe2e3da,
+    emissive: 0x1c1c18,
+    emissiveIntensity: 0.06,
+    roughness: 0.84,
     side: THREE.DoubleSide,
     alphaTest: 0.48,
   });
+
+  // Soft elliptical hoof/belly contact AO shadow decal grounding each horse cleanly into the turf
+  const horseShadowCanvas = document.createElement('canvas');
+  horseShadowCanvas.width = horseShadowCanvas.height = 128;
+  const hsCtx = horseShadowCanvas.getContext('2d');
+  const hsGrad = hsCtx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  hsGrad.addColorStop(0, 'rgba(8, 13, 9, 0.62)');
+  hsGrad.addColorStop(0.52, 'rgba(8, 13, 9, 0.28)');
+  hsGrad.addColorStop(1, 'rgba(8, 13, 9, 0.0)');
+  hsCtx.fillStyle = hsGrad;
+  hsCtx.fillRect(0, 0, 128, 128);
+  const horseShadowTex = new THREE.CanvasTexture(horseShadowCanvas);
+  const horseShadowMat = new THREE.MeshBasicMaterial({
+    map: horseShadowTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const horseShadowGeo = new THREE.PlaneGeometry(1.35, 2.55);
+  horseShadowGeo.rotateX(-Math.PI / 2);
 
   new GLTFLoader().load(
     './assets/models/Untitled.glb',
@@ -393,6 +414,9 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
         const hGroup = new THREE.Group();
         hGroup.name = `White GLB horse ${i + 1}`;
         hGroup.add(model);
+        const contactShadow = new THREE.Mesh(horseShadowGeo, horseShadowMat);
+        contactShadow.position.y = 0.035;
+        hGroup.add(contactShadow);
         hGroup.rotation.y = THREE.MathUtils.lerp(-Math.PI, Math.PI, seededRandom(i, 87));
         const baseTiltX = THREE.MathUtils.lerp(-0.012, 0.012, seededRandom(i, 88));
         const baseTiltZ = THREE.MathUtils.lerp(-0.016, 0.016, seededRandom(i, 89));
@@ -442,6 +466,10 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       .lerp(new THREE.Color(0xaac2c7), state.daylight)
       .lerp(new THREE.Color(0xe59767), state.goldenHour * 0.78);
     uSunColor.value.setHex(0xffb478).lerp(new THREE.Color(0xfff4df), state.directSun);
+    // Keep subtle twilight luminosity on sculpted white horses at dusk, zero artificial self-glow under bright sun
+    const horseGlow = THREE.MathUtils.lerp(0.14, 0.015, state.daylight);
+    horseBodyMat.emissiveIntensity = horseGlow;
+    horseHairMat.emissiveIntensity = horseGlow * 0.7;
 
     // Optical ambient-lux washout across the 3 projection windows
     let visSum = 0;
