@@ -1,0 +1,362 @@
+{
+  "bounds": {
+    "west": 8.881,
+    "east": 8.908,
+    "south": 53.0655,
+    "north": 53.0815
+  },
+  "worldMetres": {
+    "width": 1807,
+    "depth": 1781
+  },
+  "siteBoundary": [
+    [
+      0.166381,
+      0.586444
+    ],
+    [
+      0.206304,
+      0.607381
+    ],
+    [
+      0.221022,
+      0.611587
+    ],
+    [
+      0.240515,
+      0.615
+    ],
+    [
+      0.260948,
+      0.614525
+    ],
+    [
+      0.277941,
+      0.613806
+    ],
+    [
+      0.30033,
+      0.613012
+    ],
+    [
+      0.362644,
+      0.612138
+    ],
+    [
+      0.382459,
+      0.612456
+    ],
+    [
+      0.4097,
+      0.607656
+    ],
+    [
+      0.430352,
+      0.605675
+    ],
+    [
+      0.449452,
+      0.604494
+    ],
+    [
+      0.459804,
+      0.60405
+    ],
+    [
+      0.518,
+      0.606256
+    ],
+    [
+      0.523904,
+      0.606575
+    ],
+    [
+      0.576826,
+      0.607525
+    ],
+    [
+      0.621885,
+      0.609663
+    ],
+    [
+      0.675804,
+      0.613025
+    ],
+    [
+      0.691689,
+      0.614094
+    ],
+    [
+      0.715993,
+      0.614206
+    ],
+    [
+      0.741844,
+      0.613587
+    ],
+    [
+      0.746881,
+      0.609937
+    ],
+    [
+      0.7569,
+      0.599162
+    ],
+    [
+      0.759704,
+      0.589775
+    ],
+    [
+      0.763585,
+      0.576775
+    ],
+    [
+      0.771333,
+      0.542881
+    ],
+    [
+      0.773437,
+      0.516331
+    ],
+    [
+      0.7715,
+      0.484962
+    ],
+    [
+      0.7709,
+      0.48045
+    ],
+    [
+      0.760415,
+      0.46245
+    ],
+    [
+      0.752526,
+      0.454388
+    ],
+    [
+      0.746333,
+      0.449575
+    ],
+    [
+      0.741296,
+      0.447013
+    ],
+    [
+      0.731167,
+      0.44195
+    ],
+    [
+      0.715478,
+      0.436644
+    ],
+    [
+      0.444107,
+      0.388038
+    ],
+    [
+      0.437989,
+      0.374037
+    ],
+    [
+      0.377489,
+      0.373125
+    ],
+    [
+      0.33563,
+      0.37165
+    ],
+    [
+      0.242519,
+      0.3699
+    ],
+    [
+      0.244222,
+      0.3772
+    ],
+    [
+      0.243285,
+      0.42085
+    ],
+    [
+      0.243133,
+      0.423613
+    ],
+    [
+      0.212411,
+      0.42345
+    ],
+    [
+      0.212356,
+      0.455988
+    ],
+    [
+      0.210293,
+      0.457225
+    ],
+    [
+      0.196252,
+      0.457056
+    ],
+    [
+      0.190407,
+      0.457056
+    ],
+    [
+      0.192593,
+      0.483256
+    ],
+    [
+      0.192919,
+      0.501675
+    ],
+    [
+      0.193107,
+      0.512425
+    ],
+    [
+      0.193578,
+      0.536144
+    ],
+    [
+      0.198822,
+      0.5363
+    ],
+    [
+      0.213407,
+      0.575694
+    ],
+    [
+      0.204063,
+      0.575712
+    ],
+    [
+      0.204193,
+      0.580494
+    ],
+    [
+      0.191515,
+      0.580663
+    ],
+    [
+      0.191904,
+      0.586894
+    ],
+    [
+      0.166381,
+      0.586444
+    ]
+  ],
+  "years": [
+    {
+      "year": 1860,
+      "image": "1860.jpg",
+      "source": "historical map",
+      "phase": "Agrarian parcel grid",
+      "course": "absent",
+      "surround": "open fields",
+      "water": "drainage parcels",
+      "note": "The future racecourse is still legible only as agricultural parcels and drainage lines.",
+      "urban": 0.02
+    },
+    {
+      "year": 1924,
+      "image": "1924.jpg",
+      "source": "historical map · 1:10,000",
+      "phase": "Rennplatz mapped",
+      "course": "mapped",
+      "surround": "open fields",
+      "water": "designed basins",
+      "note": "The Rennplatz interrupts the parcel grid with a closed oval, paths and shaped infield water.",
+      "urban": 0.05
+    },
+    {
+      "year": 1951,
+      "image": "1951.jpg",
+      "source": "historical aerial",
+      "phase": "Rural island",
+      "course": "active form",
+      "surround": "fields / sparse edge",
+      "water": "infield earthworks",
+      "note": "The oval is established, but long agricultural strips still press against its northern and southern edges.",
+      "urban": 0.16
+    },
+    {
+      "year": 1962,
+      "image": "1962.jpg",
+      "source": "historical aerial",
+      "phase": "Housing front",
+      "course": "active form",
+      "surround": "rapid expansion",
+      "water": "infield pond chain",
+      "note": "Large housing estates arrive from the north and west; the course becomes an island inside expansion.",
+      "urban": 0.55
+    },
+    {
+      "year": 1974,
+      "image": "1974.jpg",
+      "source": "historical aerial",
+      "phase": "Urban enclosure",
+      "course": "stable form",
+      "surround": "near-complete city",
+      "water": "infield pond chain",
+      "note": "Housing, roads and industry nearly close the perimeter. The track remains a large void in dense fabric.",
+      "urban": 0.9
+    },
+    {
+      "year": 1987,
+      "image": "1987.jpg",
+      "source": "historical aerial",
+      "phase": "Mature enclave",
+      "course": "stable form",
+      "surround": "fully enclosed",
+      "water": "managed infield",
+      "note": "The urban edge is mature while the racecourse geometry remains strikingly persistent.",
+      "urban": 1.0
+    },
+    {
+      "year": 2002,
+      "image": "2002.jpg",
+      "source": "digital orthophoto",
+      "phase": "Orthophoto threshold",
+      "course": "active form",
+      "surround": "fully enclosed",
+      "water": "managed infield",
+      "note": "The first digital orthophoto in this study records a pale but continuous racing perimeter.",
+      "urban": 1.0
+    },
+    {
+      "year": 2017,
+      "image": "2017.jpg",
+      "source": "digital orthophoto",
+      "phase": "Before closure",
+      "course": "active form",
+      "surround": "fully enclosed",
+      "water": "vegetated infield",
+      "note": "One year before the final race, rails, turf circuit and infield structure remain continuous.",
+      "urban": 1.0
+    },
+    {
+      "year": 2019,
+      "image": "2019.jpg",
+      "source": "digital orthophoto",
+      "phase": "After the final race",
+      "course": "dormant / intact",
+      "surround": "fully enclosed",
+      "water": "vegetated infield",
+      "note": "After racing ends in 2018, the complete perimeter is still readable as a dormant imprint.",
+      "urban": 1.0
+    },
+    {
+      "year": 2025,
+      "image": "2025.jpg",
+      "source": "true orthophoto DOP10",
+      "phase": "Residual field",
+      "course": "fragment / erased",
+      "surround": "fully enclosed",
+      "water": "wetland trace",
+      "note": "The maintained oval has dissolved into paths, pale ground and expanding wetland forms.",
+      "urban": 1.0
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A georeferenced 3D time model of Bremen's former Galopprennbahn from 1860 to 2025.">
+  <title>Time Field — Galopprennbahn Bremen</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <canvas id="scene" aria-label="Interactive 3D historical topology of the Galopprennbahn Bremen"></canvas>
+    <div class="loading" id="loading"><i></i><span>Building time field</span></div>
+    <div class="grain" aria-hidden="true"></div>
+
+    <header>
+      <a class="brand" href="./">Time field <span>/ Bremen · Vahr</span></a>
+      <div class="coordinates">53.0655–53.0815° N <i></i> 8.881–8.908° E</div>
+      <nav>
+        <a href="../map-sketches/">2D studies</a>
+        <a href="../">3D installation</a>
+      </nav>
+    </header>
+
+    <section class="year-panel" aria-live="polite">
+      <p id="sourceType">Historical map</p>
+      <strong id="yearValue">1860</strong>
+      <h1 id="phaseTitle">Agrarian parcel grid</h1>
+      <p class="year-note" id="yearNote">The future racecourse is still legible only as agricultural parcels and drainage lines.</p>
+    </section>
+
+    <aside class="topology-panel">
+      <div class="panel-head"><span>Topology reading</span><b id="evidenceLabel">MAP</b></div>
+      <dl>
+        <div><dt>Course</dt><dd id="courseValue">absent</dd></div>
+        <div><dt>Surround</dt><dd id="surroundValue">open fields</dd></div>
+        <div><dt>Water</dt><dd id="waterValue">drainage parcels</dd></div>
+        <div><dt>Ground model</dt><dd>2017 DGM1 <small>constant reference</small></dd></div>
+      </dl>
+      <p>The imagery changes with time. Elevation does not: the surface uses one present-day terrain reference and is vertically exaggerated ×2.5.</p>
+    </aside>
+
+    <div class="view-tools">
+      <div class="mode-switch" role="group" aria-label="Visualization mode">
+        <button type="button" class="active" data-view="surface">Surface</button>
+        <button type="button" data-view="stack">Time stack</button>
+      </div>
+      <button class="play" id="play" type="button"><i></i><span>Play chronology</span></button>
+    </div>
+
+    <section class="timeline" aria-label="Historical timeline">
+      <div class="timeline-head">
+        <span id="timelineMode">Georeferenced surface</span>
+        <output id="timelineOutput">01 / 10</output>
+      </div>
+      <input id="yearSlider" type="range" min="0" max="9" value="0" step="1" aria-label="Select historical year">
+      <div class="year-buttons" id="yearButtons"></div>
+      <p class="interaction-help">Drag to orbit · wheel to zoom · select a year · <kbd>space</kbd> to play</p>
+    </section>
+
+    <div class="scale" aria-hidden="true"><span>0</span><i></i><span>500 m</span></div>
+    <div class="north" aria-hidden="true"><i></i><span>N</span></div>
+  </main>
+
+  <script type="importmap">
+    {"imports":{"three":"../vendor/three.module.js","three/addons/":"../vendor/"}}
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

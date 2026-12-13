@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Three data-visualization sketches built from official historical maps of Bremen's Galopprennbahn.">
+  <title>Field Studies — Galopprennbahn Bremen</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="../">Field studies <span>/ 01</span></a>
+    <div class="mast-meta">
+      <span>53.0725° N</span>
+      <span>8.8907° E</span>
+      <span>Bremen · Vahr</span>
+    </div>
+    <nav class="study-links">
+      <a href="../topology/">Topology 3D ↗</a>
+      <a href="../">Installation ↗</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">A cartographic experiment in three movements</p>
+      <h1 id="page-title">The ground<br>remembers <em>movement.</em></h1>
+      <p class="intro-copy">An 1860 field becomes a racecourse by 1924, then an empty trace in 2025. These sketches treat the map as a time surface—not as a neutral background.</p>
+    </section>
+
+    <section class="study" aria-label="Interactive historical map study">
+      <div class="study-head">
+        <div>
+          <span class="study-number" id="studyNumber">01</span>
+          <h2 id="studyTitle">Temporal strata</h2>
+        </div>
+        <nav class="mode-switch" aria-label="Choose visualization sketch">
+          <button type="button" class="active" data-mode="strata"><span>01</span> Strata</button>
+          <button type="button" data-mode="span"><span>02</span> Span</button>
+          <button type="button" data-mode="motion"><span>03</span> Motion</button>
+        </nav>
+      </div>
+
+      <div class="map-shell">
+        <div class="map-stage" id="mapStage">
+          <img class="map-layer map-1860" src="assets/historic-map-1860.png" alt="The Vahr shown as fields on an 1860 map of Bremen">
+          <img class="map-layer map-1924" src="assets/historic-map-1924.png" alt="The Rennplatz shown on Bremen's 1924 city map">
+          <img class="map-layer map-2025" src="assets/orthophoto-2025.jpg" alt="2025 orthophoto of the former Galopprennbahn">
+          <canvas id="overlay" aria-hidden="true"></canvas>
+
+          <div class="map-caption caption-left">
+            <span id="mapYear">1860</span>
+            <b id="mapState">FIELD / PARCEL</b>
+          </div>
+          <div class="map-caption caption-right">
+            OFFICIAL RASTER<br>ETRS89 / UTM 32N
+          </div>
+          <div class="north" aria-hidden="true"><i></i><span>N</span></div>
+          <div class="scan-label" id="scanLabel">ARCHIVE A</div>
+        </div>
+
+        <aside class="readout" aria-live="polite">
+          <div class="readout-primary">
+            <span id="readoutKicker">Visible source</span>
+            <strong id="readoutValue">1860</strong>
+            <p id="readoutText">Agricultural parcels occupy the future course. No racecourse is drawn.</p>
+          </div>
+          <dl>
+            <div><dt>site</dt><dd>≈ 30 ha</dd></div>
+            <div><dt>regular racing</dt><dd>1907–2018</dd></div>
+            <div><dt>span</dt><dd>111 years</dd></div>
+            <div><dt>map scale</dt><dd>1 : 10,000 <small>1924</small></dd></div>
+          </dl>
+        </aside>
+      </div>
+
+      <div class="control-panel">
+        <div class="time-control" id="timeControl">
+          <div class="control-label"><label for="timeBlend">Time surface</label><output id="timeOutput">1860</output></div>
+          <input id="timeBlend" type="range" min="0" max="100" value="0" step="0.1" aria-describedby="blendNote">
+          <div class="range-years"><button type="button" data-time="0">1860</button><button type="button" data-time="50">1924</button><button type="button" data-time="100">2025</button></div>
+          <p class="control-note" id="blendNote">The dissolve is a visual interpolation between three discrete sources, not missing historical imagery.</p>
+        </div>
+
+        <div class="span-control" id="spanControl" hidden>
+          <div class="control-label"><label for="yearScrub">Operating span</label><output id="spanOutput">1907</output></div>
+          <input id="yearScrub" type="range" min="1907" max="2018" value="1907" step="1">
+          <div class="range-years"><span>FIRST REGULAR RACES</span><span>FINAL RACE</span></div>
+          <p class="control-note">The 111 perimeter intervals encode elapsed years; they do not represent individual races.</p>
+        </div>
+
+        <div class="motion-control" id="motionControl" hidden>
+          <div class="control-label"><label for="speedScrub">Projected movement</label><output id="speedOutput">0.0 km/h</output></div>
+          <input id="speedScrub" type="range" min="0" max="45" value="0" step="0.1">
+          <div class="range-years"><span>STILL</span><span>GALLOP / 45 KM/H</span></div>
+          <p class="control-note">Fifteen points follow the old course. Their count and speed belong to the installation study—not the historical record.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="plates" aria-labelledby="plate-title">
+      <div class="plates-heading">
+        <p class="eyebrow">What the three sketches test</p>
+        <h2 id="plate-title">Map → measure → score</h2>
+      </div>
+      <article>
+        <span>01 / PALIMPSEST</span>
+        <h3>Absence becomes visible only through comparison.</h3>
+        <p>Three georeferenced rasters occupy the same bounding box. Dissolving them makes parcel, track and residual footprint share one surface.</p>
+        <button type="button" data-open-mode="strata">Open sketch →</button>
+      </article>
+      <article>
+        <span>02 / DURATION</span>
+        <h3>111 years are wrapped around one lap.</h3>
+        <p>The operating span becomes a perimeter. Time is no longer a line beneath the map; it follows the spatial form that organized the site.</p>
+        <button type="button" data-open-mode="span">Open sketch →</button>
+      </article>
+      <article>
+        <span>03 / SCORE</span>
+        <h3>A historic route becomes a movement instrument.</h3>
+        <p>Fifteen simulated bodies switch between stillness and motion. Speed turns points into exposure trails, joining map time to cinematic time.</p>
+        <button type="button" data-open-mode="motion">Open sketch →</button>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <p><b>Map source</b> — “Karte der freien Hansestadt Bremen,” 1924, 1:10,000, StAB 11, 5205; and “Karte von dem Gebiete der freien Hansestadt Bremen,” 1860. Historical scans via GeoInformation Bremen WMS, source credit: Freie Hansestadt Bremen, Senator für Kultur, CC BY. 2025 DOP10: © GeoBasis-DE / GeoInformation Bremen.</p>
+    <p><b>Method note</b> — all three images use the same WGS84 request extent (8.881–8.908° E / 53.0655–53.0815° N). The drawn course is an interpretive trace of the 1924 raster, not survey geometry.</p>
+    <div class="footer-links">
+      <a href="https://metaver.de/trefferanzeige?docuuid=1D24581D-B379-4B58-976B-7CC133721B2B">Historical-map metadata ↗</a>
+      <a href="https://www.arcinsys.niedersachsen.de/arcinsys/detailAction?detailid=v9271159">Archive record ↗</a>
+      <a href="https://www.geo.bremen.de/produkte/luftbildprodukte-11703">2025 aerial source ↗</a>
+    </div>
+  </footer>
+
+  <script src="sketches.js"></script>
+</body>
+</html>

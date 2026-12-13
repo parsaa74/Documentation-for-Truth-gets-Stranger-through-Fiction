@@ -12,6 +12,8 @@ button,input{font:inherit}
 .scene-loading i{width:11px;height:11px;border:2px solid var(--acid);border-top-color:transparent;border-radius:50%;animation:spin 1s linear infinite}
 .scene-loading.done{opacity:0;pointer-events:none}
 @keyframes spin{to{transform:rotate(360deg)}}
+.map-study-link{position:absolute;z-index:6;left:22px;top:18px;padding:12px 13px;background:var(--panel);border:1px solid var(--line);color:#d5ddd6;font-size:11px;font-weight:500;letter-spacing:.08em;text-decoration:none;text-transform:uppercase;text-shadow:0 1px 4px #000;backdrop-filter:blur(8px)}
+.map-study-link:hover{color:var(--acid);border-color:rgba(215,255,47,.55)}
 .view-switch{position:absolute;z-index:6;right:22px;top:18px;display:flex;gap:20px;padding:9px 13px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(8px)}
 .view-switch button{padding:5px 0;border:0;border-bottom:2px solid transparent;background:none;color:#aeb6af;font-size:12px;font-weight:500;letter-spacing:.08em;text-shadow:0 1px 4px #000;cursor:pointer}
 .view-switch button:hover{color:#fff}
@@ -40,6 +42,7 @@ button,input{font:inherit}
 .door-prompt.active{opacity:1}
 .pov-help{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);padding:9px 12px;background:var(--panel);border:1px solid var(--line);font-size:10px;letter-spacing:.07em;color:#d0d8d1;white-space:nowrap;text-shadow:0 1px 4px #000;backdrop-filter:blur(8px)}
 @media(max-width:650px){
+  .map-study-link{left:10px;top:55px;padding:8px 9px;font-size:9px}
   .view-switch{right:10px;top:10px;gap:11px;padding:7px 9px}
   .view-switch button{font-size:10px;letter-spacing:.05em}
   .motion-readout{left:10px;bottom:10px;width:175px;padding:8px 9px;font-size:9px}
