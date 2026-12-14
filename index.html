@@ -3,178 +3,166 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Georeferenced WebGPU open-world, real-time Bremen weather, Rapier physics, 3D Gaussian Splatting and three-floor rear-projection study for the commentator tower at Galopprennbahn Bremen.">
-  <title>Galopprennbahn Bremen — Commentator Tower Open World</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230d1314'/%3E%3Crect x='7' y='5' width='18' height='5' fill='%23e9d59c'/%3E%3Crect x='7' y='13' width='18' height='5' fill='%23e9d59c' opacity='.8'/%3E%3Crect x='7' y='21' width='18' height='6' fill='none' stroke='%23e8ece8' stroke-width='2'/%3E%3C/svg%3E">
+  <meta name="description" content="Georeferenced WebGPU open-world of Galopprennbahn Bremen with realistic playable character, rebuilt roads and landmarks, live Bremen weather, and 9-hole infield golf.">
+  <title>Galopprennbahn Bremen</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090c0a'/%3E%3Crect x='7' y='5' width='18' height='5' fill='%23d9be78'/%3E%3Crect x='7' y='13' width='18' height='5' fill='%23d9be78' opacity='.8'/%3E%3Crect x='7' y='21' width='18' height='6' fill='none' stroke='%23f2efe7' stroke-width='2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/styles.css">
 </head>
-<body>
+<body class="state-title">
   <main class="viewport">
-    <canvas id="scene" tabindex="0" aria-label="Interactive WebGPU 3D open world of the Galopprennbahn Bremen commentator tower"></canvas>
+    <canvas id="scene" tabindex="0" aria-label="Interactive 3D open world of Galopprennbahn Bremen"></canvas>
 
-    <div class="scene-loading" id="sceneLoading">
-      <div class="loading-inner">
+    <!-- Black cinematic fade-in curtain -->
+    <div class="opening-curtain" id="openingCurtain" aria-hidden="true">
+      <div class="curtain-loader" id="curtainLoader">
         <i class="loading-spinner" aria-hidden="true"></i>
-        <span id="loadingText">Initializing WebGPU open world &amp; Bremen DGM1 terrain…</span>
+        <span id="loadingText">Loading Galopprennbahn Bremen</span>
       </div>
     </div>
 
-    <!-- Top left: Site datum & companion archival studies -->
-    <header class="top-left">
-      <div class="hud-panel site-badge">
-        <strong>Galopprennbahn Bremen</strong>
-        <span>53.0725° N, 8.8907° E</span>
+    <!-- Clean left-side opening / pause menu: Start, Options, Exit -->
+    <nav class="title-menu" id="titleMenu" aria-label="Main menu">
+      <div class="title-identity">
+        <h1>Galopprennbahn</h1>
+        <p class="title-sub">Bremen · 53.07° N, 8.89° E</p>
       </div>
-      <a class="hud-panel subsite-link" href="./topology/">Historical topology ↗</a>
-      <a class="hud-panel subsite-link" href="./map-sketches/">Map sketches ↗</a>
-    </header>
-
-    <!-- Top right: Camera view switch + Sound + Studio drawer -->
-    <nav class="top-right" aria-label="View and studio controls">
-      <div class="hud-panel view-switch" role="group" aria-label="Camera position">
-        <button class="active" data-view="audience" type="button">Audience</button>
-        <button data-view="pov" type="button">Walk</button>
-        <button data-view="projector" type="button">Inside</button>
-        <button data-view="aerial" type="button">Context</button>
-        <button data-view="golf" type="button">Golf</button>
+      <div class="title-actions">
+        <button class="menu-item primary" id="btnStart" type="button">Start</button>
+        <button class="menu-item" id="btnOptions" type="button">Options</button>
+        <button class="menu-item" id="btnExit" type="button">Exit</button>
       </div>
-      <button class="hud-panel icon-btn" id="audioToggle" type="button" aria-pressed="false">Sound off</button>
-      <button class="hud-panel icon-btn" id="studioToggle" type="button" aria-expanded="false">World &amp; 3DGS</button>
     </nav>
 
-    <!-- Collapsible World, Weather, Physics & 3DGS Studio Drawer -->
-    <aside class="hud-panel studio-drawer" id="studioDrawer" aria-label="World, physics and 3D Gaussian Splatting controls">
-      <section class="drawer-section">
-        <h3>Environment &amp; quality</h3>
-        <div class="drawer-row">
-          <label for="weatherPreset">Weather scenario</label>
-          <select id="weatherPreset">
-            <option value="auto">Automatic (timeline / live)</option>
-            <option value="clear">Clear golden sky</option>
-            <option value="bremen_overcast">Bremen overcast</option>
-            <option value="rain_shower">North Sea rain</option>
-            <option value="mist">Vahr dawn mist</option>
-          </select>
-        </div>
-        <div class="drawer-row">
-          <label for="qualityTier">Render quality</label>
-          <select id="qualityTier">
-            <option value="balanced">Balanced (iGPU friendly)</option>
-            <option value="high" selected>High (WebGPU + GTAO + Bloom)</option>
-            <option value="ultra">Ultra (Full-res + High-density)</option>
-          </select>
-        </div>
-        <div class="drawer-row">
-          <label for="gridToggle">Projector alignment grid</label>
-          <input id="gridToggle" type="checkbox">
-        </div>
-      </section>
+    <!-- Clean Options Sheet (hidden unless opened) -->
+    <aside class="options-sheet" id="optionsSheet" aria-label="Options" aria-hidden="true">
+      <div class="options-head">
+        <h2>Options</h2>
+        <button class="options-close" id="btnCloseOptions" type="button" aria-label="Close options">Close</button>
+      </div>
 
-      <section class="drawer-section">
-        <h3>3D Gaussian Splatting (3DGS)</h3>
-        <p class="splat-status" id="splatStatus">
-          Ready for real tower/grounds capture. Drop a <code>.spz</code>, <code>.ply</code>, <code>.ksplat</code>, or <code>.splat</code> file anywhere to composite with the live 3-floor projection.
-        </p>
-        <div class="drawer-btn-row">
-          <label class="drawer-btn" for="splatFileInput">Load .spz / .ply</label>
-          <input id="splatFileInput" type="file" accept=".spz,.ply,.ksplat,.splat" hidden>
-          <button class="drawer-btn" id="splatCopyManifest" type="button">Copy manifest</button>
-          <button class="drawer-btn" id="splatClear" type="button">Clear</button>
-        </div>
-        <div class="drawer-row">
-          <label for="splatHideShell">Replace procedural shell</label>
-          <input id="splatHideShell" type="checkbox" checked>
-        </div>
-        <div class="drawer-row">
-          <label for="splatFlipY">Flip Y (COLMAP)</label>
-          <input id="splatFlipY" type="checkbox" checked>
-        </div>
-        <label class="drawer-slider">
-          <span>Offset X</span>
-          <input id="splatOffsetX" type="range" min="-25" max="25" step="0.05" value="0">
-          <output id="splatOffsetXVal">0.00</output>
-        </label>
-        <label class="drawer-slider">
-          <span>Offset Y</span>
-          <input id="splatOffsetY" type="range" min="-15" max="15" step="0.05" value="0">
-          <output id="splatOffsetYVal">0.00</output>
-        </label>
-        <label class="drawer-slider">
-          <span>Offset Z</span>
-          <input id="splatOffsetZ" type="range" min="-25" max="25" step="0.05" value="0">
-          <output id="splatOffsetZVal">0.00</output>
-        </label>
-        <label class="drawer-slider">
-          <span>Yaw deg</span>
-          <input id="splatYaw" type="range" min="-180" max="180" step="0.5" value="0">
-          <output id="splatYawVal">0.0°</output>
-        </label>
-        <label class="drawer-slider">
-          <span>Scale</span>
-          <input id="splatScale" type="range" min="0.1" max="5" step="0.01" value="1">
-          <output id="splatScaleVal">1.00</output>
-        </label>
-      </section>
+      <div class="options-body">
+        <section class="opt-group">
+          <h3>Experience</h3>
+          <div class="opt-row">
+            <label for="optCameraMode">Camera</label>
+            <select id="optCameraMode">
+              <option value="third" selected>Third person</option>
+              <option value="first">First person</option>
+            </select>
+          </div>
+          <div class="opt-row">
+            <label for="optActivity">Mode</label>
+            <select id="optActivity">
+              <option value="pov" selected>Explore grounds</option>
+              <option value="golf">9-Hole golf &amp; range</option>
+              <option value="projector">Inside commentator tower</option>
+              <option value="aerial">Aerial overview</option>
+            </select>
+          </div>
+          <div class="opt-row">
+            <label for="audioToggle">Ambient wind &amp; footsteps</label>
+            <button class="opt-toggle" id="audioToggle" type="button" aria-pressed="false">Off</button>
+          </div>
+        </section>
 
-      <section class="drawer-section">
-        <h3>Engine &amp; geodata telemetry</h3>
-        <div class="telemetry-grid">
-          <div><span>Renderer</span><b id="telBackend">—</b></div>
-          <div><span>Physics</span><b id="telPhysics">—</b></div>
-          <div><span>Terrain</span><b id="telTerrain">—</b></div>
-          <div><span>Nature</span><b id="telNature">—</b></div>
-          <div><span>Solar</span><b id="telSolar">—</b></div>
-          <div><span>Contrast</span><b id="telContrast">—</b></div>
-        </div>
-      </section>
+        <section class="opt-group">
+          <h3>Atmosphere &amp; time</h3>
+          <div class="opt-row">
+            <label>Time source</label>
+            <div class="mode-pills" role="group" aria-label="Time source">
+              <button class="active" id="modeExhibition" type="button">September</button>
+              <button id="modeLive" type="button">Live Bremen</button>
+            </div>
+          </div>
+          <div class="opt-slider-wrap" id="timeScrubberWrap">
+            <div class="opt-slider-head">
+              <span>Time of day</span>
+              <output id="eveningTimeLabel">Fri 18 Sep · 16:15</output>
+            </div>
+            <input id="eveningTime" type="range" min="0" max="10079" value="975" step="1" aria-label="Time of day">
+          </div>
+          <div class="opt-row">
+            <label for="weatherPreset">Weather</label>
+            <select id="weatherPreset">
+              <option value="auto">Automatic</option>
+              <option value="clear" selected>Clear golden wind</option>
+              <option value="bremen_overcast">Bremen overcast</option>
+              <option value="rain_shower">North Sea rain</option>
+              <option value="mist">Vahr dawn mist</option>
+            </select>
+          </div>
+          <p class="opt-weather-note" id="weatherSummary">Clear golden wind · 19°C · 18 km/h W</p>
+        </section>
+
+        <section class="opt-group">
+          <h3>Graphics</h3>
+          <div class="opt-row">
+            <label for="qualityTier">Render quality</label>
+            <select id="qualityTier">
+              <option value="balanced">Balanced</option>
+              <option value="high" selected>High</option>
+              <option value="ultra">Ultra</option>
+            </select>
+          </div>
+          <div class="opt-row">
+            <label for="gridToggle">Tower projection grid</label>
+            <input id="gridToggle" type="checkbox">
+          </div>
+        </section>
+
+        <section class="opt-group">
+          <h3>Controls</h3>
+          <dl class="controls-list">
+            <div><dt>Move</dt><dd>W A S D</dd></div>
+            <div><dt>Run / Jump</dt><dd>Shift / Space</dd></div>
+            <div><dt>Look</dt><dd>Mouse (click or drag)</dd></div>
+            <div><dt>Switch camera</dt><dd>V</dd></div>
+            <div><dt>Map zoom / Golf</dt><dd>M / G</dd></div>
+            <div><dt>Menu</dt><dd>Esc</dd></div>
+          </dl>
+        </section>
+
+        <section class="opt-group">
+          <h3>Archive &amp; 3DGS</h3>
+          <div class="opt-links">
+            <a href="./topology/">Historical topology</a>
+            <a href="./map-sketches/">Map sketches</a>
+            <label class="opt-file-link" for="splatFileInput">Load 3DGS file</label>
+            <input id="splatFileInput" type="file" accept=".spz,.ply,.ksplat,.splat" hidden>
+          </div>
+          <p class="opt-weather-note" id="splatStatus"></p>
+        </section>
+      </div>
     </aside>
 
-    <!-- Bottom left: Motion / projection activity + live Bremen weather -->
-    <section class="bottom-left" aria-label="Installation activity and weather">
-      <div class="hud-panel motion-card" aria-live="polite">
-        <div class="motion-head">
-          <span id="motionState">Still — frame held</span>
-          <b id="motionValue">000</b>
-        </div>
-        <div class="motion-meter" id="motionMeter"><i></i></div>
+    <!-- Quiet Exit Overlay -->
+    <div class="exit-screen" id="exitScreen" aria-hidden="true">
+      <div class="exit-inner">
+        <p class="exit-title">Galopprennbahn Bremen</p>
+        <p class="exit-note">Session paused.</p>
+        <button class="menu-item primary" id="btnReturnField" type="button">Return to field</button>
       </div>
-      <div class="hud-panel weather-card" aria-live="polite">
-        <span class="weather-source" id="weatherState">Loading Bremen telemetry</span>
-        <span class="weather-metrics" id="weatherMetrics">— °C, — mm, — km/h</span>
-      </div>
-    </section>
-
-    <!-- Bottom right: Exhibition Timeline vs Live Bremen Now -->
-    <section class="hud-panel bottom-right" aria-label="Time and live telemetry controls">
-      <div class="mode-pills" role="group" aria-label="Time source">
-        <button class="active" id="modeExhibition" type="button">Exhibition</button>
-        <button id="modeLive" type="button">Live Bremen</button>
-      </div>
-      <div class="time-scrubber" id="timeScrubberWrap">
-        <input id="eveningTime" type="range" min="0" max="10079" value="1200" step="1" aria-label="Exhibition timeline from 18 to 24 September 2026">
-      </div>
-      <span class="time-label" id="eveningTimeLabel">Fri 18 Sep 20:00</span>
-    </section>
-
-    <!-- First-person Walk HUD -->
-    <div class="pov-hud" id="povHud" aria-live="polite">
-      <div class="crosshair" aria-hidden="true"><i></i><i></i></div>
-      <div class="hud-panel pov-status">
-        <span id="povLockState">Click scene to look</span>
-        <b id="povSpeed">Standing — 0.0 m/s</b>
-      </div>
-      <div class="hud-panel door-prompt" id="doorPrompt">Press E to open rear door</div>
-      <div class="hud-panel pov-help">W/A/S/D move &nbsp;·&nbsp; Shift sprint &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; E use door &nbsp;·&nbsp; Esc release mouse</div>
     </div>
 
-    <!-- Hyper-Real Bremen Galopprennbahn Golf HUD -->
+    <!-- Contextual interaction prompt (visible ONLY right beside an interactive door) -->
+    <div class="door-prompt" id="doorPrompt" aria-live="polite">Press E to open door</div>
+
+    <!-- Lower-Right Live Georeferenced Minimap (ONLY persistent gameplay HUD element!) -->
+    <aside class="minimap-dock" id="minimapDock" aria-label="Site location map">
+      <button class="minimap-frame" id="minimapBtn" type="button" title="Click or press M to toggle map zoom">
+        <canvas id="minimapCanvas" width="376" height="376"></canvas>
+      </button>
+      <div class="minimap-caption" id="minimapLocation">Zielgerade · Galopprennbahn</div>
+    </aside>
+
+    <!-- Golf HUD (strictly visible ONLY when playing Golf mode) -->
     <div class="golf-hud" id="golfHud" aria-label="Galopprennbahn Bremen golf controls">
       <header class="hud-panel golf-top-bar">
         <div class="golf-hole-nav">
           <button id="golfPrevHole" type="button" title="Previous hole">‹</button>
           <div class="golf-hole-title">
             <strong id="golfHoleLabel">Hole 1 · Startbahn West</strong>
-            <span id="golfHoleMeta">Par 4 · 258 m · Stroke 1</span>
+            <span id="golfHoleMeta">Par 4 · 213 m · Stroke 1</span>
           </div>
           <button id="golfNextHole" type="button" title="Next hole">›</button>
         </div>
@@ -187,6 +175,7 @@
           <button id="golfModeRange" type="button">Range</button>
           <button id="golfScoutBtn" type="button">Scout</button>
           <button id="golfCardBtn" type="button">Card</button>
+          <button id="golfExitBtn" type="button">Explore</button>
         </div>
       </header>
 
@@ -195,12 +184,11 @@
         <span id="golfBannerSub"></span>
       </div>
 
-      <!-- Bottom left: Live Bremen wind compass, distance/lie & TrackMan telemetry -->
       <section class="hud-panel golf-telemetry">
         <div class="golf-pin-row">
           <div>
             <span>To Pin</span>
-            <b id="golfDistPin">258.0 m</b>
+            <b id="golfDistPin">216 m</b>
           </div>
           <div>
             <span>Lie</span>
@@ -210,7 +198,7 @@
             <i class="golf-wind-arrow" id="golfWindArrow" aria-hidden="true">↑</i>
             <div>
               <span>Wind</span>
-              <b id="golfWindVal">10 km/h W</b>
+              <b id="golfWindVal">18 km/h W</b>
             </div>
           </div>
         </div>
@@ -223,7 +211,6 @@
         </div>
       </section>
 
-      <!-- Bottom center: 3-Click Precision Swing Meter -->
       <section class="hud-panel golf-swing-dock">
         <div class="golf-swing-track" id="golfSwingTrack">
           <div class="golf-sweet-zone" title="Pure Strike Sweet Spot"></div>
@@ -233,11 +220,10 @@
         </div>
         <div class="golf-swing-controls">
           <button class="golf-swing-btn" id="golfSwingBtn" type="button">Swing (Space)</button>
-          <span class="golf-keys-hint">A/D or drag aim · Q/E club · Z/X shape · Tab scout · Space swing</span>
+          <span class="golf-keys-hint">A/D aim · Q/E club · Z/X shape · Tab scout · Space swing</span>
         </div>
       </section>
 
-      <!-- Bottom right: 11-Club Bag & Draw/Fade/Loft Shot Shaper -->
       <section class="hud-panel golf-bag-dock">
         <div class="golf-club-row">
           <button id="golfClubPrev" type="button" title="Longer club (Q)">‹</button>
@@ -261,7 +247,6 @@
         </div>
       </section>
 
-      <!-- Collapsible 9-Hole Galopprennbahn Scorecard -->
       <aside class="hud-panel golf-scorecard" id="golfScorecard">
         <div class="golf-sc-head">
           <strong>Galopprennbahn Bremen · 9-Hole Card (Par 34)</strong>

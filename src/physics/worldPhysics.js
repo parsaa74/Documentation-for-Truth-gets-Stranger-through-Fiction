@@ -27,8 +27,8 @@ const EYE_HEIGHT = 1.72;
 const CAPSULE_RADIUS = 0.34;
 const CAPSULE_HALF_HEIGHT = 0.56; // Total height = 2*(0.56 + 0.34) = 1.80 m
 const FOOT_OFFSET = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS; // 0.90 m from capsule center to feet
-const WALK_SPEED = 1.65;
-const RUN_SPEED = 12.5;
+const WALK_SPEED = 1.85;
+const RUN_SPEED = 6.4;
 const GRAVITY = -14.2;
 
 export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors) {

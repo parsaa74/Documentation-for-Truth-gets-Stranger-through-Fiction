@@ -1,71 +1,57 @@
 import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
-  DEFAULT_EXHIBITION_MINUTE,
   TOWER_POSITION,
+  TOWER_ROTATION,
   buildCameraPresets,
+  towerLocalToWorld,
 } from './config/site.js';
 import { WeatherController } from './data/weather.js';
 import { createWorldRenderer } from './engine/renderer.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
 import { createNatureSystem } from './world/nature.js';
+import { createRoadsAndPlacesSystem } from './world/roadsAndPlaces.js';
 import { createArchitectureSystem } from './world/architecture.js';
 import { createProjectionSystem } from './world/projection.js';
 import { createSplatSystem } from './world/splats.js';
+import { createCharacterSystem } from './world/character.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createGolfGame, formatScoreToPar } from './golf/golfGame.js';
 import { GOLF_HOLES, holeDistanceMeters } from './golf/courseData.js';
+import { createMinimap } from './ui/minimap.js';
 
 const dom = {
   canvas: document.querySelector('#scene'),
-  loading: document.querySelector('#sceneLoading'),
+  openingCurtain: document.querySelector('#openingCurtain'),
   loadingText: document.querySelector('#loadingText'),
-  motionState: document.querySelector('#motionState'),
-  motionValue: document.querySelector('#motionValue'),
-  motionMeter: document.querySelector('#motionMeter'),
-  weatherState: document.querySelector('#weatherState'),
-  weatherMetrics: document.querySelector('#weatherMetrics'),
-  eveningTime: document.querySelector('#eveningTime'),
-  eveningTimeLabel: document.querySelector('#eveningTimeLabel'),
-  timeScrubberWrap: document.querySelector('#timeScrubberWrap'),
+  titleMenu: document.querySelector('#titleMenu'),
+  btnStart: document.querySelector('#btnStart'),
+  btnOptions: document.querySelector('#btnOptions'),
+  btnExit: document.querySelector('#btnExit'),
+  btnReturnField: document.querySelector('#btnReturnField'),
+  optionsSheet: document.querySelector('#optionsSheet'),
+  btnCloseOptions: document.querySelector('#btnCloseOptions'),
+  optCameraMode: document.querySelector('#optCameraMode'),
+  optActivity: document.querySelector('#optActivity'),
+  audioToggle: document.querySelector('#audioToggle'),
   modeExhibition: document.querySelector('#modeExhibition'),
   modeLive: document.querySelector('#modeLive'),
-  viewButtons: Array.from(document.querySelectorAll('.view-switch button')),
-  audioToggle: document.querySelector('#audioToggle'),
-  studioToggle: document.querySelector('#studioToggle'),
-  studioDrawer: document.querySelector('#studioDrawer'),
+  timeScrubberWrap: document.querySelector('#timeScrubberWrap'),
+  eveningTime: document.querySelector('#eveningTime'),
+  eveningTimeLabel: document.querySelector('#eveningTimeLabel'),
   weatherPreset: document.querySelector('#weatherPreset'),
+  weatherSummary: document.querySelector('#weatherSummary'),
   qualityTier: document.querySelector('#qualityTier'),
   gridToggle: document.querySelector('#gridToggle'),
-  splatStatus: document.querySelector('#splatStatus'),
   splatFileInput: document.querySelector('#splatFileInput'),
-  splatCopyManifest: document.querySelector('#splatCopyManifest'),
-  splatClear: document.querySelector('#splatClear'),
-  splatHideShell: document.querySelector('#splatHideShell'),
-  splatFlipY: document.querySelector('#splatFlipY'),
-  splatOffsetX: document.querySelector('#splatOffsetX'),
-  splatOffsetY: document.querySelector('#splatOffsetY'),
-  splatOffsetZ: document.querySelector('#splatOffsetZ'),
-  splatYaw: document.querySelector('#splatYaw'),
-  splatScale: document.querySelector('#splatScale'),
-  splatOffsetXVal: document.querySelector('#splatOffsetXVal'),
-  splatOffsetYVal: document.querySelector('#splatOffsetYVal'),
-  splatOffsetZVal: document.querySelector('#splatOffsetZVal'),
-  splatYawVal: document.querySelector('#splatYawVal'),
-  splatScaleVal: document.querySelector('#splatScaleVal'),
-  telBackend: document.querySelector('#telBackend'),
-  telPhysics: document.querySelector('#telPhysics'),
-  telTerrain: document.querySelector('#telTerrain'),
-  telNature: document.querySelector('#telNature'),
-  telSolar: document.querySelector('#telSolar'),
-  telContrast: document.querySelector('#telContrast'),
-  povHud: document.querySelector('#povHud'),
-  povLockState: document.querySelector('#povLockState'),
-  povSpeed: document.querySelector('#povSpeed'),
+  splatStatus: document.querySelector('#splatStatus'),
   doorPrompt: document.querySelector('#doorPrompt'),
   dropOverlay: document.querySelector('#dropOverlay'),
+  minimapBtn: document.querySelector('#minimapBtn'),
+  minimapCanvas: document.querySelector('#minimapCanvas'),
+  minimapLocation: document.querySelector('#minimapLocation'),
   golfHud: document.querySelector('#golfHud'),
   golfHoleLabel: document.querySelector('#golfHoleLabel'),
   golfHoleMeta: document.querySelector('#golfHoleMeta'),
@@ -76,6 +62,7 @@ const dom = {
   golfModeRange: document.querySelector('#golfModeRange'),
   golfScoutBtn: document.querySelector('#golfScoutBtn'),
   golfCardBtn: document.querySelector('#golfCardBtn'),
+  golfExitBtn: document.querySelector('#golfExitBtn'),
   golfBanner: document.querySelector('#golfBanner'),
   golfBannerTitle: document.querySelector('#golfBannerTitle'),
   golfBannerSub: document.querySelector('#golfBannerSub'),
@@ -116,10 +103,10 @@ async function bootstrap() {
   }
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0c1419);
+  scene.background = new THREE.Color(0x090f0c);
 
   const camera = new THREE.PerspectiveCamera(
-    42,
+    46,
     (dom.canvas.clientWidth || window.innerWidth) / (dom.canvas.clientHeight || window.innerHeight),
     0.1,
     3600
@@ -131,11 +118,10 @@ async function bootstrap() {
   controls.minDistance = 6;
   controls.maxDistance = 950;
   controls.maxPolarAngle = Math.PI * 0.495;
-  controls.target.copy(TOWER_POSITION).setY(6.3);
+  controls.enabled = false;
 
-  // 1. Initialize WebGPU Renderer (with automatic WebGL2 fallback), CSM, GTAO & Bloom
+  // 1. WebGPU Renderer (with automatic WebGL2 fallback), CSM, GTAO & Bloom
   const engine = await createWorldRenderer(dom.canvas, scene, camera, initialTier);
-  dom.telBackend.textContent = engine.backendLabel;
 
   // 2. Physical Sky + Volumetric Clouds + Dynamic IBL
   const atmosphere = createAtmosphere(scene, engine.renderer, {
@@ -146,39 +132,42 @@ async function bootstrap() {
   });
 
   // 3. Surveyed Bremen DGM1 Terrain + Weather Puddles + Real OSM Ponds
-  dom.loadingText.textContent = 'Loading Bremen DGM1 1 m LiDAR & DOP10 imagery…';
-  const terrain = await createTerrainSystem(scene, engine.renderer, () => {
-    dom.loading.classList.add('done');
-  });
-  dom.telTerrain.textContent = terrain.dgmMeta
-    ? `DGM1 1 m (${terrain.dgmMeta.towerBaseElevationDHHN2016} m)`
-    : 'Procedural fallback';
+  if (dom.loadingText) dom.loadingText.textContent = 'Loading Bremen DGM1 terrain & orthophoto';
+  const terrain = await createTerrainSystem(scene, engine.renderer, null);
 
-  // 4. Georeferenced Biome Nature (479+ trees, GPU wind-swaying grass, rain, mist, birds)
-  const grassScale = initialTier === 'ultra' ? 1.35 : initialTier === 'balanced' ? 0.55 : 1.0;
-  const nature = createNatureSystem(scene, terrain, grassScale);
-  dom.telNature.textContent = `${nature.treeCount} trees · ${nature.scrubCount} scrub · ${Math.round(nature.grassCount / 1000)}k 3D tufts`;
+  // 4. Rebuilt Photo-Grounded Roads, Bremen Red-Brick Cycleways, Bus 25, Führring, Stables & Places
+  const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain);
 
-  // 5. Photo-Grounded Commentator Tower PBR Shell + 3-Floor Interiors + LoD2 Context
+  // 5. Georeferenced Biome Nature (372 trees, 232 scrub, ultra-fast RVT-matched 3D grass, wind, birds)
+  const grassScale = initialTier === 'ultra' ? 1.25 : initialTier === 'balanced' ? 0.65 : 1.0;
+  const nature = createNatureSystem(scene, terrain, grassScale, roadsAndPlaces.isOnHardInfrastructure);
+
+  // 6. Photo-Grounded Commentator Tower + 1907 Alte Tribüne + ATLANTIC Hotel + LoD2 Context
   const architecture = createArchitectureSystem(scene, engine.renderer, terrain);
 
-  // 6. Three-Floor Muybridge Rear-Projection Installation + 15 White Sculpted Horses
+  // 7. Three-Floor Muybridge Rear-Projection Installation + 15 White Sculpted Horses
   const projection = createProjectionSystem(scene, architecture.tower, terrain);
 
-  // 7. 3D Gaussian Splatting (3DGS) Hybrid Layer (auto-loads assets/splats/manifest.json if enabled)
+  // 8. 3D Gaussian Splatting (3DGS) Hybrid Layer
   const splats = createSplatSystem(architecture.tower, architecture);
   splats.loadManifest().catch(() => {});
 
-  // 8. Rapier3D WASM Physics Engine (DGM1 heightfield + tower walls/stairs/doors/trees)
-  dom.loadingText.textContent = 'Starting Rapier3D physics & live Bremen telemetry…';
-  const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors);
-  dom.telPhysics.textContent = physics.rapierReady ? 'Rapier3D WASM' : 'Kinematic fallback';
+  // 9. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`)
+  const character = createCharacterSystem(scene, terrain);
 
-  // 9. Procedural Weather-Coupled Spatial WebAudio
+  // 10. Rapier3D WASM Physics Engine
+  if (dom.loadingText) dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
+  const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors);
+
+  // 11. Procedural Weather-Coupled Spatial WebAudio (live wind blowing through grass + footsteps)
   const soundscape = createSoundscape();
 
-  // 9b. Hyper-Real 9-Hole Galopprennbahn Bremen Golf Course & Driving Range Gameplay
+  // 12. Hyper-Real 9-Hole Galopprennbahn Bremen Golf Course & Driving Range
   const golf = createGolfGame(scene, terrain, nature, soundscape);
+
+  // 13. Live Lower-Right Georeferenced Minimap
+  const minimap = createMinimap(dom.minimapCanvas, dom.minimapLocation, terrain.natureData);
+  dom.minimapBtn?.addEventListener('click', () => minimap.toggleZoom());
 
   function renderGolfHud(snap) {
     if (!dom.golfHud) return;
@@ -200,7 +189,8 @@ async function bootstrap() {
       dom.golfBannerSub.textContent = snap.bannerSub || '';
     }
 
-    dom.golfDistPin.textContent = snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
+    dom.golfDistPin.textContent =
+      snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
     dom.golfLie.textContent = snap.lie;
     dom.golfWindVal.textContent = `${snap.windSpeedKmh} km/h ${snap.windCardinal}`;
     dom.golfWindArrow.style.transform = `rotate(${snap.windRelativeDeg}deg)`;
@@ -229,7 +219,6 @@ async function bootstrap() {
     else if (snap.phase === 'flight') dom.golfSwingBtn.textContent = 'Fast-Fwd';
     else if (snap.phase === 'holeOut') dom.golfSwingBtn.textContent = 'Next Hole';
 
-    // Update 9-hole scorecard table
     dom.golfScoreRows.innerHTML = snap.scorecard
       .map((row, idx) => {
         const dist = holeDistanceMeters(GOLF_HOLES[idx]);
@@ -240,7 +229,7 @@ async function bootstrap() {
   }
   golf.onChange(renderGolfHud);
 
-  // 10. Dual-Mode Weather & Bremen Solar Ephemeris (Exhibition 18–24 Sep + Live Bremen Now)
+  // 14. Dual-Mode Weather & Bremen Solar Ephemeris (defaults to breezy golden 16:15 September wind!)
   const weatherCtrl = new WeatherController();
   let weatherState = weatherCtrl.getState();
 
@@ -249,137 +238,284 @@ async function bootstrap() {
     atmosphere.updateFromWeather(state);
     terrain.updateFromWeather(state);
     nature.updateFromWeather(state);
+    roadsAndPlaces.updateFromWeather(state);
     architecture.updateFromWeather(state);
     projection.updateFromWeather(state);
 
-    dom.eveningTimeLabel.textContent = state.timeLabel;
-    dom.weatherState.textContent = `${state.sourceLabel} — ${state.description}`;
-    const precipLabel = state.mode === 'live' ? `${state.weather.precipitation.toFixed(1)} mm/h` : `${state.weather.precipitation.toFixed(1)} mm/6h`;
-    dom.weatherMetrics.textContent = `${state.weather.temperature_2m.toFixed(0)}°C, ${precipLabel}, ${state.weather.wind_speed_10m.toFixed(0)} km/h ${state.cardinalWind}`;
-
-    dom.telSolar.textContent = `${state.solar.altitude.toFixed(1)}° alt · ${state.solar.azimuth.toFixed(0)}° az`;
-    dom.telContrast.textContent = `${Math.round(projection.visibility * 100)}%`;
-
-    dom.modeExhibition.classList.toggle('active', state.mode === 'exhibition');
-    dom.modeLive.classList.toggle('active', state.mode === 'live');
-    dom.timeScrubberWrap.classList.toggle('disabled', state.mode === 'live');
-  }
-
-  weatherCtrl.onChange(applyWeather);
-  await weatherCtrl.init();
-
-  // URL parameter overrides (handy for deep links & screenshot verification)
-  if (params.has('minute')) {
-    const m = Number(params.get('minute'));
-    if (Number.isFinite(m)) {
-      dom.eveningTime.value = String(m);
-      weatherCtrl.setExhibitionMinute(m);
+    if (dom.eveningTimeLabel) dom.eveningTimeLabel.textContent = state.timeLabel;
+    if (dom.weatherSummary) {
+      dom.weatherSummary.textContent = `${state.description} · ${state.weather.temperature_2m.toFixed(0)}°C · ${state.weather.wind_speed_10m.toFixed(0)} km/h ${state.cardinalWind}`;
     }
-  } else if (params.get('mode') === 'live') {
-    weatherCtrl.setMode('live');
   }
-  if (params.has('weather') && dom.weatherPreset) {
-    dom.weatherPreset.value = params.get('weather');
-    weatherCtrl.setWeatherPreset(params.get('weather'));
+  weatherCtrl.onChange(applyWeather);
+
+  const initialMinute = params.has('minute') ? Number(params.get('minute')) : 975; // 16:15 golden wind!
+  const initialWeather = params.get('weather') || 'clear';
+  const initialMode = params.get('mode') || 'exhibition';
+  if (dom.eveningTime) dom.eveningTime.value = String(initialMinute);
+  if (dom.weatherPreset) dom.weatherPreset.value = initialWeather;
+  weatherCtrl.setExhibitionMinute(initialMinute);
+  weatherCtrl.setWeatherPreset(initialWeather);
+  weatherCtrl.setMode(initialMode === 'live' ? 'live' : 'exhibition');
+  if (initialMode === 'live') {
+    dom.modeLive?.classList.add('active');
+    dom.modeExhibition?.classList.remove('active');
+    dom.timeScrubberWrap?.classList.add('disabled');
   }
 
-  // Camera view management
-  const presets = buildCameraPresets(terrain.sampleTerrainHeight);
-  let currentView = 'audience';
+  // -------------------------------------------------------------------------
+  // Opening Spawn & Camera Choreography
+  // -------------------------------------------------------------------------
+  const cameraPresets = buildCameraPresets(terrain.sampleTerrainHeight);
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Spawn character standing cleanly on the sunlit meadow lawn 36 m in front of the 1907 Grandstand & Tower
+  const spawnGround = towerLocalToWorld(14.0, 0, -36.0);
+  const spawnY = terrain.sampleTerrainHeight(spawnGround.x, spawnGround.z);
+  const spawnEye = new THREE.Vector3(spawnGround.x, spawnY + 1.72, spawnGround.z);
+  const spawnLook = TOWER_POSITION.clone().add(new THREE.Vector3(6.0, 4.2, 0));
+
+  physics.teleportEye(spawnEye, spawnLook);
+  // Character faces smoothly toward the Tower & Grandstand
+  const spawnFacingYaw = Math.atan2(spawnLook.x - spawnGround.x, spawnLook.z - spawnGround.z);
+  character.setPoseAt(spawnGround.x, spawnGround.z, spawnFacingYaw, spawnY);
+
+  // Low, cinematic opening camera nestled inside the waving meadow grass right beside the character
+  const openingCamBase = towerLocalToWorld(20.5, 0, -45.5);
+  openingCamBase.y = terrain.sampleTerrainHeight(openingCamBase.x, openingCamBase.z) + 0.64;
+  const openingTargetBase = towerLocalToWorld(8.0, 0, -14.0);
+  openingTargetBase.y = terrain.sampleTerrainHeight(openingTargetBase.x, openingTargetBase.z) + 2.6;
+
+  // Application states: 'title' | 'playing' | 'paused' | 'exited'
+  let appState = 'title';
+  let currentView = 'pov'; // 'pov' (3rd/1st person walk) | 'golf' | 'projector' | 'aerial'
+  let optionsOpen = false;
   let cameraTween = null;
   const movementKeys = new Set();
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+  function setBodyState(next) {
+    appState = next;
+    document.body.classList.remove('state-title', 'state-playing', 'state-paused', 'state-exited');
+    document.body.classList.add(`state-${next}`);
+    if (dom.btnStart) {
+      dom.btnStart.textContent = next === 'paused' ? 'Resume' : 'Start';
+    }
+    if (next !== 'playing') {
+      movementKeys.clear();
+      if (document.pointerLockElement === dom.canvas) {
+        document.exitPointerLock?.();
+      }
+    }
+  }
+
+  function setOptionsOpen(open) {
+    optionsOpen = Boolean(open);
+    dom.optionsSheet?.classList.toggle('open', optionsOpen);
+    dom.optionsSheet?.setAttribute('aria-hidden', String(!optionsOpen));
+  }
 
   function requestPointerLock() {
     try {
-      const req = dom.canvas.requestPointerLock?.();
-      if (req?.catch) req.catch(() => {});
+      const p = dom.canvas.requestPointerLock?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch {
-      // ignore
+      // Ignored in automated/headless browsers
     }
   }
 
-  function setView(name, immediate = false) {
-    if (name !== 'golf' && !presets[name]) return;
-    const leavingPov = currentView === 'pov' && name !== 'pov';
+  function setView(name, instant = false) {
+    if (!['pov', 'golf', 'projector', 'aerial', 'audience'].includes(name)) return;
+    if (name === 'audience') name = 'pov';
+    const prev = currentView;
     currentView = name;
-    const preset = presets[name];
+    if (dom.optActivity && ['pov', 'golf', 'projector', 'aerial'].includes(name)) {
+      dom.optActivity.value = name;
+    }
 
-    document.body.classList.toggle('golf-mode', name === 'golf');
-    dom.golfHud?.classList.toggle('active', name === 'golf');
-    golf.setActive(name === 'golf');
+    const isGolf = name === 'golf';
+    document.body.classList.toggle('golf-mode', isGolf);
+    dom.golfHud?.classList.toggle('active', isGolf && appState === 'playing');
+    if (dom.doorPrompt && name !== 'pov') dom.doorPrompt.classList.remove('active');
 
-    if (name === 'golf') {
-      if (leavingPov && document.pointerLockElement === dom.canvas) {
-        document.exitPointerLock?.();
-      }
-      cameraTween = null;
+    if (isGolf) {
       controls.enabled = false;
-      camera.fov = 48;
-      camera.updateProjectionMatrix();
-      dom.povHud.classList.remove('active');
-      dom.doorPrompt.classList.remove('active');
-      dom.canvas.focus({ preventScroll: true });
-    } else if (name === 'pov') {
       cameraTween = null;
+      character.setVisible(false);
+      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+      golf.activate(camera);
+      renderGolfHud(golf.getSnapshot());
+      return;
+    } else if (prev === 'golf') {
+      golf.deactivate();
+      dom.golfScorecard?.classList.remove('open');
+    }
+
+    if (name === 'pov') {
       controls.enabled = false;
-      camera.fov = 62;
+      character.resetCameraSmooth();
+      camera.fov = character.getCameraMode() === 'third' ? 50 : 62;
       camera.updateProjectionMatrix();
-      camera.rotation.order = 'YXZ';
-      physics.teleportEye(preset.position, preset.target);
-      camera.position.copy(preset.position);
-      camera.lookAt(preset.target);
-      dom.povHud.classList.add('active');
-      dom.canvas.focus({ preventScroll: true });
-      dom.povLockState.textContent = 'Click scene to look';
-    } else {
-      if (leavingPov && document.pointerLockElement === dom.canvas) {
-        document.exitPointerLock?.();
-      }
-      movementKeys.clear();
-      controls.enabled = true;
-      camera.fov = 42;
-      camera.updateProjectionMatrix();
-      dom.povHud.classList.remove('active');
-      dom.doorPrompt.classList.remove('active');
-      if (immediate) {
-        camera.position.copy(preset.position);
-        controls.target.copy(preset.target);
-        controls.update();
-      } else {
+      if (!instant && appState === 'playing') {
+        // Compute destination 3rd-person chase camera pose for seamless cinematic glide-in!
+        const wp = physics.state.worldPos;
+        const footY = wp.y - 0.90;
+        const yaw = physics.state.viewYaw;
+        const fwdX = -Math.sin(yaw);
+        const fwdZ = -Math.cos(yaw);
+        const rightX = Math.cos(yaw);
+        const rightZ = -Math.sin(yaw);
+        const destP =
+          character.getCameraMode() === 'third'
+            ? new THREE.Vector3(wp.x - fwdX * 3.25 + rightX * 0.42, footY + 1.68, wp.z - fwdZ * 3.25 + rightZ * 0.42)
+            : new THREE.Vector3(wp.x, footY + 1.72, wp.z);
+        const destT = new THREE.Vector3(wp.x + rightX * 0.42 + fwdX * 1.4, footY + 1.54, wp.z + rightZ * 0.42 + fwdZ * 1.4);
         cameraTween = {
-          start: performance.now(),
-          duration: 1050,
           fromP: camera.position.clone(),
-          toP: preset.position.clone(),
-          fromT: controls.target.clone(),
-          toT: preset.target.clone(),
+          toP: destP,
+          fromT: openingTargetBase.clone(),
+          toT: destT,
+          start: performance.now(),
+          duration: reduceMotion ? 1 : 1250,
+          onDone: () => character.resetCameraSmooth(),
         };
       }
+      return;
     }
 
-    architecture.setViewMode(name);
-    projection.setViewMode(name);
-    dom.viewButtons.forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+    // Orbit camera views ('projector' inside tower or 'aerial' site overview)
+    if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+    controls.enabled = true;
+    character.setVisible(true);
+    const preset = cameraPresets[name] || cameraPresets.aerial;
+    camera.fov = preset.fov;
+    camera.updateProjectionMatrix();
+    if (instant || reduceMotion) {
+      camera.position.copy(preset.pos);
+      controls.target.copy(preset.target);
+      controls.update();
+      cameraTween = null;
+    } else {
+      cameraTween = {
+        fromP: camera.position.clone(),
+        toP: preset.pos.clone(),
+        fromT: controls.target.clone(),
+        toT: preset.target.clone(),
+        start: performance.now(),
+        duration: 950,
+      };
+    }
   }
 
-  setView(params.get('view') || 'audience', true);
+  function startExperience(instant = false) {
+    setOptionsOpen(false);
+    const wasTitle = appState === 'title';
+    setBodyState('playing');
+    // Automatically enable gentle wind-through-grass ambient audio on explicit user click
+    if (!instant && !soundscape.enabled) {
+      soundscape.setEnabled(true).then((ok) => {
+        if (dom.audioToggle) {
+          dom.audioToggle.classList.toggle('active', ok);
+          dom.audioToggle.textContent = ok ? 'On' : 'Off';
+          dom.audioToggle.setAttribute('aria-pressed', String(ok));
+        }
+      });
+    }
+    setView(currentView, instant || !wasTitle);
+    dom.canvas.focus();
+  }
 
-  // Fallback dismiss loading banner even if orthophoto loaded before listener registered
-  setTimeout(() => dom.loading.classList.add('done'), 1400);
+  // Opening / Pause Side Menu Actions
+  dom.btnStart?.addEventListener('click', () => startExperience(false));
+  dom.btnOptions?.addEventListener('click', () => setOptionsOpen(!optionsOpen));
+  dom.btnCloseOptions?.addEventListener('click', () => setOptionsOpen(false));
+  dom.btnExit?.addEventListener('click', () => {
+    setOptionsOpen(false);
+    if (appState === 'paused') {
+      // Return smoothly to the wind-swept opening title vista
+      if (currentView === 'golf') {
+        golf.deactivate();
+        document.body.classList.remove('golf-mode');
+        dom.golfHud?.classList.remove('active');
+        currentView = 'pov';
+      }
+      setBodyState('title');
+      camera.fov = 46;
+      camera.updateProjectionMatrix();
+    } else {
+      soundscape.setEnabled(false);
+      if (dom.audioToggle) {
+        dom.audioToggle.classList.remove('active');
+        dom.audioToggle.textContent = 'Off';
+      }
+      setBodyState('exited');
+    }
+  });
+  dom.btnReturnField?.addEventListener('click', () => {
+    setBodyState('title');
+  });
 
-  // -------------------------------------------------------------------------
-  // UI & Input Wiring
-  // -------------------------------------------------------------------------
-  dom.viewButtons.forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  // Options Controls Wiring
+  dom.optCameraMode?.addEventListener('change', () => {
+    character.setCameraMode(dom.optCameraMode.value);
+    if (currentView === 'pov') {
+      camera.fov = character.getCameraMode() === 'third' ? 50 : 62;
+      camera.updateProjectionMatrix();
+    }
+  });
+  dom.optActivity?.addEventListener('change', () => {
+    const val = dom.optActivity.value;
+    if (appState === 'title') {
+      currentView = val;
+    } else {
+      setView(val, false);
+    }
+  });
+  dom.audioToggle?.addEventListener('click', async () => {
+    if (soundscape.enabled) {
+      await soundscape.setEnabled(false);
+      dom.audioToggle.classList.remove('active');
+      dom.audioToggle.textContent = 'Off';
+      dom.audioToggle.setAttribute('aria-pressed', 'false');
+    } else {
+      const ok = await soundscape.setEnabled(true);
+      dom.audioToggle.classList.toggle('active', ok);
+      dom.audioToggle.textContent = ok ? 'On' : 'Off';
+      dom.audioToggle.setAttribute('aria-pressed', String(ok));
+    }
+  });
+  dom.modeExhibition?.addEventListener('click', () => {
+    dom.modeExhibition.classList.add('active');
+    dom.modeLive.classList.remove('active');
+    dom.timeScrubberWrap?.classList.remove('disabled');
+    weatherCtrl.setMode('exhibition');
+  });
+  dom.modeLive?.addEventListener('click', () => {
+    dom.modeLive.classList.add('active');
+    dom.modeExhibition.classList.remove('active');
+    dom.timeScrubberWrap?.classList.add('disabled');
+    weatherCtrl.setMode('live');
+  });
+  dom.eveningTime?.addEventListener('input', () => {
+    weatherCtrl.setExhibitionMinute(Number(dom.eveningTime.value));
+  });
+  dom.weatherPreset?.addEventListener('change', () => {
+    weatherCtrl.setWeatherPreset(dom.weatherPreset.value);
+  });
+  dom.qualityTier?.addEventListener('change', () => {
+    engine.applyQualityTier(dom.qualityTier.value);
+  });
+  dom.gridToggle?.addEventListener('change', () => {
+    projection.setGridVisible(dom.gridToggle.checked);
+  });
 
-  // Golf UI wiring
-  dom.golfPrevHole?.addEventListener('click', () => golf.startHole((golf.getSnapshot().holeIndex + 8) % 9));
-  dom.golfNextHole?.addEventListener('click', () => golf.startHole((golf.getSnapshot().holeIndex + 1) % 9));
-  dom.golfModeCourse?.addEventListener('click', () => golf.startHole(golf.getSnapshot().holeIndex));
-  dom.golfModeRange?.addEventListener('click', () => golf.startDrivingRange());
+  // Golf HUD buttons
+  dom.golfPrevHole?.addEventListener('click', () => golf.prevHole());
+  dom.golfNextHole?.addEventListener('click', () => golf.nextHole());
+  dom.golfModeCourse?.addEventListener('click', () => golf.setPlayMode('course'));
+  dom.golfModeRange?.addEventListener('click', () => golf.setPlayMode('range'));
   dom.golfScoutBtn?.addEventListener('click', () => golf.toggleScout());
   dom.golfCardBtn?.addEventListener('click', () => dom.golfScorecard?.classList.toggle('open'));
+  dom.golfExitBtn?.addEventListener('click', () => setView('pov', false));
   dom.golfCloseCard?.addEventListener('click', () => dom.golfScorecard?.classList.remove('open'));
   dom.golfResetRound?.addEventListener('click', () => golf.resetRound());
   dom.golfSwingBtn?.addEventListener('click', () => golf.triggerSwingAction());
@@ -389,198 +525,148 @@ async function bootstrap() {
   dom.golfLoftButtons.forEach((b) => b.addEventListener('click', () => golf.setLoftBias(Number(b.dataset.loft))));
   dom.golfScoreRows?.addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-hole]');
-    if (tr) {
-      golf.startHole(Number(tr.dataset.hole));
-      dom.golfScorecard?.classList.remove('open');
-    }
+    if (!tr) return;
+    golf.setPlayMode('course');
+    golf.selectHole(Number(tr.dataset.hole));
+    dom.golfScorecard?.classList.remove('open');
   });
 
-  dom.modeExhibition.addEventListener('click', () => {
-    weatherCtrl.setMode('exhibition');
-  });
-  dom.modeLive.addEventListener('click', () => {
-    weatherCtrl.setMode('live');
-  });
-  dom.eveningTime.addEventListener('input', (e) => {
-    weatherCtrl.setExhibitionMinute(Number(e.target.value));
-  });
-
-  dom.weatherPreset.addEventListener('change', (e) => {
-    weatherCtrl.setWeatherPreset(e.target.value);
-  });
-
-  dom.qualityTier.addEventListener('change', (e) => {
-    engine.setTier(e.target.value);
-  });
-
-  dom.gridToggle.addEventListener('change', (e) => {
-    projection.setCalibrationGrid(e.target.checked);
-  });
-
-  dom.audioToggle.addEventListener('click', async () => {
-    const next = await soundscape.setEnabled(!soundscape.enabled);
-    dom.audioToggle.textContent = next ? 'Sound on' : 'Sound off';
-    dom.audioToggle.classList.toggle('active', next);
-    dom.audioToggle.setAttribute('aria-pressed', String(next));
-  });
-
-  dom.studioToggle.addEventListener('click', () => {
-    const open = dom.studioDrawer.classList.toggle('open');
-    dom.studioToggle.classList.toggle('active', open);
-    dom.studioToggle.setAttribute('aria-expanded', String(open));
-  });
-
-  // 3DGS Studio controls & drag-and-drop
+  // 3DGS File Loader & Drag-and-Drop
   splats.onChange((status) => {
-    if (status.loaded && status.meta) {
-      dom.splatStatus.textContent = `Mounted ${status.meta.name} (${status.meta.count.toLocaleString()} splats). Live 3-floor projections & Rapier colliders remain active.`;
-    } else {
-      dom.splatStatus.innerHTML =
-        'Ready for real tower/grounds capture. Drop a <code>.spz</code>, <code>.ply</code>, <code>.ksplat</code>, or <code>.splat</code> file anywhere to composite with the live 3-floor projection.';
-    }
-    dom.splatHideShell.checked = status.transform.hideProceduralShell;
-    dom.splatFlipY.checked = status.transform.flipY;
-    dom.splatOffsetX.value = status.transform.offsetX;
-    dom.splatOffsetY.value = status.transform.offsetY;
-    dom.splatOffsetZ.value = status.transform.offsetZ;
-    dom.splatYaw.value = status.transform.yawDeg;
-    dom.splatScale.value = status.transform.scale;
-    dom.splatOffsetXVal.textContent = Number(status.transform.offsetX).toFixed(2);
-    dom.splatOffsetYVal.textContent = Number(status.transform.offsetY).toFixed(2);
-    dom.splatOffsetZVal.textContent = Number(status.transform.offsetZ).toFixed(2);
-    dom.splatYawVal.textContent = `${Number(status.transform.yawDeg).toFixed(1)}°`;
-    dom.splatScaleVal.textContent = Number(status.transform.scale).toFixed(2);
+    if (!dom.splatStatus) return;
+    dom.splatStatus.textContent = status.loaded
+      ? `3DGS active: ${status.meta?.label || 'custom capture'}`
+      : '';
   });
-
   async function handleSplatFile(file) {
     if (!file) return;
-    dom.splatStatus.textContent = `Loading ${file.name}…`;
+    if (dom.splatStatus) dom.splatStatus.textContent = `Loading ${file.name}…`;
     try {
       await splats.loadFromFile(file);
     } catch (err) {
-      dom.splatStatus.textContent = `Could not load ${file.name}: ${err.message}`;
+      if (dom.splatStatus) dom.splatStatus.textContent = `Could not load ${file.name}: ${err.message}`;
     }
   }
-
-  dom.splatFileInput.addEventListener('change', (e) => {
+  dom.splatFileInput?.addEventListener('change', (e) => {
     handleSplatFile(e.target.files?.[0]);
     e.target.value = '';
   });
-  dom.splatClear.addEventListener('click', () => splats.clearSplat());
-  dom.splatCopyManifest.addEventListener('click', async () => {
-    const json = splats.exportManifestJson();
-    try {
-      await navigator.clipboard.writeText(json);
-      dom.splatCopyManifest.textContent = 'Copied!';
-      setTimeout(() => (dom.splatCopyManifest.textContent = 'Copy manifest'), 1600);
-    } catch {
-      console.log(json);
-    }
-  });
 
-  const bindTransformSlider = (input, key) => {
-    input.addEventListener('input', () => splats.updateTransform({ [key]: Number(input.value) }));
-  };
-  bindTransformSlider(dom.splatOffsetX, 'offsetX');
-  bindTransformSlider(dom.splatOffsetY, 'offsetY');
-  bindTransformSlider(dom.splatOffsetZ, 'offsetZ');
-  bindTransformSlider(dom.splatYaw, 'yawDeg');
-  bindTransformSlider(dom.splatScale, 'scale');
-  dom.splatHideShell.addEventListener('change', () =>
-    splats.updateTransform({ hideProceduralShell: dom.splatHideShell.checked })
-  );
-  dom.splatFlipY.addEventListener('change', () =>
-    splats.updateTransform({ flipY: dom.splatFlipY.checked })
-  );
-
-  // Full-viewport drag-and-drop for 3DGS files
   let dragDepth = 0;
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
     dragDepth++;
-    dom.dropOverlay.classList.add('active');
+    dom.dropOverlay?.classList.add('active');
   });
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('dragleave', () => {
     dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) dom.dropOverlay.classList.remove('active');
+    if (dragDepth === 0) dom.dropOverlay?.classList.remove('active');
   });
   window.addEventListener('drop', (e) => {
     e.preventDefault();
     dragDepth = 0;
-    dom.dropOverlay.classList.remove('active');
+    dom.dropOverlay?.classList.remove('active');
     const file = e.dataTransfer?.files?.[0];
-    if (file) {
-      dom.studioDrawer.classList.add('open');
-      dom.studioToggle.classList.add('active');
-      handleSplatFile(file);
-    }
+    if (file) handleSplatFile(file);
   });
 
-  // Pointer & keyboard interaction
-  let pointerSample = null;
+  // Mouse Look (supports BOTH effortless click-drag orbit AND Pointer Lock!)
+  let draggingLook = false;
+  let lastDragX = 0;
+  let lastDragY = 0;
   let golfDragging = false;
   let golfDragLastX = 0;
+
   dom.canvas.addEventListener('pointerdown', (e) => {
+    if (appState !== 'playing') return;
     if (currentView === 'pov') {
-      if (document.pointerLockElement !== dom.canvas) requestPointerLock();
+      draggingLook = true;
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
+      // Double-click or right-click / center click locks pointer cleanly; single drag orbits immediately!
+      if (e.button === 2 || e.detail === 2) {
+        requestPointerLock();
+      }
     } else if (currentView === 'golf') {
       golfDragging = true;
       golfDragLastX = e.clientX;
-    } else {
-      projection.injectMotion(0.75);
     }
+  });
+  dom.canvas.addEventListener('contextmenu', (e) => {
+    if (appState === 'playing' && currentView === 'pov') e.preventDefault();
   });
   window.addEventListener('pointerup', () => {
+    draggingLook = false;
     golfDragging = false;
   });
-  dom.canvas.addEventListener('pointermove', (e) => {
-    if (currentView === 'pov') return;
-    if (currentView === 'golf') {
-      if (golfDragging) {
-        const dx = e.clientX - golfDragLastX;
-        golfDragLastX = e.clientX;
-        golf.adjustAim(dx * 0.0032);
-      }
-      return;
+  window.addEventListener('pointermove', (e) => {
+    if (appState !== 'playing') return;
+    if (currentView === 'pov' && draggingLook && document.pointerLockElement !== dom.canvas) {
+      const dx = e.clientX - lastDragX;
+      const dy = e.clientY - lastDragY;
+      lastDragX = e.clientX;
+      lastDragY = e.clientY;
+      physics.state.yaw -= dx * 0.0042;
+      physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0036, -0.68, 0.56);
+    } else if (currentView === 'golf' && golfDragging) {
+      const dx = e.clientX - golfDragLastX;
+      golfDragLastX = e.clientX;
+      golf.adjustAim(dx * 0.0032);
     }
-    const now = performance.now();
-    if (pointerSample) {
-      const dt = Math.max(8, now - pointerSample.time);
-      const speed = Math.hypot(e.clientX - pointerSample.x, e.clientY - pointerSample.y) / dt;
-      if (speed > 0.035) projection.injectMotion(Math.min(1, speed * 1.7));
-    }
-    pointerSample = { x: e.clientX, y: e.clientY, time: now };
   });
-  dom.canvas.addEventListener('pointerleave', () => {
-    pointerSample = null;
-  });
-
   document.addEventListener('mousemove', (e) => {
-    if (currentView !== 'pov' || document.pointerLockElement !== dom.canvas) return;
+    if (appState !== 'playing' || currentView !== 'pov' || document.pointerLockElement !== dom.canvas) return;
     const mx = THREE.MathUtils.clamp(e.movementX, -500, 500);
     const my = THREE.MathUtils.clamp(e.movementY, -500, 500);
-    physics.state.yaw -= mx * 0.0019;
-    physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0019, -Math.PI * 0.47, Math.PI * 0.47);
+    physics.state.yaw -= mx * 0.0021;
+    physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0021, -0.68, 0.56);
   });
 
-  document.addEventListener('pointerlockchange', () => {
-    const locked = document.pointerLockElement === dom.canvas;
-    dom.povLockState.textContent = locked ? 'Mouse captured' : 'Click scene to look';
-  });
-
+  // Keyboard Controls
   const moveCodes = new Set([
     'KeyW', 'KeyA', 'KeyS', 'KeyD',
     'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
     'ShiftLeft', 'ShiftRight',
   ]);
   window.addEventListener('keydown', (e) => {
-    if (currentView === 'golf') {
-      if (e.code === 'Space' && !e.repeat) {
-        golf.triggerSwingAction();
-        e.preventDefault();
+    if (e.code === 'Escape' && !e.repeat) {
+      if (optionsOpen) {
+        setOptionsOpen(false);
         return;
       }
+      if (appState === 'playing') {
+        setBodyState('paused');
+        dom.golfHud?.classList.remove('active');
+        return;
+      }
+      if (appState === 'paused') {
+        startExperience(true);
+        return;
+      }
+    }
+
+    if (appState !== 'playing') return;
+
+    if (e.code === 'KeyM' && !e.repeat) {
+      minimap.toggleZoom();
+      return;
+    }
+    if (e.code === 'KeyG' && !e.repeat) {
+      setView(currentView === 'golf' ? 'pov' : 'golf', false);
+      return;
+    }
+    if (e.code === 'KeyV' && !e.repeat && currentView === 'pov') {
+      const next = character.getCameraMode() === 'third' ? 'first' : 'third';
+      character.setCameraMode(next);
+      if (dom.optCameraMode) dom.optCameraMode.value = next;
+      camera.fov = next === 'third' ? 50 : 62;
+      camera.updateProjectionMatrix();
+      return;
+    }
+
+    if (currentView === 'golf') {
+      if (e.code === 'Space' && !e.repeat) { golf.triggerSwingAction(); e.preventDefault(); return; }
       if (e.code === 'KeyQ' && !e.repeat) { golf.selectClub(-1); e.preventDefault(); return; }
       if (e.code === 'KeyE' && !e.repeat) { golf.selectClub(1); e.preventDefault(); return; }
       if (e.code === 'KeyZ' && !e.repeat) {
@@ -596,12 +682,10 @@ async function bootstrap() {
         return;
       }
       if (e.code === 'Tab' && !e.repeat) { golf.toggleScout(); e.preventDefault(); return; }
-      if (moveCodes.has(e.code)) {
-        movementKeys.add(e.code);
-        e.preventDefault();
-      }
+      if (moveCodes.has(e.code)) { movementKeys.add(e.code); e.preventDefault(); }
       return;
     }
+
     if (currentView !== 'pov') return;
     if (e.code === 'KeyE' && !e.repeat) {
       const door = physics.nearestRearDoor();
@@ -626,33 +710,67 @@ async function bootstrap() {
   window.addEventListener('blur', () => movementKeys.clear());
   window.addEventListener('resize', () => engine.resize());
 
-  // Expose lightweight debug & inspection handle for verification / OSC bridges
+  // Check URL direct-launch overrides (?view=... skips title into gameplay cleanly; bare / plays full fade-in opening!)
+  const requestedView = params.get('view');
+  if (requestedView && ['pov', 'golf', 'projector', 'aerial'].includes(requestedView)) {
+    currentView = requestedView;
+    setBodyState('playing');
+    setView(requestedView, true);
+    dom.openingCurtain?.classList.add('revealed');
+    document.body.classList.add('world-revealed');
+  } else {
+    // Cinematic opening: position low in the wind-blown grass, then slowly dissolve black curtain!
+    camera.position.copy(openingCamBase);
+    camera.lookAt(openingTargetBase);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        dom.openingCurtain?.classList.add('revealed');
+        setTimeout(() => document.body.classList.add('world-revealed'), 650);
+      });
+    });
+  }
+
+  // Debug & automation handle
   window.__galoppWorld = {
+    start: () => startExperience(true),
     setView,
+    setAppState: setBodyState,
+    setCameraMode: (m) => {
+      character.setCameraMode(m);
+      if (dom.optCameraMode) dom.optCameraMode.value = m;
+    },
+    teleportPlayer: (wx, wz, yaw = 0) => {
+      const y = terrain.sampleTerrainHeight(wx, wz);
+      const eye = new THREE.Vector3(wx, y + 1.72, wz);
+      const look = new THREE.Vector3(wx - Math.sin(yaw) * 10, y + 1.6, wz - Math.cos(yaw) * 10);
+      physics.teleportEye(eye, look);
+      character.setPoseAt(wx, wz, yaw + Math.PI, y);
+      character.resetCameraSmooth();
+    },
     setExhibitionMinute: (m) => {
-      dom.eveningTime.value = String(m);
+      if (dom.eveningTime) dom.eveningTime.value = String(m);
       weatherCtrl.setExhibitionMinute(m);
     },
     setMode: (mode) => weatherCtrl.setMode(mode),
     setWeatherPreset: (p) => {
-      dom.weatherPreset.value = p;
+      if (dom.weatherPreset) dom.weatherPreset.value = p;
       weatherCtrl.setWeatherPreset(p);
     },
-    injectMotion: (amt) => projection.injectMotion(amt),
     golf,
     getTelemetry: () => ({
       backend: engine.backendLabel,
       rapierReady: physics.rapierReady,
       dgmLoaded: Boolean(terrain.dgmGrid),
+      characterLoaded: character.isLoaded(),
+      cameraMode: character.getCameraMode(),
+      appState,
+      view: currentView,
       treeCount: nature.treeCount,
       grassCount: nature.grassCount,
-      view: currentView,
-      weatherMode: weatherState.mode,
-      solarAltitude: weatherState.solar.altitude,
-      projectionVisibility: projection.visibility,
+      roadCount: roadsAndPlaces.roadCount,
+      pathCount: roadsAndPlaces.pathCount,
       cameraPosition: camera.position.toArray().map((n) => Math.round(n * 10) / 10),
-      controlsTarget: controls.target.toArray().map((n) => Math.round(n * 10) / 10),
-      splatStatus: splats.getStatus(),
+      playerPosition: physics.state.worldPos.toArray().map((n) => Math.round(n * 10) / 10),
     }),
   };
 
@@ -660,46 +778,85 @@ async function bootstrap() {
   // Main Real-Time Loop
   // -------------------------------------------------------------------------
   let lastFrame = performance.now();
+  const titleCamPos = new THREE.Vector3();
+  const titleCamTgt = new THREE.Vector3();
+
   function animate(now) {
     const rawDelta = Math.min(0.25, (now - lastFrame) / 1000);
     const delta = Math.min(0.08, Math.max(0.001, rawDelta));
     lastFrame = now;
     const nowSec = now * 0.001;
 
-    if (cameraTween) {
+    let playerPos = null;
+    let surfaceType = 'turf';
+    let mapX = physics.state.worldPos.x;
+    let mapZ = physics.state.worldPos.z;
+    let mapYaw = physics.state.viewYaw;
+
+    if (appState === 'title' || appState === 'exited') {
+      // Serene low-angle grass vista with gentle organic camera breathing while wind ripples the meadow
+      const driftX = reduceMotion ? 0 : Math.sin(nowSec * 0.16) * 1.15;
+      const driftY = reduceMotion ? 0 : Math.sin(nowSec * 0.28) * 0.06;
+      const driftZ = reduceMotion ? 0 : Math.cos(nowSec * 0.13) * 0.55;
+      titleCamPos.set(openingCamBase.x + driftX, openingCamBase.y + driftY, openingCamBase.z + driftZ);
+      titleCamTgt.set(openingTargetBase.x + driftX * 0.2, openingTargetBase.y, openingTargetBase.z);
+      camera.position.copy(titleCamPos);
+      camera.lookAt(titleCamTgt);
+
+      character.update(delta, null, physics.state, null, true);
+      playerPos = character.root.position;
+    } else if (cameraTween) {
       const t = Math.min(1, (now - cameraTween.start) / cameraTween.duration);
       const e = ease(t);
       camera.position.lerpVectors(cameraTween.fromP, cameraTween.toP, e);
-      controls.target.lerpVectors(cameraTween.fromT, cameraTween.toT, e);
-      if (t >= 1) cameraTween = null;
-    }
-
-    let playerPos = null;
-    let surfaceType = 'turf';
-    if (currentView === 'pov') {
-      const pov = physics.step(delta, movementKeys, camera, weatherState, reduceMotion, (surface, runMix) => {
+      const curT = titleCamTgt.lerpVectors(cameraTween.fromT, cameraTween.toT, e);
+      if (controls.enabled) controls.target.copy(curT);
+      else camera.lookAt(curT);
+      character.update(delta, null, physics.state, null, false);
+      playerPos = physics.state.worldPos;
+      if (t >= 1) {
+        const doneCb = cameraTween.onDone;
+        cameraTween = null;
+        if (doneCb) doneCb();
+      }
+    } else if (appState === 'paused') {
+      // Freeze movement while keeping wind & character gentle idle breathing alive
+      character.update(delta, null, physics.state, null, false);
+      playerPos = physics.state.worldPos;
+    } else if (currentView === 'pov') {
+      // Step Rapier physics; in 3rd-person pass null camera so character.js drives the smooth chase camera!
+      const isThird = character.getCameraMode() === 'third';
+      const dummyCam = isThird ? { position: new THREE.Vector3(), rotation: new THREE.Euler(), fov: 50, updateProjectionMatrix() {} } : camera;
+      const pov = physics.step(delta, movementKeys, dummyCam, weatherState, reduceMotion, (surface, runMix) => {
         soundscape.triggerFootstep(surface, runMix);
       });
+      character.update(delta, pov, physics.state, isThird ? camera : null, false);
       playerPos = pov.worldPos;
       surfaceType = pov.surfaceType;
-      if (pov.speed > 0.1) {
-        projection.injectMotion(THREE.MathUtils.lerp(0.35, 1, Math.min(1, pov.speed / 12.5)));
-      }
-      dom.povSpeed.textContent = `${pov.movementState} — ${pov.speed.toFixed(1)} m/s (${(pov.speed * 3.6).toFixed(0)} km/h)`;
+      mapX = pov.worldPos.x;
+      mapZ = pov.worldPos.z;
+      mapYaw = physics.state.viewYaw;
 
+      if (pov.speed > 0.1) {
+        projection.injectMotion(THREE.MathUtils.lerp(0.35, 1, Math.min(1, pov.speed / 6.4)));
+      }
       const nearDoor = physics.nearestRearDoor();
-      dom.doorPrompt.classList.toggle('active', Boolean(nearDoor));
-      if (nearDoor) {
-        dom.doorPrompt.textContent = nearDoor.open ? 'Press E to close rear door' : 'Press E to open rear door';
+      dom.doorPrompt?.classList.toggle('active', Boolean(nearDoor));
+      if (nearDoor && dom.doorPrompt) {
+        dom.doorPrompt.textContent = nearDoor.open ? 'Press E to close door' : 'Press E to open door';
       }
     } else if (currentView === 'golf') {
       golf.update(delta, nowSec, weatherState, camera, movementKeys);
       const snap = golf.getSnapshot();
-      // Keep smooth 60fps swing cursor & live flight telemetry synced in DOM
       const cursorPct = THREE.MathUtils.clamp(17.5 + snap.swingCursor * 76, 2, 98);
-      dom.golfSwingCursor.style.left = `${cursorPct}%`;
-      const fillAmt = snap.phase === 'power' ? snap.swingCursor : snap.phase === 'accuracy' || snap.phase === 'swingAnim' ? snap.lockedPower : 0;
-      dom.golfPowerFill.style.width = `${Math.max(0, Math.min(82, fillAmt * 76))}%`;
+      if (dom.golfSwingCursor) dom.golfSwingCursor.style.left = `${cursorPct}%`;
+      const fillAmt =
+        snap.phase === 'power'
+          ? snap.swingCursor
+          : snap.phase === 'accuracy' || snap.phase === 'swingAnim'
+            ? snap.lockedPower
+            : 0;
+      if (dom.golfPowerFill) dom.golfPowerFill.style.width = `${Math.max(0, Math.min(82, fillAmt * 76))}%`;
       if (snap.phase === 'flight' || snap.phase === 'swingAnim') {
         dom.golfCarry.textContent = snap.telemetry.carryM > 0 ? `${snap.telemetry.carryM} m` : '—';
         dom.golfTotal.textContent = `${snap.telemetry.totalM} m`;
@@ -709,26 +866,32 @@ async function bootstrap() {
         dom.golfDistPin.textContent =
           snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
       }
+      const ball = golf.getBallPhysicsState();
+      mapX = ball?.pos?.x ?? camera.position.x;
+      mapZ = ball?.pos?.z ?? camera.position.z;
+      const fwd = new THREE.Vector3();
+      camera.getWorldDirection(fwd);
+      mapYaw = Math.atan2(-fwd.x, -fwd.z);
     } else {
       golf.update(delta, nowSec, weatherState, camera, null);
       if (controls.enabled) controls.update();
+      character.update(delta, null, physics.state, null, false);
+      mapX = controls.target.x;
+      mapZ = controls.target.z;
+      const fwd = new THREE.Vector3();
+      camera.getWorldDirection(fwd);
+      mapYaw = Math.atan2(-fwd.x, -fwd.z);
     }
 
     architecture.updateDoors(delta);
     atmosphere.update(delta, weatherState);
     nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf.getBallPhysicsState());
     soundscape.update(nowSec, weatherState, surfaceType);
+    projection.update(delta, now);
 
-    const motion = projection.update(delta, now);
-    const pct = Math.round(motion.energy * 100);
-    dom.motionMeter.style.setProperty('--motion', `${pct}%`);
-    dom.motionValue.textContent = String(pct).padStart(3, '0');
-    dom.motionState.textContent = motion.active
-      ? 'Moving — clocks released'
-      : motion.energy > 0.05
-        ? 'Decay'
-        : 'Still — frame held';
-    dom.motionState.classList.toggle('active', motion.active);
+    if (appState === 'playing') {
+      minimap.update(mapX, mapZ, mapYaw);
+    }
 
     engine.render();
   }
@@ -739,6 +902,6 @@ async function bootstrap() {
 bootstrap().catch((err) => {
   console.error('Galopprennbahn WebGPU bootstrap failed:', err);
   if (dom.loadingText) {
-    dom.loadingText.textContent = `Engine failed to start: ${err.message}`;
+    dom.loadingText.textContent = `Could not start world: ${err.message}`;
   }
 });

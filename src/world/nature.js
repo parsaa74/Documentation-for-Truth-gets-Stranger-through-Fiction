@@ -131,7 +131,7 @@ function createLightweightGrassGeometry(
   return geom;
 }
 
-export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
+export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isOnHardInfrastructure = null) {
   const {
     sampleTerrainHeight,
     terrainAtTrackLocal,
@@ -462,6 +462,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0) {
     if (isInPond(wx, wz, 0.5)) return 0;
     if (isShortMowedGolfZone(wx, wz)) return 0;
     if (sampleHardMaskCpu(wx, wz) > 0.48) return 0;
+    if (isOnHardInfrastructure && isOnHardInfrastructure(wx, wz)) return 0;
 
     tmpTowerLoc.set(wx, 0, wz);
     worldToTowerLocal(tmpTowerLoc, tmpTowerLoc);

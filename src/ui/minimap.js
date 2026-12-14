@@ -1,0 +1,304 @@
+import {
+  GROUND_DEPTH,
+  GROUND_WIDTH,
+  OVAL_SPEC,
+  TOWER_POSITION,
+  TOWER_ROTATION,
+  TRACK_ROTATION,
+  sampleOvalLoop,
+} from '../config/site.js';
+
+const MAP_RES = 1024;
+
+/**
+ * Live lower-right georeferenced radar/minimap for Galopprennbahn Bremen.
+ * Composites the real 2025 DOP10 orthophoto with crisp OSM roads, Mittelkampsfleet ponds/streams,
+ * the 1.8 km racecourse oval, and real-time player position, facing cone, and nearest landmark.
+ */
+export function createMinimap(canvas, locationLabelEl, natureData) {
+  if (!canvas) {
+    return {
+      update: () => {},
+      toggleZoom: () => {},
+    };
+  }
+
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssSize = 188;
+  canvas.width = Math.round(cssSize * dpr);
+  canvas.height = Math.round(cssSize * dpr);
+
+  const cosTw = Math.cos(TOWER_ROTATION);
+  const sinTw = Math.sin(TOWER_ROTATION);
+  const towerToWorld = (lx, lz) => [
+    TOWER_POSITION.x + lx * cosTw + lz * sinTw,
+    TOWER_POSITION.z - lx * sinTw + lz * cosTw,
+  ];
+  const cosTk = Math.cos(TRACK_ROTATION);
+  const sinTk = Math.sin(TRACK_ROTATION);
+  const trackToWorld = (tx, tz) => [
+    TOWER_POSITION.x + tx * cosTk + tz * sinTk,
+    TOWER_POSITION.z - tx * sinTk + tz * cosTk,
+  ];
+
+  // Key real-world landmarks for dynamic location readout & quiet map pins
+  const LANDMARKS = [
+    { name: 'Zielrichterturm', pos: [TOWER_POSITION.x, TOWER_POSITION.z], radius: 18 },
+    { name: 'Alte Tribüne (1907)', pos: towerToWorld(34, 4), radius: 34 },
+    { name: 'Sattelplatz & Führring', pos: towerToWorld(46, 42), radius: 38 },
+    { name: 'ATLANTIC Hotel', pos: towerToWorld(-48, 8), radius: 46 },
+    { name: 'Totalisator & Eventzelt', pos: towerToWorld(108, 22), radius: 42 },
+    { name: 'Stallungen & Führmaschinen', pos: towerToWorld(-124, 48), radius: 48 },
+    { name: 'Ludwig-Roselius-Allee · Bus 25', pos: [-110, 212], radius: 68 },
+    { name: 'Ludwig-Roselius-Allee', pos: [120, 215], radius: 85 },
+    { name: 'Vahrer Straße', pos: [-485, 190], radius: 85 },
+    { name: 'Driving Range', pos: [-215, -75], radius: 55 },
+    { name: 'Mittelkampsfleet', pos: [140, -10], radius: 75 },
+    { name: 'Ostsee & Heidefeld', pos: [380, 35], radius: 110 },
+    { name: 'Zielgerade · Galopprennbahn', pos: trackToWorld(110, OVAL_SPEC.cz + OVAL_SPEC.rOuter - 12), radius: 95 },
+  ];
+
+  // Pre-render the static georeferenced cartographic base layer onto an offscreen canvas
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = MAP_RES;
+  baseCanvas.height = MAP_RES;
+  const bctx = baseCanvas.getContext('2d');
+
+  const worldToMapX = (wx) => ((wx / GROUND_WIDTH) + 0.5) * MAP_RES;
+  const worldToMapY = (wz) => ((wz / GROUND_DEPTH) + 0.5) * MAP_RES;
+
+  function drawBaseVectors(img = null) {
+    bctx.clearRect(0, 0, MAP_RES, MAP_RES);
+    bctx.fillStyle = '#141c18';
+    bctx.fillRect(0, 0, MAP_RES, MAP_RES);
+
+    if (img) {
+      bctx.save();
+      bctx.globalAlpha = 0.54;
+      bctx.drawImage(img, 0, 0, MAP_RES, MAP_RES);
+      bctx.restore();
+      // Subtle cool-olive cartographic wash so vector roads & player indicator read cleanly
+      bctx.fillStyle = 'rgba(13, 21, 17, 0.44)';
+      bctx.fillRect(0, 0, MAP_RES, MAP_RES);
+    }
+
+    // 1. Surveyed 1.8 km racecourse oval
+    bctx.save();
+    for (const r of [OVAL_SPEC.rOuter, OVAL_SPEC.rInner]) {
+      const loop = sampleOvalLoop(r, 8.0);
+      bctx.beginPath();
+      loop.forEach(([tx, tz], i) => {
+        const [wx, wz] = trackToWorld(tx, tz);
+        const mx = worldToMapX(wx);
+        const my = worldToMapY(wz);
+        if (i === 0) bctx.moveTo(mx, my);
+        else bctx.lineTo(mx, my);
+      });
+      bctx.closePath();
+      bctx.strokeStyle = 'rgba(218, 206, 166, 0.42)';
+      bctx.lineWidth = r === OVAL_SPEC.rOuter ? 2.2 : 1.5;
+      bctx.stroke();
+    }
+    bctx.restore();
+
+    // 2. Ponds & Mittelkampsfleet waterways
+    bctx.save();
+    bctx.fillStyle = 'rgba(54, 108, 128, 0.72)';
+    for (const pond of natureData?.water || []) {
+      const pts = pond.points || [];
+      if (pts.length < 3) continue;
+      bctx.beginPath();
+      pts.forEach(([wx, wz], i) => {
+        const mx = worldToMapX(wx);
+        const my = worldToMapY(wz);
+        if (i === 0) bctx.moveTo(mx, my);
+        else bctx.lineTo(mx, my);
+      });
+      bctx.closePath();
+      bctx.fill();
+    }
+    bctx.strokeStyle = 'rgba(66, 128, 148, 0.65)';
+    bctx.lineWidth = 2.0;
+    for (const w of natureData?.waterways || []) {
+      const pts = w.points || [];
+      if (pts.length < 2) continue;
+      bctx.beginPath();
+      pts.forEach(([wx, wz], i) => {
+        const mx = worldToMapX(wx);
+        const my = worldToMapY(wz);
+        if (i === 0) bctx.moveTo(mx, my);
+        else bctx.lineTo(mx, my);
+      });
+      bctx.stroke();
+    }
+    bctx.restore();
+
+    // 3. Footpaths & Bremen cycleways
+    bctx.save();
+    bctx.lineCap = 'round';
+    bctx.lineJoin = 'round';
+    for (const p of natureData?.paths || []) {
+      const pts = p.points || [];
+      if (pts.length < 2) continue;
+      bctx.beginPath();
+      pts.forEach(([wx, wz], i) => {
+        const mx = worldToMapX(wx);
+        const my = worldToMapY(wz);
+        if (i === 0) bctx.moveTo(mx, my);
+        else bctx.lineTo(mx, my);
+      });
+      bctx.strokeStyle = p.kind === 'cycleway' ? 'rgba(182, 114, 92, 0.55)' : 'rgba(205, 210, 198, 0.28)';
+      bctx.lineWidth = p.kind === 'cycleway' ? 1.6 : 1.1;
+      bctx.stroke();
+    }
+    bctx.restore();
+
+    // 4. All 127 real OSM roads (secondary boulevards highlighted crispest)
+    bctx.save();
+    bctx.lineCap = 'round';
+    bctx.lineJoin = 'round';
+    for (const rd of natureData?.roads || []) {
+      const pts = rd.points || [];
+      if (pts.length < 2) continue;
+      const isMajor = rd.kind === 'secondary' || (rd.name || '').includes('Ludwig-Roselius') || (rd.name || '').includes('Vahrer');
+      bctx.beginPath();
+      pts.forEach(([wx, wz], i) => {
+        const mx = worldToMapX(wx);
+        const my = worldToMapY(wz);
+        if (i === 0) bctx.moveTo(mx, my);
+        else bctx.lineTo(mx, my);
+      });
+      bctx.strokeStyle = isMajor ? 'rgba(235, 232, 222, 0.85)' : rd.kind === 'tertiary' ? 'rgba(216, 214, 204, 0.65)' : 'rgba(182, 186, 178, 0.45)';
+      bctx.lineWidth = isMajor ? 5.2 : rd.kind === 'tertiary' ? 3.8 : 2.2;
+      bctx.stroke();
+    }
+    bctx.restore();
+
+    // 5. Key building pins (Tower, Alte Tribüne, ATLANTIC Hotel)
+    const drawFootprint = (lx, lz, w, d, fill) => {
+      const [wx, wz] = towerToWorld(lx, lz);
+      bctx.save();
+      bctx.translate(worldToMapX(wx), worldToMapY(wz));
+      bctx.rotate(-TOWER_ROTATION);
+      bctx.fillStyle = fill;
+      const pw = (w / GROUND_WIDTH) * MAP_RES;
+      const pd = (d / GROUND_DEPTH) * MAP_RES;
+      bctx.fillRect(-pw * 0.5, -pd * 0.5, pw, pd);
+      bctx.restore();
+    };
+    drawFootprint(34, 8, 58, 18, 'rgba(236, 232, 220, 0.72)');   // Alte Tribüne
+    drawFootprint(-52, 8, 66, 22, 'rgba(240, 242, 236, 0.78)');  // ATLANTIC Hotel
+    drawFootprint(0, 0, 7.5, 6.0, '#e2c577');                     // Commentator Tower (gold accent)
+  }
+
+  drawBaseVectors(null);
+  const orthoImg = new Image();
+  orthoImg.onload = () => drawBaseVectors(orthoImg);
+  orthoImg.src = './assets/geodata/site-orthophoto-2025-hd.jpg';
+
+  let zoomedOut = false;
+  let lastLabel = '';
+
+  function nearestLandmark(wx, wz) {
+    let best = 'Galopprennbahn Bremen';
+    let bestD = Infinity;
+    for (const lm of LANDMARKS) {
+      const d = Math.hypot(wx - lm.pos[0], wz - lm.pos[1]);
+      if (d < lm.radius && d < bestD) {
+        bestD = d;
+        best = lm.name;
+      }
+    }
+    return best;
+  }
+
+  function update(wx, wz, lookYawRad) {
+    const W = canvas.width;
+    const H = canvas.height;
+    const cx = W * 0.5;
+    const cy = H * 0.5;
+    const spanMeters = zoomedOut ? 680 : 275;
+    const srcSpanPx = (spanMeters / GROUND_WIDTH) * MAP_RES;
+    const mx = worldToMapX(wx);
+    const my = worldToMapY(wz);
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.save();
+    // Draw cropped north-up georeferenced region centered cleanly on player
+    ctx.drawImage(
+      baseCanvas,
+      mx - srcSpanPx * 0.5,
+      my - srcSpanPx * 0.5,
+      srcSpanPx,
+      srcSpanPx,
+      0,
+      0,
+      W,
+      H
+    );
+
+    // Subtle edge vignette inside the map frame
+    const vig = ctx.createRadialGradient(cx, cy, W * 0.28, cx, cy, W * 0.54);
+    vig.addColorStop(0, 'rgba(8, 12, 10, 0)');
+    vig.addColorStop(1, 'rgba(8, 12, 10, 0.55)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    // Forward direction on north-up map:
+    // In Three.js, yaw=0 looks along -Z (North = map -Y); yaw=+PI/2 looks along -X (West = map -X)
+    const dirX = -Math.sin(lookYawRad);
+    const dirY = -Math.cos(lookYawRad);
+    const headingAngle = Math.atan2(dirY, dirX);
+
+    // Translucent sunlit-gold FOV viewing wedge
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(headingAngle);
+    const fovGrad = ctx.createRadialGradient(0, 0, 2 * dpr, 0, 0, 38 * dpr);
+    fovGrad.addColorStop(0, 'rgba(228, 200, 126, 0.44)');
+    fovGrad.addColorStop(1, 'rgba(228, 200, 126, 0.0)');
+    ctx.fillStyle = fovGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 38 * dpr, -0.44, 0.44);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp directional player chevron
+    ctx.fillStyle = '#f6f3ea';
+    ctx.strokeStyle = 'rgba(10, 14, 12, 0.85)';
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(7.5 * dpr, 0);
+    ctx.lineTo(-5.2 * dpr, -4.6 * dpr);
+    ctx.lineTo(-2.6 * dpr, 0);
+    ctx.lineTo(-5.2 * dpr, 4.6 * dpr);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Quiet North indicator at top-center
+    ctx.fillStyle = 'rgba(242, 239, 231, 0.78)';
+    ctx.font = `500 ${Math.round(10 * dpr)}px Moderat, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('N', cx, 14 * dpr);
+    ctx.restore();
+
+    if (locationLabelEl) {
+      const nextLabel = nearestLandmark(wx, wz);
+      if (nextLabel !== lastLabel) {
+        locationLabelEl.textContent = nextLabel;
+        lastLabel = nextLabel;
+      }
+    }
+  }
+
+  return {
+    update,
+    toggleZoom: () => {
+      zoomedOut = !zoomedOut;
+    },
+  };
+}

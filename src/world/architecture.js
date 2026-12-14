@@ -809,8 +809,12 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const rx = gsStartX + (gsLen * i) / (gsBayCount * 2);
     addBox(grandstandGroup, [0.09, 0.16, 1.52], [rx, 5.46, gsFrontZ - 0.26], grandstandWoodMat, [0.22, 0, 0]);
   }
-  // White loge handrail & dark rainwater gutter along eave front
+  // White loge handrail, private box dividers (grandstand.jpg) & dark rainwater gutter along eave front
   addBox(grandstandGroup, [gsLen - 0.2, 0.07, 0.09], [gsMidX, 1.15, gsFrontZ - 0.18], grandstandWoodMat);
+  for (let i = 1; i < gsBayCount; i++) {
+    const divX = gsStartX + i * gsBayW;
+    addBox(grandstandGroup, [0.12, 1.05, 1.15], [divX, 0.56, gsFrontZ + 0.35], grandstandWoodMat);
+  }
   addBox(grandstandGroup, [gsLen + 0.8, 0.09, 0.11], [gsMidX, 5.33, gsFrontZ - 0.98], agedGalvanized);
 
   // Lush dark-green manicured boxwood hedge along the front base of the grandstand (from photo!)
@@ -902,11 +906,26 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   addContactAo(64.0, 9.5, gsMidX, -1.6); // Historic Grandstand ground contact AO
   addContactAo(34.0, 9.0, -19.0, -4.8); // ATLANTIC Hotel Terrace contact AO
 
-  // Weathered aluminum window sill drip ledges + roof coping on Commentator Tower
+  // Weathered aluminum window sill drip ledges, roof coping & glass skybridge to ATLANTIC Hotel (commentator-tower-ground-2026.jpg!)
   for (const wy of WINDOW_ROWS) {
     addBox(exteriorShellGroup, [TOWER_WIDTH + 0.22, 0.075, 0.24], [0, wy - 0.66, -TOWER_DEPTH * 0.5 - 0.06], agedGalvanized);
   }
   addBox(exteriorShellGroup, [TOWER_WIDTH + 0.28, 0.1, TOWER_DEPTH + 0.28], [0, TOWER_HEIGHT + 0.04, 0], agedGalvanized);
+  // Slatted dark steel rolling shutter on left half of top observation deck (seen in commentator-tower-ground-2026.jpg)
+  addBox(exteriorShellGroup, [TOWER_WIDTH * 0.44, 1.12, 0.10], [-TOWER_WIDTH * 0.24, 11.68, -TOWER_DEPTH * 0.5 - 0.04], steel);
+  // Transparent glass skybridge connecting Tower rear breezeway directly into the ATLANTIC Hotel!
+  const skybridgeGroup = new THREE.Group();
+  skybridgeGroup.name = 'Tower-to-ATLANTIC Hotel glass skybridge';
+  addBox(skybridgeGroup, [10.4, 0.18, 2.8], [-1.0, 1.85, 3.2], concreteDark);
+  addBox(skybridgeGroup, [10.4, 0.16, 2.9], [-1.0, 4.18, 3.2], agedGalvanized);
+  addBox(skybridgeGroup, [10.2, 2.25, 0.07], [-1.0, 3.02, 1.82], pergolaGlassMat);
+  addBox(skybridgeGroup, [10.2, 2.25, 0.07], [-1.0, 3.02, 4.58], pergolaGlassMat);
+  for (let i = 0; i <= 5; i++) {
+    const sx = -6.0 + i * 2.0;
+    addBox(skybridgeGroup, [0.08, 2.35, 0.08], [sx, 3.02, 1.82], agedGalvanized);
+    addBox(skybridgeGroup, [0.08, 2.35, 0.08], [sx, 3.02, 4.58], agedGalvanized);
+  }
+  tower.add(skybridgeGroup);
 
   // --- B. ATLANTIC Hotel Panoramic Terrace, Cantilevered Glass Pergola & White Upper Wing (RIGHT of tower) ---
   const hotelDetailGroup = new THREE.Group();

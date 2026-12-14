@@ -3,6 +3,8 @@ dist/
 .vite/
 .DS_Store
 *.log
+*.blend
+*.blend1
 assets/splats/*.ply
 assets/splats/*.splat
 assets/splats/*.ksplat

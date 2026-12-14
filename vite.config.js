@@ -27,8 +27,8 @@ function copyStaticSubsitesPlugin() {
         cpSync(src, resolve(dist, rel), { recursive: true, filter });
       };
 
-      // Copy runtime assets, vendor (for topology subsite), and study subsites
-      copyDir('assets');
+      // Copy runtime assets (excluding heavy .blend source files), vendor, and study subsites
+      copyDir('assets', (srcPath) => !/\.blend\d?$/i.test(srcPath));
       copyDir('vendor');
       copyDir('map-sketches');
       // Copy topology/ while respecting topology/.gitignore (protected 1951-2019 aerials)
