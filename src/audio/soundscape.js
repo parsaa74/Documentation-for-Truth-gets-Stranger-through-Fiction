@@ -261,6 +261,38 @@ export function createSoundscape() {
     });
   }
 
+  function playFlashlightClick(turningOn = true) {
+    if (!enabled || !ctx || !noiseBuffer) return;
+    const t = ctx.currentTime;
+    // Crisp tactile anodized-aluminum tail-switch click ("tik-clack")
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(turningOn ? 3200 : 2500, t);
+    flt.Q.value = 3.2;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.001, t);
+    env.gain.exponentialRampToValueAtTime(0.32, t + 0.004);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.028);
+    src.connect(flt);
+    flt.connect(env);
+    env.connect(masterGain);
+    src.start(t, Math.random() * 1.2, 0.035);
+
+    const spring = ctx.createOscillator();
+    const sg = ctx.createGain();
+    spring.type = 'triangle';
+    spring.frequency.setValueAtTime(turningOn ? 1480 : 1120, t + 0.003);
+    spring.frequency.exponentialRampToValueAtTime(turningOn ? 820 : 620, t + 0.024);
+    sg.gain.setValueAtTime(0.14, t + 0.003);
+    sg.gain.exponentialRampToValueAtTime(0.0005, t + 0.028);
+    spring.connect(sg);
+    sg.connect(masterGain);
+    spring.start(t + 0.003);
+    spring.stop(t + 0.032);
+  }
+
   return {
     get enabled() {
       return enabled;
@@ -272,5 +304,6 @@ export function createSoundscape() {
     playGolfBounce,
     playGolfWaterSplash,
     playGolfCupDrop,
+    playFlashlightClick,
   };
 }

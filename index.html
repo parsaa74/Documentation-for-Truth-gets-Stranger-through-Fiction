@@ -63,6 +63,10 @@
             <label for="audioToggle">Ambient wind &amp; footsteps</label>
             <button class="opt-toggle" id="audioToggle" type="button" aria-pressed="false">Off</button>
           </div>
+          <div class="opt-row">
+            <label for="flashlightToggle">Flashlight (F)</label>
+            <button class="opt-toggle" id="flashlightToggle" type="button" aria-pressed="false">Off</button>
+          </div>
         </section>
 
         <section class="opt-group">
@@ -72,6 +76,14 @@
             <div class="mode-pills" role="group" aria-label="Time source">
               <button class="active" id="modeExhibition" type="button">September</button>
               <button id="modeLive" type="button">Live Bremen</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <label>Lighting preset</label>
+            <div class="mode-pills" role="group" aria-label="Lighting preset">
+              <button id="presetDay" type="button">Afternoon</button>
+              <button id="presetDusk" type="button">Dusk</button>
+              <button id="presetNight" type="button">Night</button>
             </div>
           </div>
           <div class="opt-slider-wrap" id="timeScrubberWrap">
@@ -117,6 +129,8 @@
             <div><dt>Run / Jump</dt><dd>Shift / Space</dd></div>
             <div><dt>Look</dt><dd>Mouse (click or drag)</dd></div>
             <div><dt>Switch camera</dt><dd>V</dd></div>
+            <div><dt>Flashlight</dt><dd>F</dd></div>
+            <div><dt>Day / Night</dt><dd>N</dd></div>
             <div><dt>Map zoom / Golf</dt><dd>M / G</dd></div>
             <div><dt>Menu</dt><dd>Esc</dd></div>
           </dl>
@@ -144,8 +158,9 @@
       </div>
     </div>
 
-    <!-- Contextual interaction prompt (visible ONLY right beside an interactive door) -->
+    <!-- Contextual interaction prompt (visible ONLY right beside an interactive door or briefly at night) -->
     <div class="door-prompt" id="doorPrompt" aria-live="polite">Press E to open door</div>
+    <div class="night-hint" id="nightHint" aria-live="polite">Press F for flashlight</div>
 
     <!-- Lower-Right Live Georeferenced Minimap (ONLY persistent gameplay HUD element!) -->
     <aside class="minimap-dock" id="minimapDock" aria-label="Site location map">

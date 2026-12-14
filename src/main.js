@@ -36,6 +36,10 @@ const dom = {
   optCameraMode: document.querySelector('#optCameraMode'),
   optActivity: document.querySelector('#optActivity'),
   audioToggle: document.querySelector('#audioToggle'),
+  flashlightToggle: document.querySelector('#flashlightToggle'),
+  presetDay: document.querySelector('#presetDay'),
+  presetDusk: document.querySelector('#presetDusk'),
+  presetNight: document.querySelector('#presetNight'),
   modeExhibition: document.querySelector('#modeExhibition'),
   modeLive: document.querySelector('#modeLive'),
   timeScrubberWrap: document.querySelector('#timeScrubberWrap'),
@@ -48,6 +52,7 @@ const dom = {
   splatFileInput: document.querySelector('#splatFileInput'),
   splatStatus: document.querySelector('#splatStatus'),
   doorPrompt: document.querySelector('#doorPrompt'),
+  nightHint: document.querySelector('#nightHint'),
   dropOverlay: document.querySelector('#dropOverlay'),
   minimapBtn: document.querySelector('#minimapBtn'),
   minimapCanvas: document.querySelector('#minimapCanvas'),
@@ -152,8 +157,8 @@ async function bootstrap() {
   const splats = createSplatSystem(architecture.tower, architecture);
   splats.loadManifest().catch(() => {});
 
-  // 9. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`)
-  const character = createCharacterSystem(scene, terrain);
+  // 9. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`) + Volumetric Night Flashlight
+  const character = createCharacterSystem(scene, terrain, engine.renderer);
 
   // 10. Rapier3D WASM Physics Engine
   if (dom.loadingText) dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
@@ -483,6 +488,48 @@ async function bootstrap() {
       dom.audioToggle.setAttribute('aria-pressed', String(ok));
     }
   });
+  function syncFlashlightUi(on) {
+    if (!dom.flashlightToggle) return;
+    dom.flashlightToggle.classList.toggle('active', on);
+    dom.flashlightToggle.textContent = on ? 'On' : 'Off';
+    dom.flashlightToggle.setAttribute('aria-pressed', String(on));
+  }
+
+  let nightHintShown = false;
+  let nightHintTimer = null;
+  function maybeShowNightHint() {
+    if (nightHintShown || appState !== 'playing' || character.isFlashlightOn()) return;
+    if ((weatherState?.daylight ?? 1) < 0.14) {
+      nightHintShown = true;
+      dom.nightHint?.classList.add('active');
+      clearTimeout(nightHintTimer);
+      nightHintTimer = setTimeout(() => dom.nightHint?.classList.remove('active'), 4500);
+    }
+  }
+
+  function toggleFlashlightAction(forceState = null) {
+    const next = forceState === null ? character.toggleFlashlight() : character.setFlashlight(forceState);
+    syncFlashlightUi(next);
+    soundscape.playFlashlightClick(next);
+    if (next) dom.nightHint?.classList.remove('active');
+    return next;
+  }
+
+  function jumpToMinute(m) {
+    dom.modeExhibition?.classList.add('active');
+    dom.modeLive?.classList.remove('active');
+    dom.timeScrubberWrap?.classList.remove('disabled');
+    if (dom.eveningTime) dom.eveningTime.value = String(m);
+    weatherCtrl.setMode('exhibition');
+    weatherCtrl.setExhibitionMinute(m);
+    maybeShowNightHint();
+  }
+
+  dom.flashlightToggle?.addEventListener('click', () => toggleFlashlightAction());
+  dom.presetDay?.addEventListener('click', () => jumpToMinute(975));   // 16:15 Golden afternoon
+  dom.presetDusk?.addEventListener('click', () => jumpToMinute(1180)); // 19:40 Blue hour dusk
+  dom.presetNight?.addEventListener('click', () => jumpToMinute(1365)); // 22:45 Bremen night!
+
   dom.modeExhibition?.addEventListener('click', () => {
     dom.modeExhibition.classList.add('active');
     dom.modeLive.classList.remove('active');
@@ -660,8 +707,17 @@ async function bootstrap() {
       const next = character.getCameraMode() === 'third' ? 'first' : 'third';
       character.setCameraMode(next);
       if (dom.optCameraMode) dom.optCameraMode.value = next;
-      camera.fov = next === 'third' ? 50 : 62;
+      camera.fov = next === 'third' ? 49 : 62;
       camera.updateProjectionMatrix();
+      return;
+    }
+    if (e.code === 'KeyF' && !e.repeat && currentView === 'pov') {
+      toggleFlashlightAction();
+      return;
+    }
+    if (e.code === 'KeyN' && !e.repeat) {
+      const isNight = (weatherState?.daylight ?? 0.5) < 0.16;
+      jumpToMinute(isNight ? 975 : 1365);
       return;
     }
 
@@ -739,6 +795,9 @@ async function bootstrap() {
       character.setCameraMode(m);
       if (dom.optCameraMode) dom.optCameraMode.value = m;
     },
+    setFlashlight: (on) => toggleFlashlightAction(Boolean(on)),
+    toggleFlashlight: () => toggleFlashlightAction(),
+    jumpToMinute,
     teleportPlayer: (wx, wz, yaw = 0) => {
       const y = terrain.sampleTerrainHeight(wx, wz);
       const eye = new THREE.Vector3(wx, y + 1.72, wz);
@@ -763,6 +822,7 @@ async function bootstrap() {
       dgmLoaded: Boolean(terrain.dgmGrid),
       characterLoaded: character.isLoaded(),
       cameraMode: character.getCameraMode(),
+      flashlightOn: character.isFlashlightOn(),
       appState,
       view: currentView,
       treeCount: nature.treeCount,
@@ -803,7 +863,7 @@ async function bootstrap() {
       camera.position.copy(titleCamPos);
       camera.lookAt(titleCamTgt);
 
-      character.update(delta, null, physics.state, null, true);
+      character.update(delta, null, physics.state, camera, true, weatherState);
       playerPos = character.root.position;
     } else if (cameraTween) {
       const t = Math.min(1, (now - cameraTween.start) / cameraTween.duration);
@@ -812,7 +872,7 @@ async function bootstrap() {
       const curT = titleCamTgt.lerpVectors(cameraTween.fromT, cameraTween.toT, e);
       if (controls.enabled) controls.target.copy(curT);
       else camera.lookAt(curT);
-      character.update(delta, null, physics.state, null, false);
+      character.update(delta, null, physics.state, camera, false, weatherState);
       playerPos = physics.state.worldPos;
       if (t >= 1) {
         const doneCb = cameraTween.onDone;
@@ -821,16 +881,17 @@ async function bootstrap() {
       }
     } else if (appState === 'paused') {
       // Freeze movement while keeping wind & character gentle idle breathing alive
-      character.update(delta, null, physics.state, null, false);
+      character.update(delta, null, physics.state, camera, false, weatherState);
       playerPos = physics.state.worldPos;
     } else if (currentView === 'pov') {
-      // Step Rapier physics; in 3rd-person pass null camera so character.js drives the smooth chase camera!
+      // Step Rapier physics; in 3rd-person pass dummy camera so character.js drives smooth chase camera!
       const isThird = character.getCameraMode() === 'third';
-      const dummyCam = isThird ? { position: new THREE.Vector3(), rotation: new THREE.Euler(), fov: 50, updateProjectionMatrix() {} } : camera;
+      const dummyCam = isThird ? { position: new THREE.Vector3(), rotation: new THREE.Euler(), fov: 49, updateProjectionMatrix() {} } : camera;
       const pov = physics.step(delta, movementKeys, dummyCam, weatherState, reduceMotion, (surface, runMix) => {
         soundscape.triggerFootstep(surface, runMix);
       });
-      character.update(delta, pov, physics.state, isThird ? camera : null, false);
+      character.update(delta, pov, physics.state, camera, false, weatherState);
+      maybeShowNightHint();
       playerPos = pov.worldPos;
       surfaceType = pov.surfaceType;
       mapX = pov.worldPos.x;
@@ -875,7 +936,7 @@ async function bootstrap() {
     } else {
       golf.update(delta, nowSec, weatherState, camera, null);
       if (controls.enabled) controls.update();
-      character.update(delta, null, physics.state, null, false);
+      character.update(delta, null, physics.state, camera, false, weatherState);
       mapX = controls.target.x;
       mapZ = controls.target.z;
       const fwd = new THREE.Vector3();
