@@ -181,12 +181,30 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
   scene.add(beamCone);
 
   // =========================================================================
-  // Character Rig, Multi-Clip Stride Blender & Live Procedural IK State
+  // Character Rig, Multi-Clip Stride Blender, Gestures & Live Procedural IK
   // =========================================================================
+  const FLASHLIGHT_BONES = [
+    'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r',
+    'thumb_01_r', 'thumb_02_r', 'thumb_03_r',
+    'index_01_r', 'index_02_r', 'index_03_r',
+    'middle_01_r', 'middle_02_r', 'middle_03_r',
+    'ring_01_r', 'ring_02_r', 'ring_03_r',
+    'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
+  ];
+  const LEFT_FINGER_BONES = [
+    'index_01_l', 'index_02_l', 'middle_01_l', 'middle_02_l',
+    'ring_01_l', 'ring_02_l', 'pinky_01_l', 'pinky_02_l',
+  ];
+  const RIGHT_FINGER_BONES = [
+    'index_01_r', 'index_02_r', 'middle_01_r', 'middle_02_r',
+    'ring_01_r', 'ring_02_r', 'pinky_01_r', 'pinky_02_r',
+  ];
+
   let model = null;
   let mixer = null;
   const actions = new Map();
   const bones = {};
+  const flashlightTargetQuats = new Map();
   let loaded = false;
 
   let facingYaw = 0;
@@ -204,6 +222,25 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
   let smoothLookPitch = 0;
   let jumpWeight = 0;
   let wasGrounded = true;
+  let airTime = 0;
+  let stridePhase = 0;
+
+  // Physical damped gesture springs (landing absorb crouch & open-hand brace + stop arm-settle!)
+  let landingSpring = 0;
+  let landingVel = 0;
+  let stopSettle = 0;
+  let stopSettleVel = 0;
+  let gestureClock = 0;
+
+  // Living idle gesture choreographer (CheckWatch & LookAround from Blender rig!)
+  let idleTimer = 0;
+  let nextIdleGestureDelay = 10.5;
+  let activeGestureName = null;
+  let activeGestureWeight = 0;
+  let activeGestureElapsed = 0;
+  let activeGestureDuration = 2.8;
+  let activeGestureCancelling = false;
+  let lastGestureName = 'LookAround';
 
   // Smoothed camera & ergonomic hand-aim spring state
   const smoothCamPos = new THREE.Vector3();
@@ -271,10 +308,28 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
       root.add(model);
       mixer = new THREE.AnimationMixer(model);
 
-      // Start Idle, Walk, and Run simultaneously for zero-seam continuous weight blending!
+      // Register locomotion + gesture clips, and extract exact Blender-verified FlashlightArm bone quaternions!
       for (const clip of gltf.animations || []) {
+        if (clip.name === 'FlashlightArm') {
+          for (const track of clip.tracks || []) {
+            if (!track.name.endsWith('.quaternion')) continue;
+            const rawBone = track.name.slice(0, -'.quaternion'.length);
+            const boneName = rawBone.includes('/') ? rawBone.split('/').pop() : rawBone;
+            if (FLASHLIGHT_BONES.includes(boneName) && track.values.length >= 4) {
+              const q = new THREE.Quaternion(
+                track.values[0],
+                track.values[1],
+                track.values[2],
+                track.values[3]
+              ).normalize();
+              flashlightTargetQuats.set(boneName, q);
+            }
+          }
+          continue;
+        }
+
         const act = mixer.clipAction(clip);
-        if (clip.name === 'Jump') {
+        if (clip.name === 'Jump' || clip.name === 'CheckWatch' || clip.name === 'LookAround') {
           act.setLoop(THREE.LoopOnce, 1);
           act.clampWhenFinished = true;
           act.setEffectiveWeight(0);
@@ -300,11 +355,16 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
   const tmpBoneWorldQ = new THREE.Quaternion();
   const tmpTargetWorldQ = new THREE.Quaternion();
   const tmpDeltaQ = new THREE.Quaternion();
+  const tmpLocalEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+  const tmpLocalQ = new THREE.Quaternion();
   const tmpAxis = new THREE.Vector3();
   const tmpCharRight = new THREE.Vector3();
   const tmpCharFwd = new THREE.Vector3();
   const tmpWorldUp = new THREE.Vector3(0, 1, 0);
   const tmpHandWorldPos = new THREE.Vector3();
+  const tmpKnuckleWorldPos = new THREE.Vector3();
+  const tmpMidPipWorldPos = new THREE.Vector3();
+  const tmpThumbWorldPos = new THREE.Vector3();
   const tmpBeamTargetPos = new THREE.Vector3();
   const tmpLookMat = new THREE.Matrix4();
   const desiredCamPos = new THREE.Vector3();
@@ -323,6 +383,43 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
     tmpTargetWorldQ.copy(tmpDeltaQ).multiply(tmpBoneWorldQ);
     bone.quaternion.copy(tmpParentQ).invert().multiply(tmpTargetWorldQ);
     bone.updateMatrixWorld(true);
+  }
+
+  /**
+   * Apply an exact anatomical local-axis Euler delta onto a bone (e.g. pure +X finger curl / wrist flex!).
+   */
+  function addLocalBoneEuler(bone, rx, ry = 0, rz = 0) {
+    if (!bone || (Math.abs(rx) < 1e-4 && Math.abs(ry) < 1e-4 && Math.abs(rz) < 1e-4)) return;
+    tmpLocalEuler.set(rx, ry, rz, 'XYZ');
+    tmpLocalQ.setFromEuler(tmpLocalEuler);
+    bone.quaternion.multiply(tmpLocalQ);
+    bone.updateMatrixWorld(true);
+  }
+
+  function triggerGesture(preferredName = null) {
+    if (!loaded || flashlightOn) return null;
+    const chosen =
+      preferredName && actions.has(preferredName)
+        ? preferredName
+        : lastGestureName === 'CheckWatch'
+          ? 'LookAround'
+          : 'CheckWatch';
+    const act = actions.get(chosen);
+    if (!act) return null;
+    // Reset previously active gesture cleanly
+    if (activeGestureName && activeGestureName !== chosen) {
+      actions.get(activeGestureName)?.setEffectiveWeight(0);
+    }
+    act.reset();
+    act.setEffectiveTimeScale(1.0);
+    act.play();
+    activeGestureName = chosen;
+    activeGestureElapsed = 0;
+    activeGestureDuration = act.getClip().duration || 2.8;
+    activeGestureCancelling = false;
+    lastGestureName = chosen;
+    idleTimer = 0;
+    return chosen;
   }
 
   function setPoseAt(worldX, worldZ, yaw = 0, terrainYOverride = null) {
@@ -384,8 +481,20 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
 
     const desiredOrigin = new THREE.Vector3();
     if (isThirdPerson && bones.hand_r && root.visible) {
+      // Anchor aluminum torch dead-center inside the hollow cylindrical grip formed by palm, fingers & thumb!
       bones.hand_r.getWorldPosition(tmpHandWorldPos);
-      desiredOrigin.copy(tmpHandWorldPos).addScaledVector(camFwd, 0.08);
+      if (bones.middle_01_r && bones.middle_02_r && bones.thumb_02_r) {
+        bones.middle_01_r.getWorldPosition(tmpKnuckleWorldPos);
+        bones.middle_02_r.getWorldPosition(tmpMidPipWorldPos);
+        bones.thumb_02_r.getWorldPosition(tmpThumbWorldPos);
+        desiredOrigin
+          .copy(tmpHandWorldPos).multiplyScalar(0.22)
+          .addScaledVector(tmpKnuckleWorldPos, 0.34)
+          .addScaledVector(tmpMidPipWorldPos, 0.26)
+          .addScaledVector(tmpThumbWorldPos, 0.18);
+      } else {
+        desiredOrigin.copy(tmpHandWorldPos).addScaledVector(camFwd, 0.06);
+      }
     } else if (camera) {
       // Natural lower-right handheld position in 1st-person with gentle walk bob
       const bob = Math.sin(performance.now() * 0.0065) * 0.012 * Math.min(1, smoothSpeed / 2.0);
@@ -459,6 +568,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
       actions.get('Walk')?.setEffectiveWeight(0);
       actions.get('Run')?.setEffectiveWeight(0);
       actions.get('Jump')?.setEffectiveWeight(0);
+      actions.get('CheckWatch')?.setEffectiveWeight(0);
+      actions.get('LookAround')?.setEffectiveWeight(0);
       if (mixer) mixer.update(delta);
       camInitialized = false;
       updateFlashlightVisuals(delta, weatherState, camera, true, false);
@@ -506,30 +617,100 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
       smoothSlopePitch += (THREE.MathUtils.clamp(slopeAngle, -0.35, 0.35) - smoothSlopePitch) * (1 - Math.exp(-delta * 8));
       contactShadow.rotation.set(-Math.PI / 2 - smoothSlopePitch * 0.7, 0, 0);
 
-      // Continuous phase-locked multi-clip weights: Idle <-> Walk <-> Run + Jump!
+      // Continuous phase-locked multi-clip weights: Idle <-> Walk <-> Run + Jump + Living Idle Gestures!
       const walkAct = actions.get('Walk');
       const runAct = actions.get('Run');
       const idleAct = actions.get('Idle');
       const jumpAct = actions.get('Jump');
+      const watchAct = actions.get('CheckWatch');
+      const lookAct = actions.get('LookAround');
+
+      gestureClock += delta;
 
       const wMove = THREE.MathUtils.smoothstep(smoothSpeed, 0.08, 1.35);
       const wRun = THREE.MathUtils.smoothstep(smoothSpeed, 1.95, 4.75);
       const wWalk = wMove * (1.0 - wRun);
       const wIdle = 1.0 - wMove;
 
-      if (!physicsStep.grounded && wasGrounded && jumpAct) {
+      // Track airborne time with 0.10 s ground hysteresis (prevents uneven terrain seams from flashing Jump!)
+      if (!physicsStep.grounded) {
+        airTime = Math.min(1.5, airTime + delta);
+      }
+      const trulyAirborne = !physicsStep.grounded && airTime > 0.10;
+      if (trulyAirborne && wasGrounded && jumpAct) {
         jumpAct.reset();
         jumpAct.play();
+        wasGrounded = false;
+      } else if (physicsStep.grounded) {
+        if (!wasGrounded && airTime > 0.18) {
+          // Trigger damped landing crouch & instinctive open-hand balance spread!
+          landingVel += THREE.MathUtils.clamp(airTime * 11.5, 2.8, 8.5);
+        }
+        wasGrounded = true;
+        airTime = 0;
       }
-      wasGrounded = physicsStep.grounded;
-      const targetJumpW = physicsStep.grounded ? 0 : 1;
+
+      // Trigger subtle weighted torso & arm-settle follow-through when braking from a stride to a halt!
+      if (rawSpeed < 0.18 && smoothAccel < -2.4 && physicsStep.grounded) {
+        stopSettleVel += Math.min(2.6, Math.abs(smoothAccel) * 0.22) * delta * 8.0;
+      }
+
+      // Integrate critically-damped physical gesture springs
+      const landStiff = 54.0;
+      const landDamp = 13.5;
+      landingVel += (-landStiff * landingSpring - landDamp * landingVel) * delta;
+      landingSpring = THREE.MathUtils.clamp(landingSpring + landingVel * delta, -0.25, 1.0);
+
+      const stopStiff = 28.0;
+      const stopDamp = 9.5;
+      stopSettleVel += (-stopStiff * stopSettle - stopDamp * stopSettleVel) * delta;
+      stopSettle = THREE.MathUtils.clamp(stopSettle + stopSettleVel * delta, -0.45, 0.65);
+
+      const targetJumpW = trulyAirborne ? 1 : 0;
       jumpWeight += (targetJumpW - jumpWeight) * (1 - Math.exp(-delta * (targetJumpW > 0 ? 18 : 10)));
 
+      // Living idle gesture choreographer (CheckWatch / LookAround) when standing peacefully still
+      const canGesture = loaded && !trulyAirborne && rawSpeed < 0.10 && smoothSpeed < 0.22 && !flashlightOn;
+      if (activeGestureName) {
+        activeGestureElapsed += delta;
+        if (!canGesture) activeGestureCancelling = true;
+        if (activeGestureCancelling) {
+          activeGestureWeight = Math.max(0, activeGestureWeight - delta * 5.8);
+          if (activeGestureWeight <= 0.005) {
+            actions.get(activeGestureName)?.setEffectiveWeight(0);
+            activeGestureName = null;
+            activeGestureWeight = 0;
+            activeGestureCancelling = false;
+          }
+        } else {
+          const tNorm = activeGestureElapsed / Math.max(0.5, activeGestureDuration);
+          const fadeIn = THREE.MathUtils.smoothstep(tNorm, 0.0, 0.14);
+          const fadeOut = 1.0 - THREE.MathUtils.smoothstep(tNorm, 0.84, 1.0);
+          activeGestureWeight = fadeIn * fadeOut;
+          if (tNorm >= 1.0) {
+            actions.get(activeGestureName)?.setEffectiveWeight(0);
+            activeGestureName = null;
+            activeGestureWeight = 0;
+            nextIdleGestureDelay = 9.5 + Math.random() * 6.5;
+          }
+        }
+      } else if (canGesture) {
+        idleTimer += delta;
+        if (idleTimer >= nextIdleGestureDelay) {
+          triggerGesture();
+        }
+      } else {
+        idleTimer = Math.max(0, idleTimer - delta * 2.5);
+      }
+
       const groundScale = 1.0 - jumpWeight;
-      idleAct?.setEffectiveWeight(wIdle * groundScale);
+      const idleGestureW = activeGestureName ? activeGestureWeight * wIdle * groundScale : 0;
+      idleAct?.setEffectiveWeight(Math.max(0, wIdle * groundScale - idleGestureW));
       walkAct?.setEffectiveWeight(wWalk * groundScale);
       runAct?.setEffectiveWeight(wRun * groundScale);
       jumpAct?.setEffectiveWeight(jumpWeight);
+      watchAct?.setEffectiveWeight(activeGestureName === 'CheckWatch' ? idleGestureW : 0);
+      lookAct?.setEffectiveWeight(activeGestureName === 'LookAround' ? idleGestureW : 0);
 
       // Speed-locked playback rates & Walk/Run stride phase synchronization -> ZERO foot skating!
       if (walkAct && runAct) {
@@ -542,43 +723,81 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
         if (wWalk > 0.02 && wRun > 0.02) {
           runAct.time = (walkAct.time / walkDur) * runDur;
         }
+        stridePhase = ((wRun > 0.5 ? runAct.time / runDur : walkAct.time / walkDur) % 1.0) * Math.PI * 2.0;
       }
       idleAct?.setEffectiveTimeScale(1.0);
 
-      // Evaluate base optical-mocap skeleton frame first
+      // Evaluate base Blender mocap & gesture clips first
       if (mixer) mixer.update(delta);
 
       // =====================================================================
-      // Live 60 FPS Procedural Secondary Motion & IK Layer (World-Space Exact!)
+      // Live 60 FPS Procedural Body, Hand & Flashlight Gesture Layer!
       // =====================================================================
       root.updateMatrixWorld(true);
       tmpCharFwd.set(Math.sin(facingYaw), 0, Math.cos(facingYaw)).normalize();
       tmpCharRight.set(-Math.cos(facingYaw), 0, Math.sin(facingYaw)).normalize();
 
-      // 1. Centripetal Turn Banking + Acceleration Inertia + Slope Posture Lean
-      const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 3.2) * 0.075, -0.20, 0.20);
-      const accelPitchRad = THREE.MathUtils.clamp(smoothAccel * 0.016, -0.09, 0.11);
-      const slopeLeanRad = smoothSlopePitch * 0.35 * wMove;
-      const totalSpinePitch = accelPitchRad + slopeLeanRad;
+      // 1. Centripetal Turn Banking + Acceleration Inertia + Slope Lean + Landing Absorb + Stop Settle
+      const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 3.0) * 0.082, -0.22, 0.22);
+      const accelPitchRad = THREE.MathUtils.clamp(smoothAccel * 0.017, -0.10, 0.12);
+      const slopeLeanRad = smoothSlopePitch * 0.36 * wMove;
+      const landFlexRad = landingSpring * 0.16;
+      const stopPitchRad = stopSettle * 0.085;
+      const totalSpinePitch = accelPitchRad + slopeLeanRad + landFlexRad + stopPitchRad;
 
       addWorldBoneRotation(bones.pelvis, tmpCharFwd, bankRad * 0.38);
       addWorldBoneRotation(bones.spine_01, tmpCharFwd, bankRad * 0.26);
       addWorldBoneRotation(bones.spine_02, tmpCharFwd, bankRad * 0.22);
       addWorldBoneRotation(bones.spine_03, tmpCharFwd, bankRad * 0.16);
 
-      // Pitch torso forward/back around character's right axis (note: -tmpCharRight pitches +Y forward toward tmpCharFwd!)
+      // Pitch torso forward/back around character's right axis (-tmpCharRight pitches +Y forward toward tmpCharFwd!)
       tmpAxis.copy(tmpCharRight).negate();
-      addWorldBoneRotation(bones.spine_01, tmpAxis, totalSpinePitch * 0.35);
+      addWorldBoneRotation(bones.spine_01, tmpAxis, totalSpinePitch * 0.34);
       addWorldBoneRotation(bones.spine_02, tmpAxis, totalSpinePitch * 0.40);
-      addWorldBoneRotation(bones.spine_03, tmpAxis, totalSpinePitch * 0.25);
+      addWorldBoneRotation(bones.spine_03, tmpAxis, totalSpinePitch * 0.26);
 
-      // 2. Natural Head, Neck & Upper-Torso Look-At IK (tracks camera aim naturally!)
-      const camAimYaw = physicsState.viewYaw + Math.PI; // camera forward direction expressed in character yaw convention
-      let relLookYaw = shortestAngleDiff(facingYaw, camAimYaw);
-      // Release gently when camera orbits around the front (no owl-neck twisting!)
+      // Subtle landing hip-absorb & instinctive open-hand counterbalance spread!
+      if (Math.abs(landingSpring) > 0.01) {
+        const ls = THREE.MathUtils.clamp(landingSpring, 0, 1);
+        addLocalBoneEuler(bones.upperarm_l, ls * 0.10, 0, ls * 0.18);
+        addLocalBoneEuler(bones.lowerarm_l, ls * 0.16, 0, 0);
+        addLocalBoneEuler(bones.hand_l, -ls * 0.14, 0, 0);
+        for (const fn of LEFT_FINGER_BONES) {
+          addLocalBoneEuler(bones[fn], -ls * 0.22, 0, 0);
+        }
+        if (flashlightBlend < 0.25) {
+          const rf = 1.0 - flashlightBlend * 4.0;
+          addLocalBoneEuler(bones.upperarm_r, ls * 0.10 * rf, 0, -ls * 0.18 * rf);
+          addLocalBoneEuler(bones.lowerarm_r, ls * 0.16 * rf, 0, 0);
+          addLocalBoneEuler(bones.hand_r, -ls * 0.14 * rf, 0, 0);
+          for (const fn of RIGHT_FINGER_BONES) {
+            addLocalBoneEuler(bones[fn], -ls * 0.22 * rf, 0, 0);
+          }
+        }
+      }
+
+      // Weighted stop-settle arm & wrist follow-through when halting from Walk/Run
+      if (Math.abs(stopSettle) > 0.008) {
+        addLocalBoneEuler(bones.upperarm_l, stopSettle * 0.12, 0, 0);
+        addLocalBoneEuler(bones.lowerarm_l, stopSettle * 0.14, 0, 0);
+        addLocalBoneEuler(bones.hand_l, stopSettle * 0.10, 0, 0);
+        if (flashlightBlend < 0.25) {
+          const rf = 1.0 - flashlightBlend * 4.0;
+          addLocalBoneEuler(bones.upperarm_r, stopSettle * 0.10 * rf, 0, 0);
+          addLocalBoneEuler(bones.lowerarm_r, stopSettle * 0.12 * rf, 0, 0);
+          addLocalBoneEuler(bones.hand_r, stopSettle * 0.08 * rf, 0, 0);
+        }
+      }
+
+      // 2. Natural Head, Neck & Upper-Torso Look-At + Turn-Anticipation Lead!
+      const camAimYaw = physicsState.viewYaw + Math.PI;
+      const relLookYaw = shortestAngleDiff(facingYaw, camAimYaw);
       const frontGate = 1.0 - THREE.MathUtils.smoothstep(Math.abs(relLookYaw), 1.35, 2.25);
-      const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw, -0.92, 0.92) * frontGate;
-      const desiredLookPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.44, 0.42) * frontGate;
+      // Turn anticipation: eyes & head lead subtly into sharp curves!
+      const turnLeadYaw = THREE.MathUtils.clamp(smoothTurnVel * 0.095 * wMove, -0.22, 0.22);
+      const gestureYield = 1.0 - idleGestureW * 0.88; // Let CheckWatch / LookAround own gaze naturally!
+      const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw * frontGate + turnLeadYaw, -0.95, 0.95) * gestureYield;
+      const desiredLookPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.44, 0.42) * frontGate * gestureYield;
       smoothLookYaw += (desiredLookYaw - smoothLookYaw) * (1 - Math.exp(-delta * 9));
       smoothLookPitch += (desiredLookPitch - smoothLookPitch) * (1 - Math.exp(-delta * 9));
 
@@ -589,26 +808,30 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
       addWorldBoneRotation(bones.neck_01, tmpCharRight, smoothLookPitch * 0.38);
       addWorldBoneRotation(bones.head, tmpCharRight, smoothLookPitch * 0.56);
 
-      // 3. Smooth Right-Arm Handheld Flashlight Raise & Aim IK!
-      if (flashlightBlend > 0.01 && bones.upperarm_r && bones.lowerarm_r) {
+      // 3. Decoupled Blender-Verified Right-Arm & Snug Cylindrical-Grip Flashlight Override!
+      if (flashlightBlend > 0.008 && flashlightTargetQuats.size > 0) {
         const fb = THREE.MathUtils.smoothstep(flashlightBlend, 0, 1);
-        const aimPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.62, 0.55);
-        // Relaxed tactical mid-chest flashlight hold (elbow ~90°, forearm tracking aim pitch & yaw!)
-        addWorldBoneRotation(bones.clavicle_r, tmpWorldUp, -0.06 * fb);
-        addWorldBoneRotation(bones.upperarm_r, tmpCharRight, (0.30 + aimPitch * 0.55) * fb);
-        addWorldBoneRotation(bones.upperarm_r, tmpWorldUp, (0.10 + smoothLookYaw * 0.42) * fb);
-        addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, (0.84 + aimPitch * 0.36) * fb);
-        // Curl fingers cleanly inward (+tmpWorldUp) into a snug grip around the aluminum flashlight barrel!
-        for (const fn of [
-          'index_01_r', 'index_02_r', 'index_03_r',
-          'middle_01_r', 'middle_02_r', 'middle_03_r',
-          'ring_01_r', 'ring_02_r', 'ring_03_r',
-          'pinky_01_r', 'pinky_02_r', 'pinky_03_r',
-        ]) {
-          if (bones[fn]) addWorldBoneRotation(bones[fn], tmpWorldUp, 0.85 * fb);
+        // SLERP-override all 19 right-arm & right-hand bones straight into the exact Blender-verified grip pose
+        // (eliminates fighting against Walk/Run arm swing AND guarantees snug cylindrical finger wrap!)
+        for (const bn of FLASHLIGHT_BONES) {
+          const bone = bones[bn];
+          const targetQ = flashlightTargetQuats.get(bn);
+          if (bone && targetQ) {
+            bone.quaternion.slerp(targetQ, fb);
+          }
         }
-        if (bones.thumb_02_r) addWorldBoneRotation(bones.thumb_02_r, tmpCharFwd, 0.35 * fb);
-        if (bones.thumb_03_r) addWorldBoneRotation(bones.thumb_03_r, tmpCharFwd, 0.30 * fb);
+        root.updateMatrixWorld(true);
+
+        // Layer ergonomic real-time aim pitch/yaw tracking + subtle decoupled stride counter-bob!
+        const aimPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.64, 0.56);
+        const strideBob = Math.sin(stridePhase * 2.0) * 0.042 * wMove + Math.sin(gestureClock * 1.85) * 0.012;
+        const strideSway = Math.cos(stridePhase) * 0.028 * wMove;
+
+        addWorldBoneRotation(bones.clavicle_r, tmpWorldUp, (smoothLookYaw * 0.14 + strideSway * 0.5) * fb);
+        addWorldBoneRotation(bones.upperarm_r, tmpCharRight, (aimPitch * 0.56 + strideBob * 0.45) * fb);
+        addWorldBoneRotation(bones.upperarm_r, tmpWorldUp, (smoothLookYaw * 0.44 + strideSway) * fb);
+        addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, (aimPitch * 0.36 + strideBob * 0.55) * fb);
+        addLocalBoneEuler(bones.hand_r, -strideBob * 0.35 * fb, 0, 0);
       }
 
       // Visibility & Camera Controller
@@ -667,6 +890,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
       actions.get('Walk')?.setEffectiveWeight(0);
       actions.get('Run')?.setEffectiveWeight(0);
       actions.get('Jump')?.setEffectiveWeight(0);
+      actions.get('CheckWatch')?.setEffectiveWeight(0);
+      actions.get('LookAround')?.setEffectiveWeight(0);
       if (mixer) mixer.update(delta);
       camInitialized = false;
       updateFlashlightVisuals(delta, weatherState, camera, cameraMode === 'third', false);
@@ -681,6 +906,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
     isFlashlightOn: () => flashlightOn,
     setFlashlight,
     toggleFlashlight,
+    triggerGesture,
+    getActiveGesture: () => activeGestureName,
     setPoseAt,
     setVisible,
     resetCameraSmooth: () => {

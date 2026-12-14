@@ -715,6 +715,10 @@ async function bootstrap() {
       toggleFlashlightAction();
       return;
     }
+    if (e.code === 'KeyH' && !e.repeat && currentView === 'pov') {
+      character.triggerGesture();
+      return;
+    }
     if (e.code === 'KeyN' && !e.repeat) {
       const isNight = (weatherState?.daylight ?? 0.5) < 0.16;
       jumpToMinute(isNight ? 975 : 1365);
@@ -797,6 +801,7 @@ async function bootstrap() {
     },
     setFlashlight: (on) => toggleFlashlightAction(Boolean(on)),
     toggleFlashlight: () => toggleFlashlightAction(),
+    triggerGesture: (name) => character.triggerGesture(name),
     jumpToMinute,
     teleportPlayer: (wx, wz, yaw = 0) => {
       const y = terrain.sampleTerrainHeight(wx, wz);
@@ -823,6 +828,8 @@ async function bootstrap() {
       characterLoaded: character.isLoaded(),
       cameraMode: character.getCameraMode(),
       flashlightOn: character.isFlashlightOn(),
+      activeGesture: character.getActiveGesture(),
+      grounded: physics.state.grounded,
       appState,
       view: currentView,
       treeCount: nature.treeCount,

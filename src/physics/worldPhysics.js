@@ -325,10 +325,13 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors)
       let ny = curT.y + corrected.y;
       let nz = THREE.MathUtils.clamp(curT.z + corrected.z, -GROUND_DEPTH * 0.5 + 4, GROUND_DEPTH * 0.5 - 4);
 
-      // Safety floor against surveyed DGM1 terrain
+      // Safety floor against surveyed DGM1 terrain (with 4 cm ground-hysteresis tolerance so standing still never flickers airborne!)
       const minCenterY = terrainSystem.sampleTerrainHeight(nx, nz) + FOOT_OFFSET;
       if (ny < minCenterY) {
         ny = minCenterY;
+        state.verticalVelocity = 0;
+        state.grounded = true;
+      } else if (ny <= minCenterY + 0.045 && state.verticalVelocity <= 0.15) {
         state.verticalVelocity = 0;
         state.grounded = true;
       } else {
