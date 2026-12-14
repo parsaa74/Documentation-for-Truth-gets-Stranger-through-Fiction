@@ -355,12 +355,14 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
         smoothstep(OVAL_SPEC.rOuter - 0.8, OVAL_SPEC.rOuter + 0.8, rOval)
           .mul(smoothstep(OVAL_SPEC.rSandOuter + 1.2, OVAL_SPEC.rSandOuter - 1.2, rOval));
 
-      // Preserve the authentic 2025 Bremen DOP10 palette
+      // Preserve authentic 2025 Bremen DOP10 detail while warming dormant March turf into living September grass
       let col = orthoColor.mul(isDetail ? 0.85 : 0.83);
+      const warmSeptTurf = col.mul(vec3(0.84, 1.14, 0.48));
+      col = mix(col, warmSeptTurf, turfMask.mul(0.70).mul(float(1.0).sub(hardMask)));
 
-      // Rich micro-textured turf blended tightly with real DOP10 hue (no blurry satellite floor!)
-      const naturalTurf = col.mul(mix(vec3(0.74, 0.83, 0.66), grassTile.mul(1.68), 0.52));
-      col = mix(col, naturalTurf, turfMask.mul(closeFactor.mul(0.84).add(0.14)));
+      // Rich micro-textured turf blended tightly with real DOP10 hue
+      const naturalTurf = col.mul(mix(vec3(0.76, 0.90, 0.56), grassTile.mul(1.52), 0.45));
+      col = mix(col, naturalTurf, turfMask.mul(closeFactor.mul(0.78).add(0.18)));
 
       // Mown racecourse stripe enhancement strictly along the curved 1.8 km oval
       const mowStripe = sin(rOval.mul(1.25)).mul(0.042).add(1.0);
@@ -777,6 +779,8 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     dgmMeta,
     dgmGrid,
     natureData,
+    orthoTex,
+    trackGrassTex,
     groundMesh,
     detailMesh,
     racecourseGroup,
