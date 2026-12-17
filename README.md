@@ -1,12 +1,14 @@
 # Galopprennbahn Bremen
 
-Interactive 3D study of the commentator tower and grounds at the former Galopprennbahn in Bremen (`53.0725° N, 8.8907° E`). It combines a three-floor rear-projection previsualization for the exhibition with a georeferenced WebGPU open world and a playable 9-hole infield golf course.
+Interactive 3D open-world study and exhibition previsualization of the commentator tower and grounds at the former Galopprennbahn in Bremen (`53.0725° N, 8.8907° E`). It pairs a contemplative opening tableau inspired by Steve McQueen's *Running Thunder* (2007) with a georeferenced WebGPU open world, a three-floor Muybridge rear-projection installation, a rigged third/first-person visitor, and a playable 9-hole infield golf course.
 
 Live site: <https://parsaa74.github.io/Documentation-for-Truth-gets-Stranger-through-Fiction/>
 
-Companion studies in this repository:
-- `./map-sketches/`: 1860, 1924, and 2025 map overlays.
-- `./topology/`: 3D time-stack topology viewer. Protected 1951 to 2019 historical aerials are gitignored and omitted from `dist/`.
+Companion studies & documentation:
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — Runtime architecture, module map, coordinate systems, state machine, and debug telemetry API.
+- [`docs/ASSET_PIPELINE.md`](./docs/ASSET_PIPELINE.md) — Blender character & sleeping horse asset pipelines, geodata scripts, and verification checklist.
+- `./map-sketches/` — 1860, 1924, and 2025 map overlays.
+- `./topology/` — 3D time-stack topology viewer. Protected 1951 to 2019 historical aerials are gitignored and omitted from `dist/`.
 
 ## Running locally
 
@@ -17,34 +19,50 @@ npm run build    # static production bundle in dist/
 npm run preview  # serve dist/ locally
 ```
 
-To refresh the Bremen open geodata (1 m LiDAR DGM1, 2025 DOP10 orthophoto, DOM1 canopy, and OSM features) or regenerate the botanical tree models and PBR ground textures:
+To refresh Bremen open geodata (1 m LiDAR DGM1, 2025 DOP10 orthophoto, DOM1 canopy, OSM features), regenerate botanical GLBs, or rebuild the character's knit beanie and SV Werder Bremen scarf in Blender:
 
 ```bash
 npm run data:bremen
 python3 scripts/generate_world_assets.py
+blender --background assets/models/character/visitor.blend --python scripts/add_beanie_and_werder_scarf.py
 ```
 
 ## What is in the scene
 
-The site covers `8.885 to 8.902° E` and `53.069 to 53.078° N` on top of Bremen's 1 m LiDAR DGM1 grid (`4,000,000` points streamed into `assets/geodata/dgm1-terrain.bin`, with the tower base at `5.190 m` DHHN2016) and the 2025 DOP10 orthophoto (`3200x2808`). Beyond the 1.14 km site boundary, a lowland skirt blends the ground into the horizon.
-
-The commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings within 250 m come from Bremen's March 2026 LoD2 CityGML dataset, with 630 distant Vahr buildings from OpenStreetMap. On-site photographs ground the tower facade, the straight lower side stair, the operable rear doors and interior rooms, the 1907 arched wooden grandstand with its rear glass canopy, the ATLANTIC Hotel terrace pergola and parallax-mapped glazing, the twin-octagon Tote pavilion, and the Ludwig-Roselius-Allee streetlamps.
-
-Three projection floors run Eadweard Muybridge's 1887 galloping horse sequence (public domain) through rear-projection diffusion film modeled on a provisional Acer H6517ST profile (`3000 ANSI lm`, `1920x1080`, `0.50:1` throw). When nobody moves, the frames hold still. Walking releases the timelines; sprinting accelerates and desynchronizes the three floors. Fifteen white stationary GLB horses (`assets/models/Untitled.glb`) stand inside the curved 1.8 km turf oval.
-
-Nature and lighting respond to either the exhibition timeline (every minute from 18 to 24 September 2026, defaulting to 20:00 CEST on 18 September with a six-hourly ECMWF EC46 outlook) or live Bremen weather from Open-Meteo (DWD ICON-D2, with DWD Bright Sky as fallback). Twelve carved OSM ponds, 372 trees across three botanical GLB species (oak/linden, silver birch, and pond willow), 232 hawthorn scrub bushes, and over 110,000 curved 3D grass clusters (~1 million blades) react to wind, rain, and wetness. A 128x128 GPU wake field bends grass around walking footsteps and rolling golf balls, then lets the blades spring back over a few seconds.
-
-Rendering runs on Three.js `0.187.0` `WebGPURenderer` (falling back to WebGL2 automatically) with TSL shaders, Cascaded Shadow Maps, GTAO, selective bloom, Rapier3D WASM physics, and opt-in procedural WebAudio. You can also drop a `.spz`, `.ply`, `.ksplat`, or `.splat` Gaussian splat capture onto the viewport to composite real photogrammetry with the live projection windows (see `scripts/splat_pipeline/` for frame extraction and training scripts).
+- **Opening Tableau**: Opens on a calm, gently breathing glossy-black thoroughbred (`assets/models/sleeping-horse.glb`) resting in the open sunlit infield meadow grass, paired with a bold keyboard- and mouse-navigable left menu (`Start`, `Options`, `Exit`).
+- **Playable Character**: Rigged Blender visitor (`assets/models/character/visitor.glb`) wearing a ribbed knit Bremen beanie and an SV Werder Bremen fan scarf (Fanschal), featuring speed-locked locomotion (`Idle`/`Walk`/`Run`/`Jump`), automatic & manual anatomical gestures (`CheckWatch`, `LookAround`), third/first-person camera switching, and a volumetric night flashlight.
+- **Georeferenced Bremen Site**: Covers `8.885 to 8.902° E` and `53.069 to 53.078° N` on Bremen's 1 m LiDAR DGM1 elevation grid (`assets/geodata/dgm1-terrain.bin`, tower base at `5.190 m` DHHN2016) and 2025 DOP10 orthophoto (`3200x2808`), surrounded by a seamless lowland horizon skirt.
+- **Architecture & Landmarks**: Commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings from Bremen's March 2026 LoD2 CityGML dataset, 630 outer Vahr OSM buildings, walkable exterior/spiral stairs and operable rear doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, twin-octagon Tote pavilion, rebuilt Bremen roads/red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Bus 25, Führring, and stables.
+- **Rear-Projection Installation**: Three projection floors run Eadweard Muybridge's 1887 galloping horse sequence (public domain) through rear-projection diffusion film modeled on a provisional Acer H6517ST profile (`3000 ANSI lm`, `1920x1080`, `0.50:1` throw). Motion on the grounds drives and desynchronizes the three floor timelines; 15 white stationary GLB horses (`assets/models/Untitled.glb`) stand inside the 1.8 km turf oval.
+- **Live Weather, Nature & Physics**: Exhibition timeline (18–24 Sep 2026, ECMWF EC46 outlook) or live Bremen weather via Open-Meteo (DWD ICON-D2 / Bright Sky fallback), 12 carved OSM ponds, 372 botanical GLB trees, 232 scrub bushes, and RVT-matched 3D grass clusters with a 128×128 GPU wake field responding to footsteps, the sleeping horse, and rolling golf balls.
+- **Rendering & 3DGS**: Three.js `0.187.0` `WebGPURenderer` (automatic WebGL2 fallback), quality tiers (`Balanced`, `High`, `Ultra`), Rapier3D WASM physics, opt-in procedural WebAudio, lower-right georeferenced minimap, and drag-and-drop `.spz`/`.ply`/`.ksplat`/`.splat` Gaussian splat loading.
 
 ## Controls
 
-Five camera modes sit in the top-right bar:
+### Opening & Pause Menu
+- `↑` / `↓` or `W` / `S` (`Home` / `End`): Navigate `Start` / `Resume`, `Options`, `Exit`
+- `Enter` / `Space`: Activate selected menu item
+- `Esc`: Open/close pause menu or dismiss `Options`
 
-- Audience, Inside, and Context: drag to orbit, scroll or pinch to zoom. Pointer movement simulates motion on the track for the projection trigger.
-- Walk: click the canvas to capture the mouse (`Esc` releases it). Use `W/A/S/D` to walk, `Shift` to sprint (up to `12.5 m/s` on open ground, capped on stairs), `Space` to jump, and `E` to open or close rear tower doors. Both the side stair and rear spiral stair are walkable.
-- Golf: play a 9-hole Par 34 course or the covered driving range laid out across the 30-hectare infield. Use `A/D` or drag the scene to aim, `Q/E` to switch across 11 clubs (`DR` through `SW` plus `PT`), `Z/X` to shape draws or fades, `Tab` for the overhead scout view, and `Space` (or the Swing button) for the 3-click swing meter. Ball flight models dimpled drag, Magnus spin, live Bremen wind shear, wet Stimpmeter green slopes, sand bunkers, tree impacts, and pond hazards.
+### Exploration (`pov`)
+- `W/A/S/D` or Arrow keys: Move (`Shift` to sprint, `Space` to jump)
+- Click-drag (or double-click / right-click for Pointer Lock): Look / orbit camera
+- `V`: Toggle Third-Person / First-Person camera
+- `F`: Toggle handheld volumetric night flashlight
+- `H`: Trigger idle gesture (`CheckWatch` / `LookAround`)
+- `E`: Open or close rear commentator tower doors when nearby
+- `N`: Quick toggle between Bremen afternoon daylight and night
+- `M`: Cycle minimap zoom
+- `G`: Switch between Exploration and 9-Hole Golf
 
-Use the bottom bar to switch between the September 2026 exhibition timeline and live Bremen weather, or open `World & 3DGS` for manual weather presets, render quality tiers (`Balanced`, `High`, `Ultra`), alignment grids, and 3DGS transform sliders.
+### 9-Hole Infield Golf (`golf`)
+- `A` / `D` or drag scene: Aim shot
+- `Q` / `E`: Switch across 11 clubs (`DR` through `SW` plus `PT`)
+- `Z` / `X`: Shape draw or fade
+- `Tab`: Toggle overhead scout view
+- `Space` (or Swing button): 3-click swing meter
+
+Use `Options` (from the opening or pause menu) to switch views (`Explore grounds`, `9-Hole golf & range`, `Inside commentator tower`, `Aerial overview`), toggle ambient audio, scrub the September 2026 exhibition timeline or live Bremen weather, change render quality tiers, or load a custom 3DGS capture.
 
 ## Site data and credits
 

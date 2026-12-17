@@ -1,0 +1,67 @@
+# Asset & Geodata Pipeline Guide
+
+How to regenerate, modify, and verify 3D models, textures, and geodata assets in this repository.
+
+---
+
+## 1. Playable Character (`assets/models/character/visitor.glb`)
+
+- **Source file (gitignored, local)**: `assets/models/character/visitor.blend`
+- **Runtime bundle**: `assets/models/character/visitor.glb` (embedded WebP textures, skinned armature `Visitor_Rig`, 7 NLA clips: `Idle`, `Walk`, `Run`, `Jump`, `FlashlightArm`, `CheckWatch`, `LookAround`).
+- **Beanie & SV Werder Bremen Scarf generator**: `scripts/add_beanie_and_werder_scarf.py`
+
+### Regenerating or editing the Beanie & Werder Bremen Scarf
+
+The script is idempotent: it removes any previous `Visitor_Beanie` and `Visitor_WerderScarf` objects/materials/images, restores original hair coordinates from a stored custom property (`orig_hair_verts`) before tucking crown hair beneath the beanie, generates procedural knit albedo & tangent-space normal maps, weights both meshes to `Visitor_Rig`, saves `visitor.blend`, exports `visitor.glb`, and renders 4 EEVEE verification angles (`front_upper`, `back_third`, `side_left`, `closeup_head`).
+
+```bash
+BEANIE_VERIFY_DIR=/tmp/visitor_beanie_verify \
+  blender --background assets/models/character/visitor.blend \
+  --python scripts/add_beanie_and_werder_scarf.py
+```
+
+#### Key design & rigging details to preserve
+- **Rest-pose coordinate frame in Blender**: Character faces `-Y`, `+Z` up, `+X` character-left, `-X` character-right.
+- **Hair tuck**: Vertices of `Visitor_Body.short02` above the tilted beanie brim plane (`z_brim = 1.668 - 0.16 * (y + 0.06)`) are smoothly compressed toward the skull core so hair never pokes through while sideburns and nape hair stay visible.
+- **Beanie (`Visitor_Beanie`)**: 144 circumferential segments (4 verts per rib across 36 ribs to avoid Nyquist aliasing), weighted `1.0` to bone `head`.
+- **Werder Bremen Scarf (`Visitor_WerderScarf`)**: Single continuous Catmull-Rom plush ribbon with front-right chest drape (`u = 0..0.25`), vertical neck collar wrap (`u = 0.25..0.75`), and over-the-left-shoulder back drape (`u = 0.75..1.0`) so the green-and-white stripes, upright Werder `W` Raute crests, `WERDER`/`BREMEN` woven bands, and 24 green/white yarn fringes are clearly visible from both third-person rear and front cameras. Multi-bone weighted across `neck_01`, `spine_03`, `spine_02`, and subtle `clavicle_l/r`.
+- **Blender 5.3 headless texture packing note**: When creating procedural images via `img.pixels.foreach_set(...)`, save to a temporary PNG and reload via `bpy.data.images.load(...)` before calling `img.pack()` so EEVEE and the glTF 2.0 exporter always embed the generated pixels cleanly.
+- **glTF export flags**: Always export with `export_animation_mode="NLA_TRACKS"`, `export_skins=True`, `export_image_format="WEBP"` (`quality=85`), and `export_apply=False` so all 7 clips remain intact for `src/world/character.js`.
+
+---
+
+## 2. Sleeping Horse Opening Asset (`assets/models/sleeping-horse.glb`)
+
+- **Source file (gitignored, local)**: `assets/models/sleeping-horse.blend`
+- **Runtime bundle**: `assets/models/sleeping-horse.glb` (~4.9 MB, WebP textures).
+- **Runtime loader**: `src/world/sleepingHorse.js`
+
+### Structure & Conventions
+- Exported as non-skinned static meshes (`SleepingHorse_Body_Mesh`, `SleepingHorse_Eyes_Mesh`, `SleepingHorse_Hair_Mesh`) in calm lateral recumbency resting on the left side with closed eyelids and velvety obsidian-black thoroughbred PBR coat (`roughness: 0.42` in `sleepingHorse.js`).
+- **Baked Morph Targets (Shape Keys)** driven at 60 FPS in `sleepingHorse.js`:
+  - `BreathInhale` — ~7.4 s asymmetric REM sleep ribcage expansion & settle cycle.
+  - `EarFlick` — Occasional calm sleeping ear micro-twitch every 10–16 s.
+  - `TailRelax` — Wind-coupled tail and mane whisper modulated by live `weatherState.windSpeedKmh`.
+- **Orientation**: In Three.js Y-up local space, `+X` points toward the horse's head, `-X` toward the tail, `+Z` toward the belly/folded legs (opening camera side), and `-Z` toward the dorsal mane.
+
+---
+
+## 3. Bremen Geodata, Architecture & Botanical Assets
+
+| Script | Purpose | Output |
+| --- | --- | --- |
+| `scripts/fetch_bremen_world_data.py` (`npm run data:bremen`) | Downloads Bremen 1 m LiDAR DGM1, 2025 DOP10 orthophoto, DOM1 canopy, and OSM nature/roads/ponds. | `assets/geodata/dgm1-terrain.{bin,json}`, `site-orthophoto-2025-hd.jpg`, `site-surface-mask.png`, `site-nature.json` |
+| `scripts/fetch_weather_outlook.py` (`npm run data:weather`) | Refreshes the Sep 18–24 2026 ECMWF EC46 exhibition weather table. | `assets/data/weather-outlook.json` |
+| `scripts/generate_world_assets.py` | Generates procedural botanical GLB tree species (oak/linden, silver birch, pond willow) and tileable PBR ground textures. | `assets/models/trees/*.glb`, `assets/textures/*` |
+| `scripts/citygml_to_glb.py`, `scripts/extract_citygml_context.py` | Converts official Bremen March 2026 LoD2 CityGML building shells into georeferenced GLBs. | `assets/models/commentator-tower*-lod2.glb` |
+| `scripts/splat_pipeline/` | Video frame extraction and 3D Gaussian Splat training scripts for photogrammetry captures. | Custom `.spz` / `.ply` / `.ksplat` / `.splat` files dropped into the viewport |
+
+---
+
+## 4. Verification Checklist After Asset Changes
+
+1. Run `npm run build` and verify updated `.glb` timestamps in `dist/assets/models/` (confirm no `.blend` files are copied to `dist/`).
+2. Start `npm run preview` (`http://localhost:4173/`) and inspect in Chromium:
+   - **Opening screen**: Calm sleeping horse centered right of the menu, zero overlap with menu buttons, `characterVisible === false`, zero console errors.
+   - **Keyboard menu**: `ArrowDown`/`ArrowUp` wrap cleanly across `Start`/`Options`/`Exit`; `Enter` opens Options and moves focus inside; `Esc` closes Options and restores focus; `Enter` on `Start` transitions smoothly into gameplay.
+   - **Gameplay & character**: Inspect rear 3rd-person view, front 3/4 view during `CheckWatch` (`H`), walking/running (`WASD` + `Shift`), and night mist flashlight (`N`, `F`) for clean skinning, material roughness, and zero mesh clipping.

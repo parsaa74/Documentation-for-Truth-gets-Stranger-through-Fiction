@@ -1,0 +1,112 @@
+# Architecture & Maintainability Guide
+
+Technical reference for the Galopprennbahn Bremen interactive 3D open-world and exhibition previsualization (`src/`). Keep this document updated whenever adding systems, states, keybindings, or asset pipelines.
+
+---
+
+## 1. High-Level Runtime Flow
+
+`index.html` mounts a full-viewport `<canvas id="scene">` and loads `src/main.js` as the sole ES module entry point. During `bootstrap()`, systems initialize in dependency order:
+
+1. **Renderer** (`src/engine/renderer.js`) — Three.js `0.187.0` `WebGPURenderer` with automatic WebGL2 fallback, quality tiers (`balanced` / `high` / `ultra`), ACES filmic tone mapping, and shadow maps.
+2. **Weather & Sky** (`src/data/weather.js`, `src/world/atmosphere.js`) — Exhibition timeline (18–24 Sep 2026) or live Bremen DWD ICON-D2 / Bright Sky weather, driving sun elevation, stars, clouds, fog, rain, and wind vectors.
+3. **Terrain** (`src/world/terrain.js`) — 1 m LiDAR DGM1 elevation raster (`assets/geodata/dgm1-terrain.bin`), 2025 DOP10 orthophoto, surface mask, and lowland horizon skirt. Exposes `sampleTerrainHeight(x, z)`.
+4. **Roads & Places** (`src/world/roadsAndPlaces.js`) — Rebuilt Bremen roads, red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Bus 25, Führring, and stables.
+5. **Nature** (`src/world/nature.js`) — 372 instanced botanical GLB trees, 232 scrub bushes, 12 carved OSM ponds, ambient birds, and GPU-animated RVT-matched 3D grass with a 128×128 wake field reactive to player footsteps, the sleeping horse, and rolling golf balls.
+6. **Architecture & Projection** (`src/world/architecture.js`, `src/world/projection.js`) — March 2026 LoD2 CityGML commentator tower (`DEHB01ALp0000SXw`), 51 context buildings, 630 distant Vahr OSM footprints, operable rear tower doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, Tote pavilion, 15 white track horses, and 3-floor Muybridge rear-projection system.
+7. **Gaussian Splats** (`src/world/splats.js`) — Optional drag-and-drop `.spz` / `.ply` / `.ksplat` / `.splat` photogrammetry overlay.
+8. **Playable Character & Sleeping Horse** (`src/world/character.js`, `src/world/sleepingHorse.js`) — Rigged Blender visitor (`visitor.glb`) with procedural gait/gestures/flashlight, plus the calm sleeping thoroughbred (`sleeping-horse.glb`) in the infield meadow.
+9. **Physics, Audio, Golf & Minimap** (`src/physics/worldPhysics.js`, `src/audio/soundscape.js`, `src/golf/golfGame.js`, `src/ui/minimap.js`) — Rapier3D WASM kinematic character controller, opt-in WebAudio wind/footstep synthesizer, 9-hole Par 34 golf & driving range, and lower-right georeferenced minimap.
+
+---
+
+## 2. Source Module Inventory
+
+| Path | Responsibility |
+| --- | --- |
+| `src/main.js` | Bootstrap orchestration, app state machine, camera choreography, keyboard/mouse routing, HUD wiring, and `window.__galoppWorld` telemetry handle. |
+| `src/config/site.js` | Geographic projection (`geoToWorld`, `worldToGeo`), tower/track transforms (`towerLocalToWorld`, `TOWER_POSITION`, `TOWER_ROTATION`), `OVAL_SPEC`, and camera presets. |
+| `src/engine/renderer.js` | `WebGPURenderer` setup, WebGL2 fallback, DPR/shadow scaling across quality tiers (`balanced`, `high`, `ultra`). |
+| `src/data/weather.js` | Exhibition minute scrubber (Sep 18–24 2026 ECMWF EC46 outlook), live Bremen weather fetch (Open-Meteo / Bright Sky), manual weather presets, and solar math. |
+| `src/world/atmosphere.js` | Sky dome, directional sun/moon lighting, night starfield, dynamic fog/mist, and rain particles. |
+| `src/world/terrain.js` | DGM1 binary elevation loader, bilinear `sampleTerrainHeight(x, z)`, DOP10 orthophoto + detail PBR blending, and outer horizon skirt. |
+| `src/world/roadsAndPlaces.js` | OSM road/path rebuilding, cycleways, streetlamps, signage, stables, and Bus 25. |
+| `src/world/nature.js` | Trees, scrub, carved ponds, animated 3D grass clusters, GPU footstep/ball wake simulation, and birds. |
+| `src/world/architecture.js` | Commentator tower interior/stairs/operable doors, 1907 grandstand, ATLANTIC Hotel, Tote pavilion, track rails, and white oval horses. |
+| `src/world/projection.js` | Three-floor Muybridge galloping horse rear-projection shaders driven by player/pointer motion (`window.trackMotion`). |
+| `src/world/splats.js` | Runtime drag-and-drop 3D Gaussian Splat loader and transform controls. |
+| `src/world/character.js` | Loads `assets/models/character/visitor.glb`, runs locomotion/gesture `AnimationMixer`, procedural spine/head/hand layering, 3rd/1st-person chase camera, and volumetric night flashlight. |
+| `src/world/sleepingHorse.js` | Loads `assets/models/sleeping-horse.glb`, conforms to DGM1 slope, drives REM breathing / ear twitch / tail sway morph targets, and provides the opening camera frame. |
+| `src/physics/worldPhysics.js` | Rapier3D WASM world, trimesh/heightfield terrain & stairs colliders, kinematic player capsule with 4.5 cm ground-hysteresis floor snap, and rear door proximity detection. |
+| `src/golf/courseData.js` | 9-hole Par 34 layout (tees, pins, par, hazards, driving range) across the 30 ha infield. |
+| `src/golf/ballPhysics.js` | Dimpled aerodynamic drag, Magnus spin, wind shear, turf/green rolling physics, bunker damping, and water hazard checks. |
+| `src/golf/courseVisuals.js` | Tee markers, fairways, greens, flags, aiming arc, and ball trail rendering. |
+| `src/golf/golfGame.js` | Golf state machine, 11-club bag, 3-click swing meter, scout camera, and scorecard tracking. |
+| `src/audio/soundscape.js` | Procedural WebAudio wind-through-grass ambience and surface-aware footsteps (turf, sand, gravel, asphalt, wood, metal). |
+| `src/ui/minimap.js` | Lower-right live DOP10 orthophoto minimap with player heading cone, zoom toggle (`M`), and Bremen landmark labels. |
+| `src/styles.css` | Styling for the fade-in curtain, keyboard-navigable left menu, options sheet, exit screen, minimap, and golf HUD. |
+
+---
+
+## 3. Coordinate Systems & Spatial Anchors
+
+All world coordinates use a right-handed **Y-up** metric system (`1 unit = 1 meter`) centered on `SITE_BOUNDS` (`8.885–8.902° E`, `53.069–53.078° N`):
+
+- `+X` = East, `-X` = West, `+Z` = South, `-Z` = North, `+Y` = Elevation relative to site datum (tower base = `5.190 m` DHHN2016).
+- **`towerLocalToWorld(lx, ly, lz)`** (`src/config/site.js`) transforms coordinates relative to the commentator tower origin (`TOWER_POSITION`, rotated by `TOWER_ROTATION = -21.95°`).
+  - `lz = -24 m` to `-48 m`: Main turf straightaway (`TRACK_NEAR_Z` to `TRACK_FAR_Z`).
+  - `lz < -48 m`: Open grassy infield meadow (golf course & sleeping horse tableau).
+  - Player spawn: `towerLocalToWorld(14.0, 0, -36.0)` facing the 1907 Grandstand & Commentator Tower.
+  - Sleeping horse anchor: `towerLocalToWorld(32.0, 0, -74.0)` in open sunlit infield meadow (91 m from nearest pond, clear of track rails).
+
+---
+
+## 4. Application State Machine & Navigation
+
+`src/main.js` manages four top-level states reflected on `document.body` (`state-title`, `state-playing`, `state-paused`, `state-exited`):
+
+- **`title`**: Fixed low-angle 38° FOV camera framing the calm breathing black horse in the right-center meadow (homage to Steve McQueen's *Running Thunder*, 2007). The human character is completely hidden (`character.update(..., isTitleScreen = true)`). The left menu (`Start`, `Options`, `Exit`) supports full keyboard navigation (`ArrowUp`/`ArrowDown`, `W`/`S`, `Home`/`End`, `Enter`/`Space`, `Esc`).
+- **`playing`**: Smooth 1.25 s camera glide from the opening frame into third-person exploration (`view = 'pov'`). Only the lower-right minimap stays visible. Pressing `Esc` transitions to `paused`.
+- **`paused`**: Freezes player physics while keeping wind, birds, sleeping horse breathing, and character idle breathing alive; reveals the left menu with `Resume` / `Options` / `Exit`.
+- **`exited`**: Quiet dark overlay returning to `title` via `Enter`/`Space`/`Esc` or button click.
+
+### Views (`currentView`)
+
+- `pov` — Walkable third-person or first-person (`V` toggles) exploration with Rapier physics.
+- `golf` — 9-hole Par 34 course or driving range (`G` toggles).
+- `projector` — Orbit view inside the three-floor commentator tower.
+- `aerial` — High overview orbit across the full 1.8 km racecourse oval.
+
+URL query overrides: `?view=pov|golf|projector|aerial` skips the title screen directly into gameplay; `?tier=balanced|high|ultra` overrides the initial quality tier.
+
+---
+
+## 5. Character Animation & Physics Notes
+
+`src/world/character.js` drives `assets/models/character/visitor.glb`:
+
+- **Clip blending**: `Idle`, `Walk`, `Run`, `Jump` (speed-locked playback rates prevent foot skating), plus one-shot idle gestures `CheckWatch` and `LookAround` (triggered automatically while peacefully standing still or manually via `H`).
+- **Ground hysteresis**: `src/physics/worldPhysics.js` applies a `4.5 cm` floor tolerance above `sampleTerrainHeight`, and `character.js` requires `0.10 s` airborne before firing `Jump`, eliminating false mid-air flickers on DGM1 triangle seams.
+- **Flashlight**: Pressing `F` smoothly blends right-arm bones toward exact Blender-extracted quaternions from the `FlashlightArm` clip and activates a spotlight + volumetric fog cone.
+- **Wearables**: `Visitor_Beanie` (100% `head` bone) and `Visitor_WerderScarf` (multi-bone blend across `neck_01`, `spine_03`, `spine_02`, `clavicle_l/r`) are skinned directly inside `visitor.glb` with matte knit wool PBR overrides (`roughness: 0.91`, `metalness: 0`).
+
+---
+
+## 6. Debug & Automation Handle (`window.__galoppWorld`)
+
+Exposed in `src/main.js` for scripted inspection and Chromium visual verification:
+
+- Navigation & states: `start()`, `setAppState(state)`, `setView(view, instant)`
+- Camera & character: `setCameraMode('third'|'first')`, `teleportPlayer(wx, wz, yaw)`, `setFlashlight(bool)`, `toggleFlashlight()`, `triggerGesture('CheckWatch'|'LookAround')`
+- Time & weather: `jumpToMinute(min)`, `setExhibitionMinute(min)`, `setMode('exhibition'|'live')`, `setWeatherPreset(preset)`
+- Telemetry: `getTelemetry()` returns renderer backend, Rapier/DGM/model load flags, `characterVisible`, `sleepingHorseLoaded`, `selectedMenuItem`, `optionsOpen`, `activeGesture`, `grounded`, `appState`, `view`, entity counts, and camera/player world coordinates.
+
+---
+
+## 7. Build & Deployment Invariants
+
+`vite.config.js` bundles `src/` into `dist/bundle/` with manual chunks for `three-webgpu` and `rapier-physics`, then runs `copyStaticSubsitesPlugin()` on `closeBundle`:
+
+- Copies `assets/` into `dist/assets/` while **excluding `*.blend` and `*.blend1`** source files (also gitignored in `.gitignore`).
+- Copies `vendor/`, `map-sketches/`, and `topology/` while **excluding protected 1951–2019 historical aerials** (`PROTECTED_TOPOLOGY_FILES`).
+- Writes `dist/.nojekyll` for GitHub Pages static deployment.

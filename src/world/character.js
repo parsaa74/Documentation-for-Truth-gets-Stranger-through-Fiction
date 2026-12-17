@@ -300,6 +300,12 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
             m.roughness = 0.82;
             m.metalness = 0.0;
             if (m.normalScale) m.normalScale.set(1.1, 1.1);
+          } else if (n.includes('beanie') || n.includes('scarf')) {
+            // Soft matte knitted wool (ribbed Bremen beanie & SV Werder Bremen Fanschal)
+            m.roughness = 0.91;
+            m.metalness = 0.0;
+            m.envMapIntensity = 0.45;
+            if (m.normalScale) m.normalScale.set(0.85, 0.85);
           }
           m.needsUpdate = true;
         }
@@ -563,7 +569,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null) {
    */
   function update(delta, physicsStep, physicsState, camera = null, isTitleScreen = false, weatherState = null) {
     if (isTitleScreen) {
-      root.visible = true;
+      // Hide human figure completely on opening & exit screens (Running Thunder sleeping-horse tableau!)
+      root.visible = false;
       actions.get('Idle')?.setEffectiveWeight(1);
       actions.get('Walk')?.setEffectiveWeight(0);
       actions.get('Run')?.setEffectiveWeight(0);

@@ -20,17 +20,20 @@
       </div>
     </div>
 
-    <!-- Clean left-side opening / pause menu: Start, Options, Exit -->
+    <!-- Clean left-side opening / pause menu: Start, Options, Exit (keyboard & mouse) -->
     <nav class="title-menu" id="titleMenu" aria-label="Main menu">
       <div class="title-identity">
         <h1>Galopprennbahn</h1>
         <p class="title-sub">Bremen · 53.07° N, 8.89° E</p>
       </div>
-      <div class="title-actions">
-        <button class="menu-item primary" id="btnStart" type="button">Start</button>
-        <button class="menu-item" id="btnOptions" type="button">Options</button>
-        <button class="menu-item" id="btnExit" type="button">Exit</button>
+      <div class="title-actions" role="menu">
+        <button class="menu-item primary is-selected" id="btnStart" type="button" role="menuitem">Start</button>
+        <button class="menu-item" id="btnOptions" type="button" role="menuitem">Options</button>
+        <button class="menu-item" id="btnExit" type="button" role="menuitem">Exit</button>
       </div>
+      <p class="menu-key-hint" aria-hidden="true">
+        <kbd>↑</kbd><kbd>↓</kbd> Navigate <span class="hint-sep">·</span> <kbd>Enter</kbd> Select
+      </p>
     </nav>
 
     <!-- Clean Options Sheet (hidden unless opened) -->

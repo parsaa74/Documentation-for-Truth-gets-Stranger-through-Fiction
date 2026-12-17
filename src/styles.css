@@ -122,19 +122,19 @@ body.state-playing #scene:active {
 }
 
 /* =========================================================================
-   Minimal Left-Side Opening & Pause Menu (Start / Options / Exit)
+   Bold Left-Side Opening & Pause Menu (Start / Options / Exit — Keyboard Ready)
    ========================================================================= */
 .title-menu {
   position: absolute;
   inset: 0 auto 0 0;
   z-index: 18;
-  width: min(420px, 78vw);
-  padding: clamp(44px, 9vh, 96px) clamp(36px, 5.5vw, 76px);
+  width: min(560px, 86vw);
+  padding: clamp(40px, 8vh, 88px) clamp(32px, 4.8vw, 68px);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 44px;
-  background: linear-gradient(90deg, rgba(6, 10, 8, 0.72) 0%, rgba(6, 10, 8, 0.34) 68%, rgba(6, 10, 8, 0) 100%);
+  gap: 32px;
+  background: linear-gradient(90deg, rgba(6, 10, 8, 0.62) 0%, rgba(6, 10, 8, 0.34) 38%, rgba(6, 10, 8, 0.10) 70%, rgba(6, 10, 8, 0) 100%);
   opacity: 0;
   transform: translateX(-14px);
   pointer-events: none;
@@ -150,73 +150,143 @@ body.state-paused .title-menu {
 
 .title-identity h1 {
   margin: 0;
-  font-size: clamp(28px, 3.4vw, 44px);
+  font-size: clamp(32px, 3.6vw, 48px);
   font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.08;
+  letter-spacing: -0.022em;
+  line-height: 1.06;
   color: var(--ink);
-  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 2px 26px rgba(0, 0, 0, 0.5);
 }
 
 .title-sub {
   margin: 10px 0 0;
-  font-size: 13px;
-  color: rgba(242, 239, 231, 0.72);
+  font-size: 13.5px;
+  color: rgba(242, 239, 231, 0.76);
   font-variant-numeric: tabular-nums;
 }
 
 .title-actions {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
+  align-items: stretch;
+  gap: 14px;
+  width: min(312px, 100%);
 }
 
 .menu-item {
   position: relative;
-  border: 0;
-  background: transparent;
-  padding: 6px 0 6px 18px;
-  font-size: 20px;
-  font-weight: 400;
-  color: rgba(242, 239, 231, 0.74);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid rgba(242, 239, 231, 0.18);
+  border-radius: 3px;
+  background: rgba(8, 12, 10, 0.38);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 16px 24px 16px 30px;
+  font-size: clamp(23px, 2.15vw, 31px);
+  font-weight: 500;
+  color: rgba(242, 239, 231, 0.80);
   cursor: pointer;
   text-align: left;
-  letter-spacing: -0.005em;
-  transition: color 0.18s ease, transform 0.18s ease;
+  letter-spacing: -0.012em;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.45);
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s ease;
 }
 
 .menu-item::before {
   content: "";
   position: absolute;
-  left: 0;
+  left: 11px;
   top: 50%;
-  width: 8px;
-  height: 1.5px;
+  width: 3px;
+  height: 52%;
+  border-radius: 2px;
   background: var(--lamp);
   opacity: 0;
-  transform: translateY(-50%) scaleX(0.4);
-  transform-origin: left;
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: translateY(-50%) scaleY(0.35);
+  transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.menu-item::after {
+  content: "↵";
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--lamp);
+  opacity: 0;
+  transform: translateX(-6px);
+  transition: opacity 0.18s ease, transform 0.2s ease;
 }
 
 .menu-item.primary {
   color: var(--ink);
-  font-weight: 500;
 }
 
+.menu-item.is-selected,
 .menu-item:hover,
 .menu-item:focus-visible {
-  color: var(--lamp);
-  transform: translateX(4px);
+  color: #fffdf7;
+  background: rgba(13, 19, 15, 0.72);
+  border-color: rgba(217, 190, 120, 0.68);
+  transform: translateX(8px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38), inset 0 0 0 1px rgba(217, 190, 120, 0.16);
   outline: none;
 }
 
+.menu-item.is-selected::before,
 .menu-item:hover::before,
-.menu-item:focus-visible::before,
-.menu-item.primary::before {
+.menu-item:focus-visible::before {
   opacity: 1;
-  transform: translateY(-50%) scaleX(1);
+  transform: translateY(-50%) scaleY(1);
+}
+
+.menu-item.is-selected::after,
+.menu-item:hover::after,
+.menu-item:focus-visible::after {
+  opacity: 0.92;
+  transform: translateX(0);
+}
+
+.menu-key-hint {
+  margin: -10px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(242, 239, 231, 0.60);
+  letter-spacing: 0.02em;
+}
+
+.menu-key-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 21px;
+  padding: 0 6px;
+  border: 1px solid rgba(242, 239, 231, 0.26);
+  border-radius: 3px;
+  background: rgba(8, 12, 10, 0.45);
+  color: rgba(242, 239, 231, 0.88);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.menu-key-hint .hint-sep {
+  opacity: 0.45;
+  margin: 0 2px;
+}
+
+.options-sheet :is(button, select, input, a):focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
 }
 
 /* =========================================================================
@@ -225,7 +295,7 @@ body.state-paused .title-menu {
 .options-sheet {
   position: absolute;
   top: 50%;
-  left: min(440px, calc(100vw - 390px));
+  left: min(472px, calc(100vw - 380px));
   transform: translateY(-50%) translateX(-10px);
   z-index: 24;
   width: min(360px, calc(100vw - 40px));
@@ -239,7 +309,7 @@ body.state-paused .title-menu {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.24s ease, transform 0.24s ease, visibility 0.24s ease;
+  transition: opacity 0.24s ease, transform 0.24s ease, visibility 0s linear 0.24s;
 }
 
 .options-sheet.open {
@@ -247,6 +317,7 @@ body.state-paused .title-menu {
   visibility: visible;
   pointer-events: auto;
   transform: translateY(-50%) translateX(0);
+  transition: opacity 0.24s ease, transform 0.24s ease, visibility 0s linear 0s;
 }
 
 .options-head {
@@ -468,7 +539,8 @@ body.state-exited .exit-screen {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 12px;
+  min-width: 290px;
 }
 
 .exit-title {

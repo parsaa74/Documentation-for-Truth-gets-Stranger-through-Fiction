@@ -16,6 +16,7 @@ import { createArchitectureSystem } from './world/architecture.js';
 import { createProjectionSystem } from './world/projection.js';
 import { createSplatSystem } from './world/splats.js';
 import { createCharacterSystem } from './world/character.js';
+import { createSleepingHorseSystem } from './world/sleepingHorse.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createGolfGame, formatScoreToPar } from './golf/golfGame.js';
@@ -160,6 +161,9 @@ async function bootstrap() {
   // 9. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`) + Volumetric Night Flashlight
   const character = createCharacterSystem(scene, terrain, engine.renderer);
 
+  // 9B. Calm Sleeping Black Thoroughbred (`sleeping-horse.glb`, Running Thunder opening tableau!)
+  const sleepingHorse = createSleepingHorseSystem(scene, terrain, engine.renderer);
+
   // 10. Rapier3D WASM Physics Engine
   if (dom.loadingText) dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
   const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors);
@@ -285,11 +289,10 @@ async function bootstrap() {
   const spawnFacingYaw = Math.atan2(spawnLook.x - spawnGround.x, spawnLook.z - spawnGround.z);
   character.setPoseAt(spawnGround.x, spawnGround.z, spawnFacingYaw, spawnY);
 
-  // Low, cinematic opening camera nestled inside the waving meadow grass right beside the character
-  const openingCamBase = towerLocalToWorld(20.5, 0, -45.5);
-  openingCamBase.y = terrain.sampleTerrainHeight(openingCamBase.x, openingCamBase.z) + 0.64;
-  const openingTargetBase = towerLocalToWorld(8.0, 0, -14.0);
-  openingTargetBase.y = terrain.sampleTerrainHeight(openingTargetBase.x, openingTargetBase.z) + 2.6;
+  // Contemplative low-angle "Running Thunder" opening camera framing the calm sleeping black horse in swaying grass
+  const openingFrame = sleepingHorse.getOpeningCameraFrame();
+  const openingCamBase = openingFrame.position;
+  const openingTargetBase = openingFrame.target;
 
   // Application states: 'title' | 'playing' | 'paused' | 'exited'
   let appState = 'title';
@@ -297,6 +300,36 @@ async function bootstrap() {
   let optionsOpen = false;
   let cameraTween = null;
   const movementKeys = new Set();
+
+  // Keyboard & pointer synchronized menu navigation (Start / Options / Exit)
+  const menuButtons = [dom.btnStart, dom.btnOptions, dom.btnExit].filter(Boolean);
+  let selectedMenuIdx = 0;
+
+  function setMenuSelection(idx, focusEl = false) {
+    if (!menuButtons.length) return;
+    selectedMenuIdx = ((idx % menuButtons.length) + menuButtons.length) % menuButtons.length;
+    menuButtons.forEach((btn, i) => {
+      const active = i === selectedMenuIdx;
+      btn.classList.toggle('is-selected', active);
+      btn.setAttribute('aria-current', active ? 'true' : 'false');
+    });
+    if (focusEl) {
+      menuButtons[selectedMenuIdx]?.focus({ preventScroll: true });
+    }
+  }
+
+  menuButtons.forEach((btn, i) => {
+    btn.addEventListener('pointerenter', () => setMenuSelection(i, false));
+    btn.addEventListener('focus', () => setMenuSelection(i, false));
+  });
+  setMenuSelection(0, false);
+
+  function getFocusableOptions() {
+    if (!dom.optionsSheet) return [];
+    return Array.from(
+      dom.optionsSheet.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href]')
+    ).filter((el) => el.offsetParent !== null);
+  }
 
   function setBodyState(next) {
     appState = next;
@@ -311,12 +344,26 @@ async function bootstrap() {
         document.exitPointerLock?.();
       }
     }
+    if (next === 'title' || next === 'paused') {
+      setMenuSelection(0, true);
+    } else if (next === 'exited') {
+      dom.btnReturnField?.focus({ preventScroll: true });
+    }
   }
 
   function setOptionsOpen(open) {
+    const wasOpen = optionsOpen;
     optionsOpen = Boolean(open);
     dom.optionsSheet?.classList.toggle('open', optionsOpen);
     dom.optionsSheet?.setAttribute('aria-hidden', String(!optionsOpen));
+    if (optionsOpen) {
+      requestAnimationFrame(() => {
+        const firstControl = getFocusableOptions()[0];
+        firstControl?.focus({ preventScroll: true });
+      });
+    } else if (wasOpen && (appState === 'title' || appState === 'paused')) {
+      setMenuSelection(1, true);
+    }
   }
 
   function requestPointerLock() {
@@ -444,7 +491,7 @@ async function bootstrap() {
         currentView = 'pov';
       }
       setBodyState('title');
-      camera.fov = 46;
+      camera.fov = 38;
       camera.updateProjectionMatrix();
     } else {
       soundscape.setEnabled(false);
@@ -680,17 +727,83 @@ async function bootstrap() {
     if (e.code === 'Escape' && !e.repeat) {
       if (optionsOpen) {
         setOptionsOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (appState === 'exited') {
+        dom.btnReturnField?.click();
+        e.preventDefault();
         return;
       }
       if (appState === 'playing') {
         setBodyState('paused');
         dom.golfHud?.classList.remove('active');
+        e.preventDefault();
         return;
       }
       if (appState === 'paused') {
         startExperience(true);
+        e.preventDefault();
         return;
       }
+    }
+
+    // Keyboard navigation for Options sheet
+    if (optionsOpen) {
+      if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+        const active = document.activeElement;
+        // Let native <select> handle up/down only when user explicitly opened it; otherwise cycle controls cleanly
+        if (active?.tagName !== 'SELECT') {
+          const items = getFocusableOptions();
+          if (items.length) {
+            const cur = items.indexOf(active);
+            const dir = e.code === 'ArrowDown' ? 1 : -1;
+            const next = cur < 0 ? 0 : (cur + dir + items.length) % items.length;
+            items[next].focus({ preventScroll: true });
+            e.preventDefault();
+          }
+        }
+      }
+      return;
+    }
+
+    // Keyboard navigation for Opening & Pause menus (ArrowUp/Down, W/S, Home/End, Enter/Space)
+    if (appState === 'title' || appState === 'paused') {
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+        setMenuSelection(selectedMenuIdx + 1, true);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+        setMenuSelection(selectedMenuIdx - 1, true);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Home') {
+        setMenuSelection(0, true);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'End') {
+        setMenuSelection(menuButtons.length - 1, true);
+        e.preventDefault();
+        return;
+      }
+      if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) {
+        e.preventDefault();
+        menuButtons[selectedMenuIdx]?.click();
+        return;
+      }
+      return;
+    }
+
+    // Keyboard navigation for quiet Exit screen
+    if (appState === 'exited') {
+      if ((e.code === 'Enter' || e.code === 'Space') && !e.repeat) {
+        e.preventDefault();
+        dom.btnReturnField?.click();
+      }
+      return;
     }
 
     if (appState !== 'playing') return;
@@ -779,13 +892,19 @@ async function bootstrap() {
     dom.openingCurtain?.classList.add('revealed');
     document.body.classList.add('world-revealed');
   } else {
-    // Cinematic opening: position low in the wind-blown grass, then slowly dissolve black curtain!
+    // Contemplative Running Thunder opening: low fixed lens beside the calm sleeping black horse in swaying grass
+    camera.fov = 38;
+    camera.updateProjectionMatrix();
     camera.position.copy(openingCamBase);
     camera.lookAt(openingTargetBase);
+    character.setVisible(false);
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         dom.openingCurtain?.classList.add('revealed');
-        setTimeout(() => document.body.classList.add('world-revealed'), 650);
+        setTimeout(() => {
+          document.body.classList.add('world-revealed');
+          if (appState === 'title') setMenuSelection(0, true);
+        }, 650);
       });
     });
   }
@@ -826,6 +945,10 @@ async function bootstrap() {
       rapierReady: physics.rapierReady,
       dgmLoaded: Boolean(terrain.dgmGrid),
       characterLoaded: character.isLoaded(),
+      characterVisible: character.root.visible,
+      sleepingHorseLoaded: sleepingHorse.isLoaded(),
+      selectedMenuItem: menuButtons[selectedMenuIdx]?.id ?? null,
+      optionsOpen,
       cameraMode: character.getCameraMode(),
       flashlightOn: character.isFlashlightOn(),
       activeGesture: character.getActiveGesture(),
@@ -861,17 +984,17 @@ async function bootstrap() {
     let mapYaw = physics.state.viewYaw;
 
     if (appState === 'title' || appState === 'exited') {
-      // Serene low-angle grass vista with gentle organic camera breathing while wind ripples the meadow
-      const driftX = reduceMotion ? 0 : Math.sin(nowSec * 0.16) * 1.15;
-      const driftY = reduceMotion ? 0 : Math.sin(nowSec * 0.28) * 0.06;
-      const driftZ = reduceMotion ? 0 : Math.cos(nowSec * 0.13) * 0.55;
+      // Quiet, near-stationary 16mm painterly framing of the calm sleeping black horse in wind-blown grass
+      const driftX = reduceMotion ? 0 : Math.sin(nowSec * 0.14) * 0.07;
+      const driftY = reduceMotion ? 0 : Math.sin(nowSec * 0.22) * 0.025;
+      const driftZ = reduceMotion ? 0 : Math.cos(nowSec * 0.11) * 0.04;
       titleCamPos.set(openingCamBase.x + driftX, openingCamBase.y + driftY, openingCamBase.z + driftZ);
-      titleCamTgt.set(openingTargetBase.x + driftX * 0.2, openingTargetBase.y, openingTargetBase.z);
+      titleCamTgt.set(openingTargetBase.x + driftX * 0.25, openingTargetBase.y, openingTargetBase.z);
       camera.position.copy(titleCamPos);
       camera.lookAt(titleCamTgt);
 
       character.update(delta, null, physics.state, camera, true, weatherState);
-      playerPos = character.root.position;
+      playerPos = sleepingHorse.worldPosition;
     } else if (cameraTween) {
       const t = Math.min(1, (now - cameraTween.start) / cameraTween.duration);
       const e = ease(t);
@@ -952,6 +1075,7 @@ async function bootstrap() {
     }
 
     architecture.updateDoors(delta);
+    sleepingHorse.update(nowSec, weatherState);
     atmosphere.update(delta, weatherState);
     nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf.getBallPhysicsState());
     soundscape.update(nowSec, weatherState, surfaceType);
