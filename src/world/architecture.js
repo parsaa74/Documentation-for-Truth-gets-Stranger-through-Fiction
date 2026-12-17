@@ -14,6 +14,7 @@ import {
   abs,
   clamp,
   float,
+  floor,
   vec2,
   vec3,
   fract,
@@ -625,26 +626,29 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         TOWER_POSITION.y + CONTEXT_UTM_ORIGIN.y - TOWER_UTM_ORIGIN.y,
         TOWER_POSITION.z - CONTEXT_UTM_ORIGIN.z + TOWER_UTM_ORIGIN.z
       );
+      const lod2WallMat = makeBremenDistrictFacadeMat('lod2_context');
       officialContext.traverse((obj) => {
         if (!obj.isMesh) return;
         obj.castShadow = true;
         obj.receiveShadow = true;
-        const hasUv = Boolean(obj.geometry?.attributes?.uv);
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => {
+        const nextMats = mats.map((m) => {
           if (m.name?.includes('Roof')) {
             m.color?.setHex(0x464d4b);
             m.roughness = 0.86;
-          } else if (m.name?.includes('Ground') || m.name?.includes('Base')) {
+            return m;
+          }
+          if (m.name?.includes('Ground') || m.name?.includes('Base')) {
             m.color?.setHex(0x313835);
             m.roughness = 0.96;
-          } else {
-            // Crisp weathered warm-grey Bremen plaster (Atlantic Hotel + Grandstand side walls)
-            m.color?.setHex(0xb2b5ae);
-            m.roughness = 0.92;
-            if (hasUv) m.map = renderMaps.map;
+            return m;
           }
+          // Per-fragment world-space TSL facade shader: preserves crisp warm-grey Bremen plaster
+          // on the Hero Complex (ATLANTIC Hotel + 1907 Grandstand + Tote) while upgrading every
+          // other merged LoD2 building (Vahr apartments, commercial blocks) with 2026 windows & dusk glow!
+          return lod2WallMat;
         });
+        obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
       });
       scene.add(officialContext);
     },
@@ -1038,6 +1042,117 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   addWindowRun(new THREE.Vector2(-273.528, 68.486), new THREE.Vector2(-238.501, 82.325), [1.5, 4.45], 14, 1.15);
   addWindowRun(new THREE.Vector2(-277.898, 79.521), new THREE.Vector2(-215.993, 104.353), [8.1, 10.8, 13.5], 25, 1.15);
 
+  // Procedural TSL Bremen 2026 district facade shader (zero extra draw calls!)
+  // Replaces flat grey/brown OSM extrusions with real Neue Vahr modernist ribbon windows,
+  // Bremen Klinker brick masonry, pitched/bitumen roofs, rooftop PV accents, and warm evening glow.
+  function makeBremenDistrictFacadeMat(style = 'modernist') {
+    const isLod2 = style === 'lod2_context';
+    const isBrick = style === 'klinker';
+    const isModern = style === 'modernist' || isLod2;
+    const wallBaseA = isBrick
+      ? vec3(0.46, 0.25, 0.20)
+      : isModern
+        ? vec3(0.76, 0.78, 0.74)
+        : vec3(0.56, 0.59, 0.57);
+    const wallBaseB = isBrick
+      ? vec3(0.36, 0.19, 0.15)
+      : isModern
+        ? vec3(0.64, 0.67, 0.65)
+        : vec3(0.45, 0.48, 0.47);
+    const roofBase = isBrick
+      ? vec3(0.38, 0.18, 0.13)
+      : isModern
+        ? vec3(0.24, 0.26, 0.27)
+        : vec3(0.26, 0.28, 0.29);
+
+    const floorH = isBrick ? 2.9 : 3.05;
+    const bayW = isBrick ? 2.45 : 2.75;
+    const cosInv = float(Math.cos(-TOWER_ROTATION));
+    const sinInv = float(Math.sin(-TOWER_ROTATION));
+    const twX = float(TOWER_POSITION.x);
+    const twZ = float(TOWER_POSITION.z);
+
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.86, metalness: 0.04 });
+
+    const facadeEval = () => {
+      const n = normalWorld;
+      const isRoof = smoothstep(0.42, 0.65, abs(n.y));
+      // For merged LoD2 context mesh, keep clean Bremen plaster on Hero Complex (Hotel/Grandstand/Tote)
+      let applyFacade = float(1.0);
+      if (isLod2) {
+        const ddx = positionWorld.x.sub(twX);
+        const ddz = positionWorld.z.sub(twZ);
+        const tlx = ddx.mul(cosInv).add(ddz.mul(sinInv));
+        const tlz = ddx.mul(sinInv).negate().add(ddz.mul(cosInv));
+        const inHero = step(-96.0, tlx).mul(step(tlx, 110.0)).mul(step(-18.0, tlz)).mul(step(tlz, 46.0));
+        applyFacade = float(1.0).sub(inHero);
+      }
+      // Triplanar horizontal wall coordinate (chooses X or Z based on wall normal)
+      const useZ = step(abs(n.z), abs(n.x));
+      const horiz = mix(positionWorld.x, positionWorld.z, useZ);
+      const bldHash = fract(sin(floor(positionWorld.x.div(18.0)).mul(12.9898).add(floor(positionWorld.z.div(18.0)).mul(78.233))).mul(43758.5453));
+
+      const uBay = fract(horiz.div(bayW));
+      const vFloor = fract(positionWorld.y.div(floorH));
+      const bayId = floor(horiz.div(bayW));
+      const floorId = floor(positionWorld.y.div(floorH));
+
+      // Window cutout mask (avoid ground plinth < 0.7 m)
+      const abovePlinth = step(0.65, positionWorld.y);
+      const winX = isModern
+        ? step(0.11, uBay).mul(step(uBay, 0.89))
+        : step(0.20, uBay).mul(step(uBay, 0.80));
+      const winY = isModern
+        ? step(0.26, vFloor).mul(step(vFloor, 0.80))
+        : step(0.24, vFloor).mul(step(vFloor, 0.78));
+      const mullion = step(0.035, abs(uBay.sub(0.5)));
+      const windowMask = winX.mul(winY).mul(abovePlinth).mul(float(1.0).sub(isRoof)).mul(applyFacade);
+      const glassMask = windowMask.mul(mullion);
+
+      // Subtle architectural spandrel & brick course variation (south of Ludwig-Roselius-Allee uses warm Bremen Klinker!)
+      const isSouthKlinker = isLod2 ? step(196.0, positionWorld.z) : float(isBrick ? 1.0 : 0.0);
+      const courseBand = mix(
+        smoothstep(0.0, 0.14, vFloor).mul(0.05),
+        sin(positionWorld.y.mul(22.0)).mul(0.035),
+        isSouthKlinker
+      );
+      const baseMix = mix(
+        mix(wallBaseA, wallBaseB, bldHash),
+        mix(vec3(0.49, 0.27, 0.21), vec3(0.38, 0.21, 0.16), bldHash),
+        isSouthKlinker
+      );
+      const heroPlaster = vec3(0.70, 0.71, 0.68);
+      const wallCol = mix(heroPlaster, baseMix.add(courseBand), applyFacade);
+
+      // Rooftop 2026 Bremen solar PV panels on select flat modernist roofs
+      const pvU = fract(positionWorld.x.mul(0.38));
+      const pvV = fract(positionWorld.z.mul(0.24));
+      const pvCell = step(0.14, pvU).mul(step(pvU, 0.86)).mul(step(0.18, pvV).mul(step(pvV, 0.82)));
+      const hasSolar = step(0.58, bldHash).mul(isModern ? 1.0 : 0.35);
+      const roofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75));
+
+      const frameCol = mix(vec3(0.16, 0.18, 0.20), vec3(0.84, 0.84, 0.80), isSouthKlinker);
+      const glassDay = mix(vec3(0.08, 0.11, 0.15), vec3(0.26, 0.34, 0.40), uDaylightArch);
+
+      const cellSeed = fract(sin(bayId.mul(19.17).add(floorId.mul(47.31)).add(bldHash.mul(113.0))).mul(43758.5453));
+      const litMask = step(0.62, cellSeed).mul(glassMask);
+
+      const wallWithFrame = mix(wallCol, frameCol, windowMask);
+      const wallFinal = mix(wallWithFrame, glassDay, glassMask);
+      const finalCol = mix(wallFinal, roofCol, isRoof);
+      return { finalCol, litMask, glassMask, cellSeed };
+    };
+
+    mat.colorNode = Fn(() => facadeEval().finalCol)();
+    mat.roughnessNode = Fn(() => mix(float(0.88), float(0.16), facadeEval().glassMask))();
+    mat.emissiveNode = Fn(() => {
+      const f = facadeEval();
+      const warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.92, 0.86, 0.72), fract(f.cellSeed.mul(7.3)));
+      return warm.mul(f.litMask).mul(uDuskWindowGlow).mul(0.72);
+    })();
+    return mat;
+  }
+
   // Distant OSM context (> 250 m from tower) split by real Bremen Vahr architectural zones!
   fetch('./assets/site-buildings.json')
     .then((r) => (r.ok ? r.json() : null))
@@ -1061,21 +1176,18 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         else if (cz > 195 && feat.height < 11) southGeos.push(g);
         else otherGeos.push(g);
       }
-      const addMerged = (geos, colorHex, name) => {
+      const addMerged = (geos, style, name) => {
         if (!geos.length) return;
         const merged = mergeGeometries(geos, false);
         geos.forEach((g) => g.dispose());
-        const m = new THREE.Mesh(
-          merged,
-          new THREE.MeshStandardNodeMaterial({ color: colorHex, roughness: 0.92, metalness: 0.02 })
-        );
+        const m = new THREE.Mesh(merged, makeBremenDistrictFacadeMat(style));
         m.name = name;
         m.receiveShadow = true;
         scene.add(m);
       };
-      addMerged(northGeos, 0x9aa29e, 'Neue Vahr modernist apartment blocks');
-      addMerged(southGeos, 0x7f5d51, 'Vahr brick residential neighborhood');
-      addMerged(otherGeos, 0x67706d, 'Surrounding Bremen Vahr buildings');
+      addMerged(northGeos, 'modernist', 'Neue Vahr modernist apartment blocks (2026 facades)');
+      addMerged(southGeos, 'klinker', 'Vahr Klinker brick residential neighborhood');
+      addMerged(otherGeos, 'mixed', 'Surrounding Bremen Vahr buildings');
     })
     .catch((err) => console.warn('Distant OSM context unavailable:', err));
 

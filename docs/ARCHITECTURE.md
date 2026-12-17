@@ -32,7 +32,10 @@ Technical reference for the Galopprennbahn Bremen interactive 3D open-world and 
 | `src/world/terrain.js` | DGM1 binary elevation loader, bilinear `sampleTerrainHeight(x, z)`, DOP10 orthophoto + detail PBR blending, and outer horizon skirt. |
 | `src/world/roadsAndPlaces.js` | OSM road/path rebuilding, cycleways, streetlamps, signage, stables, and Bus 25. |
 | `src/world/nature.js` | Trees, scrub, carved ponds, animated 3D grass clusters, GPU footstep/ball wake simulation, and birds. |
-| `src/world/architecture.js` | Commentator tower interior/stairs/operable doors, 1907 grandstand, ATLANTIC Hotel, Tote pavilion, track rails, and white oval horses. |
+| `src/world/architecture.js` | Commentator tower interior/stairs/operable doors, 1907 grandstand, ATLANTIC Hotel, Tote pavilion, track rails, white oval horses, and procedural TSL 2026 facades (windows, Klinker brick, rooftop solar PV, dusk glow) for 630 surrounding Vahr / Neue Vahr buildings. |
+| `src/world/bremen2026.js` | Sculpted 2026 Bremen vehicles (Werk Bremen Mercedes EQE/GLC, VW ID.7/ID.Buzz, Porsche Taycan, electric eSprinter/DHL van with `HB · ...E` plates and LED lightbars), live Ludwig-Roselius-Allee traffic, animated BSAG crimson-red eCitaro G Bus 25, swb/EnBW EV hyperchargers, digital BSAG DFI board, Lastenräder/e-scooters, and DHL Packstation. |
+| `src/world/npcs.js` | Five named interactive 2026 Bremen locals (Maren, Hannes, Lina, Dr. Tarek, Svenja) with head-tracking and idle/patrol animation, plus ambient joggers, a dog-walker with trotting dog, and red-brick cycleway cyclists. |
+| `src/game/gameplay.js` | Exploration gameplay loop: 6 discoverable Bremen landmarks with subtle brass survey posts, weather-reactive NPC dialogue engine, 35mm Field Camera photo capture (`C`), Field Journal (`J`) persisted to `localStorage`, and minimap marker feed. |
 | `src/world/projection.js` | Three-floor Muybridge galloping horse rear-projection shaders driven by player/pointer motion (`window.trackMotion`). |
 | `src/world/splats.js` | Runtime drag-and-drop 3D Gaussian Splat loader and transform controls. |
 | `src/world/character.js` | Loads `assets/models/character/visitor.glb`, runs locomotion/gesture `AnimationMixer`, procedural spine/head/hand layering, 3rd/1st-person chase camera, and volumetric night flashlight. |
@@ -99,7 +102,8 @@ Exposed in `src/main.js` for scripted inspection and Chromium visual verificatio
 - Navigation & states: `start()`, `setAppState(state)`, `setView(view, instant)`
 - Camera & character: `setCameraMode('third'|'first')`, `teleportPlayer(wx, wz, yaw)`, `setFlashlight(bool)`, `toggleFlashlight()`, `triggerGesture('CheckWatch'|'LookAround')`
 - Time & weather: `jumpToMinute(min)`, `setExhibitionMinute(min)`, `setMode('exhibition'|'live')`, `setWeatherPreset(preset)`
-- Telemetry: `getTelemetry()` returns renderer backend, Rapier/DGM/model load flags, `characterVisible`, `sleepingHorseLoaded`, `selectedMenuItem`, `optionsOpen`, `activeGesture`, `grounded`, `appState`, `view`, entity counts, and camera/player world coordinates.
+- Gameplay & NPCs: `interact()`, `capturePhoto()`, `setJournalOpen(bool)`, `gameplay`, `npcs`, `bremen2026`
+- Telemetry: `getTelemetry()` returns renderer backend, Rapier/DGM/model load flags, `characterVisible`, `sleepingHorseLoaded`, `selectedMenuItem`, `optionsOpen`, `journalOpen`, `dialogueOpen`, `parkedCarCount`, `trafficCount`, `npcCount`, `journal`, `activeGesture`, `grounded`, `appState`, `view`, entity counts, and camera/player world coordinates.
 
 ---
 

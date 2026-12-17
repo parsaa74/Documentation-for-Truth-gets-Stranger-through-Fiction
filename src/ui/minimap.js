@@ -213,7 +213,7 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     return best;
   }
 
-  function update(wx, wz, lookYawRad) {
+  function update(wx, wz, lookYawRad, markers = null) {
     const W = canvas.width;
     const H = canvas.height;
     const cx = W * 0.5;
@@ -244,6 +244,36 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     vig.addColorStop(1, 'rgba(8, 12, 10, 0.55)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
+
+    // Draw subtle live pins for Bremen NPCs (emerald) & Field Archive landmarks (gold)
+    if (markers && markers.length) {
+      const pxPerM = W / spanMeters;
+      for (const mk of markers) {
+        const dx = (mk.x - wx) * pxPerM;
+        const dy = (mk.z - wz) * pxPerM;
+        if (Math.abs(dx) > cx - 8 * dpr || Math.abs(dy) > cy - 8 * dpr) continue;
+        const px = cx + dx;
+        const py = cy + dy;
+        ctx.beginPath();
+        if (mk.kind === 'npc') {
+          ctx.fillStyle = mk.done ? 'rgba(92, 204, 142, 0.55)' : '#25c46e';
+          ctx.arc(px, py, (mk.done ? 2.6 : 3.4) * dpr, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = mk.done ? 'rgba(217, 190, 120, 0.42)' : '#e6c56c';
+          const r = (mk.done ? 2.8 : 3.8) * dpr;
+          ctx.moveTo(px, py - r);
+          ctx.lineTo(px + r, py);
+          ctx.lineTo(px, py + r);
+          ctx.lineTo(px - r, py);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(6, 10, 8, 0.85)';
+        ctx.lineWidth = 1.1 * dpr;
+        ctx.stroke();
+      }
+    }
 
     // Forward direction on north-up map:
     // In Three.js, yaw=0 looks along -Z (North = map -Y); yaw=+PI/2 looks along -X (West = map -X)

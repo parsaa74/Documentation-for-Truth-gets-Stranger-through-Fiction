@@ -590,36 +590,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
   busStopGroup.add(hSignDisk);
   rootGroup.add(busStopGroup);
 
-  // Articulated BSAG Bus (Line 25 — sleek white & Bremen cobalt-blue livery, directly from aerial-02.jpg!)
-  const busGroup = new THREE.Group();
-  const busX = -114;
-  const busZ = 203.2;
-  busGroup.position.set(busX, sampleTerrainHeight(busX, busZ) + 0.14, busZ);
-  busGroup.rotation.y = 0.142;
-  const busWhiteMat = new THREE.MeshStandardNodeMaterial({ color: 0xe6eae7, roughness: 0.32, metalness: 0.14 });
-  const busBlueMat = new THREE.MeshStandardNodeMaterial({ color: 0x1e4d82, roughness: 0.36, metalness: 0.18 });
-  const busGlassMat = new THREE.MeshPhysicalNodeMaterial({ color: 0x16242c, roughness: 0.08, metalness: 0.3 });
-  const tireMat = new THREE.MeshStandardNodeMaterial({ color: 0x1c1e1e, roughness: 0.9 });
-  // Front body + accordion bellows + rear articulated section (18 m total!)
-  addBox(busGroup, [10.2, 2.45, 2.52], [3.6, 1.62, 0], busWhiteMat);
-  addBox(busGroup, [10.24, 0.62, 2.54], [3.6, 0.72, 0], busBlueMat);
-  addBox(busGroup, [9.6, 1.12, 2.55], [3.65, 1.85, 0], busGlassMat);
-  addBox(busGroup, [1.45, 2.38, 2.42], [-2.2, 1.60, 0], darkSteelMat); // Articulated accordion joint
-  addBox(busGroup, [6.4, 2.45, 2.52], [-6.1, 1.62, 0], busWhiteMat);
-  addBox(busGroup, [6.44, 0.62, 2.54], [-6.1, 0.72, 0], busBlueMat);
-  addBox(busGroup, [5.8, 1.12, 2.55], [-6.1, 1.85, 0], busGlassMat);
-  // Roof AC pods & 6 rubber wheels
-  addBox(busGroup, [3.2, 0.26, 1.6], [3.2, 2.95, 0], busWhiteMat);
-  addBox(busGroup, [2.4, 0.26, 1.6], [-5.8, 2.95, 0], busWhiteMat);
-  for (const wx of [6.4, 0.2, -6.8]) {
-    for (const wz of [-1.22, 1.22]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.30, 14), tireMat);
-      wheel.rotation.x = Math.PI / 2;
-      wheel.position.set(wx, 0.48, wz);
-      busGroup.add(wheel);
-    }
-  }
-  rootGroup.add(busGroup);
+  // Note: Live animated 2026 BSAG Mercedes-Benz eCitaro G (Line 25) is rendered by src/world/bremen2026.js!
 
   // --- 3D. Petrol Station (Tankstelle opposite Main Entrance on South Side of Ludwig-Roselius-Allee, aerial-02/03!) ---
   const fuelGroup = new THREE.Group();
@@ -643,8 +614,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     }
   }
   // Forecourt convenience shop & glowing price totem
+  const shopGlassMat = new THREE.MeshPhysicalNodeMaterial({ color: 0x16242c, roughness: 0.08, metalness: 0.3 });
   addBox(fuelGroup, [15.5, 3.6, 8.5], [0, 1.8, 12.2], shopWallMat);
-  addBox(fuelGroup, [13.2, 2.4, 0.14], [0, 1.4, 7.9], busGlassMat);
+  addBox(fuelGroup, [13.2, 2.4, 0.14], [0, 1.4, 7.9], shopGlassMat);
   addBox(fuelGroup, [1.2, 6.2, 0.38], [-15.2, 3.1, -9.5], fuelYellowMat);
   addBox(fuelGroup, [1.24, 1.1, 0.42], [-15.2, 5.4, -9.5], fuelRedMat);
   rootGroup.add(fuelGroup);
@@ -831,50 +803,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     rootGroup.add(bg);
   }
 
-  // --- 4F. Instanced Parked Cars in ATLANTIC Hotel Car Park & Entrance Lot (aerial-02.jpg!) ---
-  const carSpecs = [];
-  // Row 1 & Row 2 in the angled ATLANTIC Hotel car park (south of hotel)
-  for (let i = 0; i < 9; i++) {
-    const [wx, wz] = towerToWorld(-48 + i * 3.1, 44);
-    carSpecs.push({ wx, wz, yaw: TOWER_ROTATION + Math.PI * 0.46, seed: i + 1 });
-  }
-  for (let i = 0; i < 7; i++) {
-    const [wx, wz] = towerToWorld(-46 + i * 3.2, 57);
-    carSpecs.push({ wx, wz, yaw: TOWER_ROTATION - Math.PI * 0.54, seed: i + 19 });
-  }
-  // East event plaza lot cars
-  for (let i = 0; i < 6; i++) {
-    const [wx, wz] = towerToWorld(118 + i * 3.1, 33);
-    carSpecs.push({ wx, wz, yaw: TOWER_ROTATION + Math.PI * 0.5, seed: i + 41 });
-  }
-  const carPalette = [0x262a2e, 0xcfd4d2, 0x4b5661, 0x1e334d, 0x7a2320, 0x8f948e];
-  const carDummy = new THREE.Object3D();
-  const carBodyMat = new THREE.MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.45 });
-  const carCabinMat = new THREE.MeshStandardNodeMaterial({ color: 0x1e2830, roughness: 0.14, metalness: 0.32 });
-  const carBodies = new THREE.InstancedMesh(new THREE.BoxGeometry(1.78, 0.72, 4.25), carBodyMat, carSpecs.length);
-  const carCabins = new THREE.InstancedMesh(new THREE.BoxGeometry(1.52, 0.56, 2.25), carCabinMat, carSpecs.length);
-  carBodies.castShadow = true;
-  carBodies.receiveShadow = true;
-  carCabins.castShadow = true;
-  const tmpColor = new THREE.Color();
-  carSpecs.forEach((c, idx) => {
-    const y = sampleTerrainHeight(c.wx, c.wz);
-    carDummy.position.set(c.wx, y + 0.58, c.wz);
-    carDummy.rotation.set(0, c.yaw + (seededRandom(c.seed, 3) - 0.5) * 0.06, 0);
-    carDummy.scale.set(1, 1, 1);
-    carDummy.updateMatrix();
-    carBodies.setMatrixAt(idx, carDummy.matrix);
-    tmpColor.setHex(carPalette[idx % carPalette.length]);
-    carBodies.setColorAt(idx, tmpColor);
-
-    carDummy.position.set(c.wx, y + 1.15, c.wz);
-    carDummy.updateMatrix();
-    carCabins.setMatrixAt(idx, carDummy.matrix);
-  });
-  carBodies.instanceMatrix.needsUpdate = true;
-  if (carBodies.instanceColor) carBodies.instanceColor.needsUpdate = true;
-  carCabins.instanceMatrix.needsUpdate = true;
-  rootGroup.add(carBodies, carCabins);
+  // --- 4F. Parked & Moving 2026 Modern Bremen Vehicles handled by src/world/bremen2026.js ---
 
   // --- 4G. Wooden Footbridges across Mittelkampsfleet Streams (Park am Mittelkampsfleet!) ---
   const bridgeCoords = [
@@ -929,11 +858,11 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
       mctx.stroke();
     }
   };
-  paintRibbonMask(majorRoads, 0.8);
-  paintRibbonMask(minorRoads, 0.5);
-  paintRibbonMask(redCycleways, 0.45);
-  paintRibbonMask(stoneFootpaths, 0.4);
-  paintRibbonMask(gravelPaths, 0.4);
+  paintRibbonMask(majorRoads, 2.4);
+  paintRibbonMask(minorRoads, 1.1);
+  paintRibbonMask(redCycleways, 0.9);
+  paintRibbonMask(stoneFootpaths, 0.7);
+  paintRibbonMask(gravelPaths, 0.6);
   paintRibbonMask([{ points: fhrPtsOuter, halfWidth: 2.6 }], 0.4);
 
   // Paint the 3 stone plazas (Hotel arrival, Sattelplatz, Eventzelt concrete apron)

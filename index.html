@@ -131,6 +131,8 @@
             <div><dt>Move</dt><dd>W A S D</dd></div>
             <div><dt>Run / Jump</dt><dd>Shift / Space</dd></div>
             <div><dt>Look</dt><dd>Mouse (click or drag)</dd></div>
+            <div><dt>Interact / Talk</dt><dd>E</dd></div>
+            <div><dt>Field photo / Journal</dt><dd>C / J</dd></div>
             <div><dt>Switch camera</dt><dd>V</dd></div>
             <div><dt>Flashlight</dt><dd>F</dd></div>
             <div><dt>Gesture</dt><dd>H</dd></div>
@@ -162,9 +164,52 @@
       </div>
     </div>
 
-    <!-- Contextual interaction prompt (visible ONLY right beside an interactive door or briefly at night) -->
+    <!-- Contextual interaction prompt, toast & 35mm shutter flash -->
     <div class="door-prompt" id="doorPrompt" aria-live="polite">Press E to open door</div>
     <div class="night-hint" id="nightHint" aria-live="polite">Press F for flashlight</div>
+    <div class="field-toast" id="fieldToast" aria-live="polite"></div>
+    <div class="shutter-flash" id="shutterFlash" aria-hidden="true"></div>
+
+    <!-- Minimalist Bremen NPC Dialogue Drawer -->
+    <aside class="dialogue-box" id="dialogueBox" aria-live="polite" aria-hidden="true">
+      <div class="dialogue-head">
+        <strong id="dialogueSpeaker">Maren</strong>
+        <span id="dialogueRole">HfK Bremen Exhibition Curator</span>
+      </div>
+      <p class="dialogue-text" id="dialogueText"></p>
+      <div class="dialogue-foot">
+        <span id="dialoguePage">1 / 3</span>
+        <span class="dialogue-hint"><kbd>E</kbd> Continue · <kbd>Esc</kbd> Close</span>
+      </div>
+    </aside>
+
+    <!-- Bremen Field Journal (J) — Landmarks, Locals & 35mm Contact Sheet -->
+    <aside class="journal-sheet" id="journalSheet" aria-label="Bremen Field Journal" aria-hidden="true">
+      <div class="options-head">
+        <h2>Bremen Field Journal</h2>
+        <button class="options-close" id="btnCloseJournal" type="button">Close</button>
+      </div>
+      <div class="journal-summary" id="journalSummary">0 / 6 Landmarks · 0 / 5 Locals</div>
+      <div class="options-body journal-body">
+        <section class="opt-group">
+          <h3>Site Landmarks</h3>
+          <ul class="journal-list" id="journalLandmarks"></ul>
+        </section>
+        <section class="opt-group">
+          <h3>Bremen Locals</h3>
+          <ul class="journal-list" id="journalNpcs"></ul>
+        </section>
+        <section class="opt-group">
+          <h3>35mm Contact Sheet <span class="journal-hint">(Press C while exploring)</span></h3>
+          <div class="journal-photos" id="journalPhotos">
+            <p class="journal-empty">No field photos captured yet.</p>
+          </div>
+        </section>
+        <div class="journal-actions">
+          <button class="opt-toggle" id="btnResetJournal" type="button">Clear journal</button>
+        </div>
+      </div>
+    </aside>
 
     <!-- Lower-Right Live Georeferenced Minimap (ONLY persistent gameplay HUD element!) -->
     <aside class="minimap-dock" id="minimapDock" aria-label="Site location map">

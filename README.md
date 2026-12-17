@@ -32,7 +32,9 @@ blender --background assets/models/character/visitor.blend --python scripts/add_
 - **Opening Tableau**: Opens on a calm, gently breathing glossy-black thoroughbred (`assets/models/sleeping-horse.glb`) resting in the open sunlit infield meadow grass, paired with a bold keyboard- and mouse-navigable left menu (`Start`, `Options`, `Exit`).
 - **Playable Character**: Rigged Blender visitor (`assets/models/character/visitor.glb`) wearing a ribbed knit Bremen beanie and an SV Werder Bremen fan scarf (Fanschal), featuring speed-locked locomotion (`Idle`/`Walk`/`Run`/`Jump`), automatic & manual anatomical gestures (`CheckWatch`, `LookAround`), third/first-person camera switching, and a volumetric night flashlight.
 - **Georeferenced Bremen Site**: Covers `8.885 to 8.902° E` and `53.069 to 53.078° N` on Bremen's 1 m LiDAR DGM1 elevation grid (`assets/geodata/dgm1-terrain.bin`, tower base at `5.190 m` DHHN2016) and 2025 DOP10 orthophoto (`3200x2808`), surrounded by a seamless lowland horizon skirt.
-- **Architecture & Landmarks**: Commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings from Bremen's March 2026 LoD2 CityGML dataset, 630 outer Vahr OSM buildings, walkable exterior/spiral stairs and operable rear doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, twin-octagon Tote pavilion, rebuilt Bremen roads/red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Bus 25, Führring, and stables.
+- **2026 Modern Bremen World & Traffic**: Sculpted 2026 Bremen vehicles (Werk Bremen Mercedes-Benz EQE & GLC, VW ID.7 & two-tone ID. Buzz, Porsche Taycan, electric Mercedes eSprinter/DHL vans with `HB · ...E` plates and LED lightbars), live traffic and an animated BSAG crimson-red eCitaro G electric bus (Line 25) along Ludwig-Roselius-Allee, swb/EnBW EV hyperchargers, digital BSAG departure display, Bremen cargo e-bikes (*Lastenräder*), shared e-scooters, DHL Packstation, and procedural TSL window/Klinker/solar facades across 630 surrounding Vahr & Neue Vahr buildings.
+- **Living Bremen NPCs & Exploration Gameplay**: Five named interactive locals (Maren, Hannes, Lina, Dr. Tarek, Svenja) with weather- and time-aware dialogues, ambient joggers, a dog-walker with trotting dog, cyclists on the red-brick cycleways, 6 discoverable Bremen landmarks, a 35mm Field Camera (`C`), and a persistent Field Journal (`J`) with live minimap pins.
+- **Architecture & Landmarks**: Commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings from Bremen's March 2026 LoD2 CityGML dataset, 630 outer Vahr OSM buildings, walkable exterior/spiral stairs and operable rear doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, twin-octagon Tote pavilion, rebuilt Bremen roads/red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Führring, and stables.
 - **Rear-Projection Installation**: Three projection floors run Eadweard Muybridge's 1887 galloping horse sequence (public domain) through rear-projection diffusion film modeled on a provisional Acer H6517ST profile (`3000 ANSI lm`, `1920x1080`, `0.50:1` throw). Motion on the grounds drives and desynchronizes the three floor timelines; 15 white stationary GLB horses (`assets/models/Untitled.glb`) stand inside the 1.8 km turf oval.
 - **Live Weather, Nature & Physics**: Exhibition timeline (18–24 Sep 2026, ECMWF EC46 outlook) or live Bremen weather via Open-Meteo (DWD ICON-D2 / Bright Sky fallback), 12 carved OSM ponds, 372 botanical GLB trees, 232 scrub bushes, and RVT-matched 3D grass clusters with a 128×128 GPU wake field responding to footsteps, the sleeping horse, and rolling golf balls.
 - **Rendering & 3DGS**: Three.js `0.187.0` `WebGPURenderer` (automatic WebGL2 fallback), quality tiers (`Balanced`, `High`, `Ultra`), Rapier3D WASM physics, opt-in procedural WebAudio, lower-right georeferenced minimap, and drag-and-drop `.spz`/`.ply`/`.ksplat`/`.splat` Gaussian splat loading.
@@ -47,10 +49,12 @@ blender --background assets/models/character/visitor.blend --python scripts/add_
 ### Exploration (`pov`)
 - `W/A/S/D` or Arrow keys: Move (`Shift` to sprint, `Space` to jump)
 - Click-drag (or double-click / right-click for Pointer Lock): Look / orbit camera
+- `E`: Talk to nearby Bremen NPCs, inspect landmarks, or open/close rear tower doors
+- `C`: Capture a 35mm field photo into the Field Journal (auto-logs nearby landmarks)
+- `J`: Toggle the Bremen Field Journal (landmarks, locals met, contact sheet)
 - `V`: Toggle Third-Person / First-Person camera
 - `F`: Toggle handheld volumetric night flashlight
 - `H`: Trigger idle gesture (`CheckWatch` / `LookAround`)
-- `E`: Open or close rear commentator tower doors when nearby
 - `N`: Quick toggle between Bremen afternoon daylight and night
 - `M`: Cycle minimap zoom
 - `G`: Switch between Exploration and 9-Hole Golf

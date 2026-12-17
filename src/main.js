@@ -17,6 +17,9 @@ import { createProjectionSystem } from './world/projection.js';
 import { createSplatSystem } from './world/splats.js';
 import { createCharacterSystem } from './world/character.js';
 import { createSleepingHorseSystem } from './world/sleepingHorse.js';
+import { createBremen2026System } from './world/bremen2026.js';
+import { createNpcSystem } from './world/npcs.js';
+import { createGameplaySystem } from './game/gameplay.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createGolfGame, formatScoreToPar } from './golf/golfGame.js';
@@ -54,6 +57,20 @@ const dom = {
   splatStatus: document.querySelector('#splatStatus'),
   doorPrompt: document.querySelector('#doorPrompt'),
   nightHint: document.querySelector('#nightHint'),
+  fieldToast: document.querySelector('#fieldToast'),
+  shutterFlash: document.querySelector('#shutterFlash'),
+  dialogueBox: document.querySelector('#dialogueBox'),
+  dialogueSpeaker: document.querySelector('#dialogueSpeaker'),
+  dialogueRole: document.querySelector('#dialogueRole'),
+  dialogueText: document.querySelector('#dialogueText'),
+  dialoguePage: document.querySelector('#dialoguePage'),
+  journalSheet: document.querySelector('#journalSheet'),
+  btnCloseJournal: document.querySelector('#btnCloseJournal'),
+  journalSummary: document.querySelector('#journalSummary'),
+  journalLandmarks: document.querySelector('#journalLandmarks'),
+  journalNpcs: document.querySelector('#journalNpcs'),
+  journalPhotos: document.querySelector('#journalPhotos'),
+  btnResetJournal: document.querySelector('#btnResetJournal'),
   dropOverlay: document.querySelector('#dropOverlay'),
   minimapBtn: document.querySelector('#minimapBtn'),
   minimapCanvas: document.querySelector('#minimapCanvas'),
@@ -163,6 +180,95 @@ async function bootstrap() {
 
   // 9B. Calm Sleeping Black Thoroughbred (`sleeping-horse.glb`, Running Thunder opening tableau!)
   const sleepingHorse = createSleepingHorseSystem(scene, terrain, engine.renderer);
+
+  // 9C. Modern 2026 Bremen Vehicles, Live Ludwig-Roselius-Allee Traffic, BSAG eCitaro Bus 25 & Streetscape
+  const bremen2026 = createBremen2026System(scene, terrain, terrain.natureData);
+
+  // 9D. Living 2026 Bremen NPCs (5 named interactive locals, joggers, dog walker, red-brick cycleway cyclists)
+  const npcs = createNpcSystem(scene, terrain, terrain.natureData);
+
+  // 9E. Exploration Gameplay (NPC dialogue, 6 Bremen landmarks, 35mm Field Camera, Field Journal)
+  let toastTimer = null;
+  let journalOpen = false;
+  function showToast(msg) {
+    if (!dom.fieldToast) return;
+    dom.fieldToast.textContent = msg;
+    dom.fieldToast.classList.add('active');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => dom.fieldToast?.classList.remove('active'), 3600);
+  }
+  function renderDialogue(dlg) {
+    if (!dom.dialogueBox) return;
+    const isOpen = Boolean(dlg?.open);
+    dom.dialogueBox.classList.toggle('open', isOpen);
+    dom.dialogueBox.setAttribute('aria-hidden', String(!isOpen));
+    if (!isOpen) return;
+    if (dom.dialogueSpeaker) dom.dialogueSpeaker.textContent = dlg.speaker;
+    if (dom.dialogueRole) dom.dialogueRole.textContent = dlg.role;
+    if (dom.dialogueText) dom.dialogueText.textContent = dlg.text;
+    if (dom.dialoguePage) dom.dialoguePage.textContent = `${dlg.page} / ${dlg.total}`;
+  }
+  function renderJournal(snap) {
+    if (!dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
+    dom.journalSummary.textContent = `${snap.discoveredCount} / ${snap.totalLandmarks} Landmarks · ${snap.metCount} / ${snap.totalNpcs} Bremen Locals`;
+    dom.journalLandmarks.innerHTML = snap.landmarks
+      .map(
+        (lm) =>
+          `<li class="${lm.discovered ? 'done' : ''}"><strong>${lm.discovered ? '✓ ' : '◇ '}${lm.title}</strong><span>${lm.discovered ? lm.note : lm.subtitle}</span></li>`
+      )
+      .join('');
+    dom.journalNpcs.innerHTML = snap.npcs
+      .map(
+        (n) =>
+          `<li class="${n.met ? 'done' : ''}"><strong>${n.met ? '✓ ' : '○ '}${n.name}</strong><span>${n.role}</span></li>`
+      )
+      .join('');
+    if (!snap.photos.length) {
+      dom.journalPhotos.innerHTML = '<p class="journal-empty">No field photos captured yet.</p>';
+    } else {
+      dom.journalPhotos.innerHTML = snap.photos
+        .filter((p) => p.dataUrl)
+        .map(
+          (p) =>
+            `<figure class="journal-photo-card"><img src="${p.dataUrl}" alt="${p.title}"><figcaption>${p.title}</figcaption></figure>`
+        )
+        .join('');
+    }
+  }
+  const gameplay = createGameplaySystem({
+    scene,
+    terrainSystem: terrain,
+    npcSystem: npcs,
+    sleepingHorse,
+    canvas: dom.canvas,
+    onJournalChange: renderJournal,
+    onToast: showToast,
+    onDialogueChange: renderDialogue,
+  });
+  renderJournal(gameplay.getJournalSnapshot());
+
+  function setJournalOpen(open) {
+    journalOpen = Boolean(open);
+    dom.journalSheet?.classList.toggle('open', journalOpen);
+    dom.journalSheet?.setAttribute('aria-hidden', String(!journalOpen));
+    if (journalOpen) {
+      renderJournal(gameplay.getJournalSnapshot());
+      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+    }
+  }
+  dom.btnCloseJournal?.addEventListener('click', () => setJournalOpen(false));
+  dom.btnResetJournal?.addEventListener('click', () => gameplay.resetProgress());
+  dom.dialogueBox?.addEventListener('click', () => gameplay.advanceDialogue());
+
+  function triggerFieldPhoto() {
+    if (dom.shutterFlash) {
+      dom.shutterFlash.classList.add('flash');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => dom.shutterFlash?.classList.remove('flash'));
+      });
+    }
+    return gameplay.captureFieldPhoto(physics.state.worldPos, weatherState);
+  }
 
   // 10. Rapier3D WASM Physics Engine
   if (dom.loadingText) dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
@@ -393,6 +499,9 @@ async function bootstrap() {
       controls.enabled = false;
       cameraTween = null;
       character.setVisible(false);
+      gameplay.closeDialogue();
+      setJournalOpen(false);
+      gameplay.markGolfPlayed();
       if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
       golf.activate(camera);
       renderGolfHud(golf.getSnapshot());
@@ -730,6 +839,16 @@ async function bootstrap() {
         e.preventDefault();
         return;
       }
+      if (gameplay.isDialogueOpen()) {
+        gameplay.closeDialogue();
+        e.preventDefault();
+        return;
+      }
+      if (journalOpen) {
+        setJournalOpen(false);
+        e.preventDefault();
+        return;
+      }
       if (appState === 'exited') {
         dom.btnReturnField?.click();
         e.preventDefault();
@@ -837,6 +956,16 @@ async function bootstrap() {
       jumpToMinute(isNight ? 975 : 1365);
       return;
     }
+    if (e.code === 'KeyJ' && !e.repeat) {
+      setJournalOpen(!journalOpen);
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'KeyC' && !e.repeat && currentView === 'pov' && !journalOpen) {
+      triggerFieldPhoto();
+      e.preventDefault();
+      return;
+    }
 
     if (currentView === 'golf') {
       if (e.code === 'Space' && !e.repeat) { golf.triggerSwingAction(); e.preventDefault(); return; }
@@ -861,11 +990,13 @@ async function bootstrap() {
 
     if (currentView !== 'pov') return;
     if (e.code === 'KeyE' && !e.repeat) {
-      const door = physics.nearestRearDoor();
-      if (door) {
-        door.open = !door.open;
-        door.targetAngle = door.open ? -Math.PI * 0.56 : 0;
-      }
+      const nearDoor = physics.nearestRearDoor();
+      gameplay.triggerInteract(physics.state.worldPos, nearDoor, weatherState);
+      e.preventDefault();
+      return;
+    }
+    if (gameplay.isDialogueOpen() && (e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+      gameplay.advanceDialogue();
       e.preventDefault();
       return;
     }
@@ -939,6 +1070,12 @@ async function bootstrap() {
       if (dom.weatherPreset) dom.weatherPreset.value = p;
       weatherCtrl.setWeatherPreset(p);
     },
+    interact: () => gameplay.triggerInteract(physics.state.worldPos, physics.nearestRearDoor(), weatherState),
+    capturePhoto: () => triggerFieldPhoto(),
+    setJournalOpen,
+    gameplay,
+    npcs,
+    bremen2026,
     golf,
     getTelemetry: () => ({
       backend: engine.backendLabel,
@@ -949,6 +1086,18 @@ async function bootstrap() {
       sleepingHorseLoaded: sleepingHorse.isLoaded(),
       selectedMenuItem: menuButtons[selectedMenuIdx]?.id ?? null,
       optionsOpen,
+      journalOpen,
+      dialogueOpen: gameplay.isDialogueOpen(),
+      parkedCarCount: bremen2026.parkedCarCount,
+      trafficCount: bremen2026.trafficCount,
+      npcCount: npcs.npcCount,
+      journal: {
+        landmarks: gameplay.getJournalSnapshot().discoveredCount,
+        totalLandmarks: gameplay.getJournalSnapshot().totalLandmarks,
+        npcsMet: gameplay.getJournalSnapshot().metCount,
+        totalNpcs: gameplay.getJournalSnapshot().totalNpcs,
+        photos: gameplay.getJournalSnapshot().photos.length,
+      },
       cameraMode: character.getCameraMode(),
       flashlightOn: character.isFlashlightOn(),
       activeGesture: character.getActiveGesture(),
@@ -1032,9 +1181,10 @@ async function bootstrap() {
         projection.injectMotion(THREE.MathUtils.lerp(0.35, 1, Math.min(1, pov.speed / 6.4)));
       }
       const nearDoor = physics.nearestRearDoor();
-      dom.doorPrompt?.classList.toggle('active', Boolean(nearDoor));
-      if (nearDoor && dom.doorPrompt) {
-        dom.doorPrompt.textContent = nearDoor.open ? 'Press E to close door' : 'Press E to open door';
+      const ctx = gameplay.getInteractionContext(pov.worldPos, nearDoor);
+      dom.doorPrompt?.classList.toggle('active', Boolean(ctx) && ctx.type !== 'dialogue');
+      if (ctx && ctx.type !== 'dialogue' && dom.doorPrompt) {
+        dom.doorPrompt.textContent = ctx.label;
       }
     } else if (currentView === 'golf') {
       golf.update(delta, nowSec, weatherState, camera, movementKeys);
@@ -1076,13 +1226,16 @@ async function bootstrap() {
 
     architecture.updateDoors(delta);
     sleepingHorse.update(nowSec, weatherState);
+    bremen2026.update(delta, weatherState);
+    npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState);
+    gameplay.update(nowSec, appState === 'playing' ? physics.state.worldPos : null);
     atmosphere.update(delta, weatherState);
     nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf.getBallPhysicsState());
     soundscape.update(nowSec, weatherState, surfaceType);
     projection.update(delta, now);
 
     if (appState === 'playing') {
-      minimap.update(mapX, mapZ, mapYaw);
+      minimap.update(mapX, mapZ, mapYaw, gameplay.getMapMarkers());
     }
 
     engine.render();
