@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "generatedWith": "gemini-3.8-flash-tts",
+  "byText": {
+    "moin! evening is the real hour for the tower — once the sky drops past dusk, all three muybridge floors read right across the zielgerade.": {
+      "file": "./assets/audio/voices/maren_intro_1_night.ogg",
+      "npc": "maren",
+      "duration": 10.41
+    },
+    "moin! welcome to \"truth gets stranger through fiction\" at the former galopprennbahn.": {
+      "file": "./assets/audio/voices/maren_intro_1_day.ogg",
+      "npc": "maren",
+      "duration": 6.71
+    },
+    "those three rear-projection windows run eadweard muybridge’s 1887 gallop plates. stand still and the horses freeze; walk or sprint along the straightaway and the floors fall out of sync.": {
+      "file": "./assets/audio/voices/maren_intro_2.ogg",
+      "npc": "maren",
+      "duration": 14.21
+    },
+    "climb the rear steel spiral stair and press e at the upper doors if you want to step inside the projector rooms — or press c anytime to capture field photographs for your notebook (j).": {
+      "file": "./assets/audio/voices/maren_intro_3.ogg",
+      "npc": "maren",
+      "duration": 12.71
+    },
+    "moin! good to see someone out here wearing proper green-and-white werder colors — lebenslang grün-weiß, even on the old turf!": {
+      "file": "./assets/audio/voices/hannes_intro_1.ogg",
+      "npc": "hannes",
+      "duration": 9.01
+    },
+    "i mowed this home straight for twenty-two seasons before racing ended in 2018. that arched timber grandstand dates back to 1907 — still smells like cedar and weser rain.": {
+      "file": "./assets/audio/voices/hannes_intro_2.ogg",
+      "npc": "hannes",
+      "duration": 15.81
+    },
+    "classic bremen schietwetter today, eh? take a walk behind the stand to the oval führring parade ring — the clipped hedges are still right where we left them.": {
+      "file": "./assets/audio/voices/hannes_intro_3_wet.ogg",
+      "npc": "hannes",
+      "duration": 10.71
+    },
+    "walk behind the grandstand to inspect the oval führring parade ring, or cut south to the hotel lot — half the evs parked there rolled off the mercedes-benz bremen line two kilometers down the road.": {
+      "file": "./assets/audio/voices/hannes_intro_3_dry.ogg",
+      "npc": "hannes",
+      "duration": 15.91
+    },
+    "moin! taking a quick breather off the ludwig-roselius-allee red-brick bike lane. half of bremen vahr commutes past here on e-bikes and lastenräder.": {
+      "file": "./assets/audio/voices/lina_intro_1.ogg",
+      "npc": "lina",
+      "duration": 9.51
+    },
+    "in 2026 you barely hear the boulevard anymore — silent bsag ecitaro line 25 electric buses, electric mercedes & audi sedans, and swb hyperchargers behind the atlantic hotel.": {
+      "file": "./assets/audio/voices/lina_intro_2.ogg",
+      "npc": "lina",
+      "duration": 13.81
+    },
+    "good thing you’ve got a flashlight (f) for the meadow paths — the streetlamps stop right at the entrance plaza.": {
+      "file": "./assets/audio/voices/lina_intro_3_night.ogg",
+      "npc": "lina",
+      "duration": 5.41
+    },
+    "everyone in neue vahr still argues about whether the rennbahn should stay wild park or get housing. walk the infield and decide for yourself!": {
+      "file": "./assets/audio/voices/lina_intro_3_day.ogg",
+      "npc": "lina",
+      "duration": 8.61
+    },
+    "quietly now — look across the grass just past the inner rail. that black thoroughbred has been resting in lateral recumbency all afternoon.": {
+      "file": "./assets/audio/voices/tarek_intro_1.ogg",
+      "npc": "tarek",
+      "duration": 11.41
+    },
+    "it reminds me of steve mcqueen’s 2007 film \"running thunder\" — a single calm breath held inside a huge, quiet field while the city hums beyond the trees.": {
+      "file": "./assets/audio/voices/tarek_intro_2.ogg",
+      "npc": "tarek",
+      "duration": 12.51
+    },
+    "since the races stopped, twelve rain-fed ponds, silver birches, and meadow birds reclaimed these thirty hectares. try approaching the meadow edge quietly and logging a field note (e or c).": {
+      "file": "./assets/audio/voices/tarek_intro_3.ogg",
+      "npc": "tarek",
+      "duration": 13.71
+    },
+    "moin! looking to test your swing in real bremen wind? the 9-hole par 34 course winds right through the racecourse infield.": {
+      "file": "./assets/audio/voices/svenja_intro_1.ogg",
+      "npc": "svenja",
+      "duration": 9.61
+    },
+    "the greens are damp today — ball roll is slower on the stimpmeter, so add a touch more club on approach shots.": {
+      "file": "./assets/audio/voices/svenja_intro_2_wet.ogg",
+      "npc": "svenja",
+      "duration": 7.81
+    },
+    "firm fairways today! press g anytime to switch straight into 9-hole golf or the covered driving range, and tab for the overhead scout view.": {
+      "file": "./assets/audio/voices/svenja_intro_2_dry.ogg",
+      "npc": "svenja",
+      "duration": 10.11
+    },
+    "watch the crosswind off the weser flats — q and e switch clubs, z and x shape draws and fades.": {
+      "file": "./assets/audio/voices/svenja_intro_3.ogg",
+      "npc": "svenja",
+      "duration": 8.21
+    },
+    "moin again, archivist of galopprennbahn bremen! your bremen field notes and 35mm frames are already catalogued in the tower archive.": {
+      "file": "./assets/audio/voices/maren_epilogue_done_1.ogg",
+      "npc": "maren",
+      "duration": 10.71
+    },
+    "from muybridge’s 1887 gallop plates to the 1907 timber bays, the resting horse in the meadow, and vahr’s 2026 cycleways — every layer of the site is now on record.": {
+      "file": "./assets/audio/voices/maren_epilogue_done_2.ogg",
+      "npc": "maren",
+      "duration": 14.21
+    },
+    "take your time on the grounds: test the upper projector desks anytime, ride the boulevard loop, or play a windy nine on the infield course.": {
+      "file": "./assets/audio/voices/maren_epilogue_done_3.ogg",
+      "npc": "maren",
+      "duration": 9.21
+    },
+    "you brought the whole circuit back to the tower — the 1887 optical plates, hannes’s 1907 timber grandstand, dr. tarek’s quiet meadow, and 2026 bremen-vahr outside the gates.": {
+      "file": "./assets/audio/voices/maren_epilogue_1.ogg",
+      "npc": "maren",
+      "duration": 14.51
+    },
+    "consider the exhibition log officially sealed. from the hfk bremen archive: welcome as our archivist of galopprennbahn bremen.": {
+      "file": "./assets/audio/voices/maren_epilogue_2.ogg",
+      "npc": "maren",
+      "duration": 11.21
+    },
+    "your contact sheet and field notes stay in your journal (j) whenever you want to revisit the tower consoles, ride through vahr, or linger at dusk.": {
+      "file": "./assets/audio/voices/maren_epilogue_3.ogg",
+      "npc": "maren",
+      "duration": 10.31
+    },
+    "look who made archivist of galopprennbahn bremen — maren told me you logged every corner from the führring to the boulevard!": {
+      "file": "./assets/audio/voices/hannes_done_1.ogg",
+      "npc": "hannes",
+      "duration": 7.91
+    },
+    "good to know the old 1907 grandstand and its turf stories are written down properly. drop by the zielgerade whenever you miss the smell of cedar and rain.": {
+      "file": "./assets/audio/voices/hannes_done_2.ogg",
+      "npc": "hannes",
+      "duration": 9.81
+    },
+    "your meadow frame turned out wonderfully calm — barely a blade of grass disturbed around the sleeping horse.": {
+      "file": "./assets/audio/voices/tarek_done_1.ogg",
+      "npc": "tarek",
+      "duration": 7.21
+    },
+    "now that maren has sealed the archive, the infield is yours to wander slowly whenever you want quiet wind and birdsong.": {
+      "file": "./assets/audio/voices/tarek_done_2.ogg",
+      "npc": "tarek",
+      "duration": 7.81
+    },
+    "hey, archivist! saw you rolling out from the rennbahn gates earlier — feels different on two wheels, doesn’t it?": {
+      "file": "./assets/audio/voices/lina_done_1.ogg",
+      "npc": "lina",
+      "duration": 8.21
+    },
+    "the red-brick cycleway along ludwig-roselius-allee is clear all afternoon if you feel like another lap past line 25.": {
+      "file": "./assets/audio/voices/lina_done_2.ogg",
+      "npc": "lina",
+      "duration": 8.21
+    },
+    "archive complete — congratulations! that means you finally have time for nine windy holes on the infield.": {
+      "file": "./assets/audio/voices/svenja_done_1.ogg",
+      "npc": "svenja",
+      "duration": 7.21
+    },
+    "hit g whenever you want to tee off by the tote pavilion and test that weser crosswind.": {
+      "file": "./assets/audio/voices/svenja_done_2.ogg",
+      "npc": "svenja",
+      "duration": 6.71
+    },
+    "before heading down the straightaway, make sure you log the optical deck right out front and climb the rear spiral stair to test one of the projector consoles (e).": {
+      "file": "./assets/audio/voices/maren_q0_1.ogg",
+      "npc": "maren",
+      "duration": 10.81
+    },
+    "each floor also carries a wall placard with archival notes — press e beside the brass frames inside the tower.": {
+      "file": "./assets/audio/voices/maren_q0_2.ogg",
+      "npc": "maren",
+      "duration": 8.11
+    },
+    "the tower signals are calibrated. next, head east along the zielgerade toward the 1907 arched timber grandstand.": {
+      "file": "./assets/audio/voices/maren_q1_1.ogg",
+      "npc": "maren",
+      "duration": 8.11
+    },
+    "hannes usually patrols right out front — speak with him, log the grandstand, and inspect the oval führring parade ring behind it.": {
+      "file": "./assets/audio/voices/maren_q1_2.ogg",
+      "npc": "maren",
+      "duration": 8.01
+    },
+    "your grandstand and führring notes read cleanly. now cut across the turf toward the inner rail and look for dr. tarek.": {
+      "file": "./assets/audio/voices/maren_q2_1.ogg",
+      "npc": "maren",
+      "duration": 7.71
+    },
+    "approach the running thunder meadow quietly and press c to capture a 35mm photograph of the sleeping thoroughbred.": {
+      "file": "./assets/audio/voices/maren_q2_2.ogg",
+      "npc": "maren",
+      "duration": 7.91
+    },
+    "only the 2026 perimeter and infield remain for the exhibition dossier. grab a parked bremen bicycle (e) and coast south to meet lina on ludwig-roselius-allee.": {
+      "file": "./assets/audio/voices/maren_q3_1.ogg",
+      "npc": "maren",
+      "duration": 9.51
+    },
+    "then loop back east to svenja near the tote pavilion & infield golf — once both are logged, come straight back to me.": {
+      "file": "./assets/audio/voices/maren_q3_2.ogg",
+      "npc": "maren",
+      "duration": 7.61
+    },
+    "don’t skip the oval führring behind the timber stand — walk through the clipped boxwood hedges and log both the 1907 grandstand and the parade ring.": {
+      "file": "./assets/audio/voices/hannes_q1_1.ogg",
+      "npc": "hannes",
+      "duration": 9.31
+    },
+    "once you’ve got both, head out toward the quiet infield meadow.": {
+      "file": "./assets/audio/voices/hannes_q1_2.ogg",
+      "npc": "hannes",
+      "duration": 3.51
+    },
+    "you’ve got the old timber memory down! head across the inner rail now — dr. tarek is watching the black thoroughbred out in the quiet meadow.": {
+      "file": "./assets/audio/voices/hannes_q2_1.ogg",
+      "npc": "hannes",
+      "duration": 9.21
+    },
+    "keep your steps soft and bring your 35mm camera (c) for a clean shot.": {
+      "file": "./assets/audio/voices/hannes_q2_2.ogg",
+      "npc": "hannes",
+      "duration": 5.51
+    },
+    "still keeping an eye on the home straight for you. grab a bike near the entrance if you haven’t spun down to ludwig-roselius-allee yet.": {
+      "file": "./assets/audio/voices/hannes_qf_1.ogg",
+      "npc": "hannes",
+      "duration": 7.11
+    },
+    "check back with maren at the tower when your dossier is full.": {
+      "file": "./assets/audio/voices/hannes_qf_2.ogg",
+      "npc": "hannes",
+      "duration": 3.51
+    },
+    "stay gentle near the grass edge — frame the sleeping thoroughbred from within twenty-five meters and press c to expose a 35mm shot.": {
+      "file": "./assets/audio/voices/tarek_q2_1.ogg",
+      "npc": "tarek",
+      "duration": 10.01
+    },
+    "once you log and photograph the meadow, head south toward the vahr boulevard.": {
+      "file": "./assets/audio/voices/tarek_q2_2.ogg",
+      "npc": "tarek",
+      "duration": 5.61
+    },
+    "thank you for keeping the meadow quiet. for the contrast between parkland and city, take a bicycle south to lina on ludwig-roselius-allee and visit svenja by the tote pavilion.": {
+      "file": "./assets/audio/voices/tarek_q3_1.ogg",
+      "npc": "tarek",
+      "duration": 13.71
+    },
+    "maren will want to see everything once you finish the loop.": {
+      "file": "./assets/audio/voices/tarek_q3_2.ogg",
+      "npc": "tarek",
+      "duration": 3.51
+    },
+    "the horse hasn’t stirred an inch — pure afternoon stillness.": {
+      "file": "./assets/audio/voices/tarek_qf_1.ogg",
+      "npc": "tarek",
+      "duration": 4.51
+    },
+    "head back to maren at the commentator tower whenever you’re ready.": {
+      "file": "./assets/audio/voices/tarek_qf_2.ogg",
+      "npc": "tarek",
+      "duration": 3.81
+    },
+    "if you haven’t taken one of the parked bremen bikes for a spin yet, hop on with e — the red-brick cycleway feels effortless.": {
+      "file": "./assets/audio/voices/lina_q3_1.ogg",
+      "npc": "lina",
+      "duration": 8.01
+    },
+    "make sure ludwig-roselius-allee is logged, then roll back east past the grandstand to meet svenja at the tote pavilion.": {
+      "file": "./assets/audio/voices/lina_q3_2.ogg",
+      "npc": "lina",
+      "duration": 8.21
+    },
+    "line 25 just glided past without a whisper — vahr really is a different soundscape in 2026.": {
+      "file": "./assets/audio/voices/lina_qf_1.ogg",
+      "npc": "lina",
+      "duration": 6.81
+    },
+    "maren’s waiting back at the tower whenever you wrap up.": {
+      "file": "./assets/audio/voices/lina_qf_2.ogg",
+      "npc": "lina",
+      "duration": 2.6
+    },
+    "log the tote pavilion & infield golf marker right beside the twin betting halls, and don’t forget a quick bike spin out to lina on ludwig-roselius-allee.": {
+      "file": "./assets/audio/voices/svenja_q3_1.ogg",
+      "npc": "svenja",
+      "duration": 11.01
+    },
+    "once the boulevard and tote pavilion are checked off, bring everything back to maren.": {
+      "file": "./assets/audio/voices/svenja_q3_2.ogg",
+      "npc": "svenja",
+      "duration": 5.71
+    },
+    "wind’s steady off the ponds today — great conditions for a quick nine whenever you press g.": {
+      "file": "./assets/audio/voices/svenja_qf_1.ogg",
+      "npc": "svenja",
+      "duration": 5.91
+    },
+    "swing by the commentator tower to close out your field log with maren.": {
+      "file": "./assets/audio/voices/svenja_qf_2.ogg",
+      "npc": "svenja",
+      "duration": 5.51
+    }
+  },
+  "byPrefix": [
+    {
+      "npc": "hannes",
+      "prefix": "next up in your notebook:",
+      "file": "./assets/audio/voices/hannes_q1_2.ogg",
+      "duration": 3.51
+    },
+    {
+      "npc": "hannes",
+      "prefix": "if i read maren’s checklist right, your next stop is:",
+      "file": "./assets/audio/voices/hannes_qf_2.ogg",
+      "duration": 3.51
+    },
+    {
+      "npc": "tarek",
+      "prefix": "your current field step:",
+      "file": "./assets/audio/voices/tarek_q2_2.ogg",
+      "duration": 5.61
+    },
+    {
+      "npc": "tarek",
+      "prefix": "still open on your route:",
+      "file": "./assets/audio/voices/tarek_q3_2.ogg",
+      "duration": 3.51
+    },
+    {
+      "npc": "tarek",
+      "prefix": "your notebook still points to:",
+      "file": "./assets/audio/voices/tarek_qf_2.ogg",
+      "duration": 3.81
+    },
+    {
+      "npc": "lina",
+      "prefix": "looks like your next stop is:",
+      "file": "./assets/audio/voices/lina_qf_2.ogg",
+      "duration": 2.6
+    },
+    {
+      "npc": "svenja",
+      "prefix": "next item on your card:",
+      "file": "./assets/audio/voices/svenja_q3_2.ogg",
+      "duration": 5.71
+    },
+    {
+      "npc": "svenja",
+      "prefix": "for maren’s archive, your next target is:",
+      "file": "./assets/audio/voices/svenja_qf_2.ogg",
+      "duration": 5.51
+    }
+  ],
+  "world": {
+    "bsagArrive": {
+      "file": "./assets/audio/voices/bsag_rennplatz_arrive.ogg",
+      "duration": 4.61
+    },
+    "bsagDepart": {
+      "file": "./assets/audio/voices/bsag_rennplatz_depart.ogg",
+      "duration": 6.41
+    },
+    "ambientMoin": [
+      {
+        "file": "./assets/audio/voices/ambient_moin_1.ogg",
+        "duration": 1.79
+      },
+      {
+        "file": "./assets/audio/voices/ambient_moin_2.ogg",
+        "duration": 0.78
+      }
+    ]
+  }
+}

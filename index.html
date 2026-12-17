@@ -26,6 +26,10 @@
         <h1>Galopprennbahn</h1>
         <p class="title-sub">Bremen · 53.07° N, 8.89° E</p>
       </div>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button class="lang-pill is-active" id="titleLangEn" type="button" data-lang="en">EN</button>
+        <button class="lang-pill" id="titleLangDe" type="button" data-lang="de">DE</button>
+      </div>
       <div class="title-actions" role="menu">
         <button class="menu-item primary is-selected" id="btnStart" type="button" role="menuitem">Start</button>
         <button class="menu-item" id="btnOptions" type="button" role="menuitem">Options</button>
@@ -46,6 +50,13 @@
       <div class="options-body">
         <section class="opt-group">
           <h3>Experience</h3>
+          <div class="opt-row">
+            <label for="optLang" id="optLangLabel">Language</label>
+            <select id="optLang">
+              <option value="en" selected>English</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </div>
           <div class="opt-row">
             <label for="optCameraMode">Camera</label>
             <select id="optCameraMode">
@@ -86,6 +97,13 @@
               <output id="audioSfxOut" for="audioSfx">90%</output>
             </div>
             <input id="audioSfx" type="range" min="0" max="100" step="1" value="90" aria-label="Effects volume">
+          </div>
+          <div class="opt-slider-wrap opt-audio-slider">
+            <div class="opt-slider-head">
+              <label for="audioVoices" id="audioVoicesLabel">Voices</label>
+              <output id="audioVoicesOut" for="audioVoices">95%</output>
+            </div>
+            <input id="audioVoices" type="range" min="0" max="100" step="1" value="95" aria-label="Voices volume">
           </div>
           <div class="opt-row">
             <label for="flashlightToggle">Flashlight (F)</label>

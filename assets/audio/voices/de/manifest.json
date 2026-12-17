@@ -1,0 +1,362 @@
+{
+  "version": 1,
+  "lang": "de",
+  "generatedWith": "gemini-3.8-flash-tts",
+  "byText": {
+    "moin! abends zeigt der zielrichterturm erst sein wahres gesicht — sobald der himmel nach der dämmerung abfällt, strahlen alle drei muybridge-geschosse weit über die zielgerade.": {
+      "file": "./assets/audio/voices/de/maren_intro_1_night.ogg",
+      "npc": "maren",
+      "duration": 12.31
+    },
+    "moin! willkommen bei „truth gets stranger through fiction“ hier auf der ehemaligen galopprennbahn.": {
+      "file": "./assets/audio/voices/de/maren_intro_1_day.ogg",
+      "npc": "maren",
+      "duration": 6.01
+    },
+    "in den drei rückprojektionsfenstern laufen eadweard muybridges galopp-tafeln von 1887. bleibst du stehen, frieren die pferde ein; gehst oder sprintest du über die zielgerade, laufen die geschosse aus dem takt.": {
+      "file": "./assets/audio/voices/de/maren_intro_2.ogg",
+      "npc": "maren",
+      "duration": 16.11
+    },
+    "steig ruhig die stählerne wendeltreppe an der rückseite hoch und drück e an den oberen türen für die projektorräume — oder mach jederzeit mit c feldfotos für dein tagebuch (j).": {
+      "file": "./assets/audio/voices/de/maren_intro_3.ogg",
+      "npc": "maren",
+      "duration": 10.91
+    },
+    "moin! schön, hier draußen mal wieder richtiges grün-weiß zu sehen — lebenslang grün-weiß, selbst auf dem alten geläuf!": {
+      "file": "./assets/audio/voices/de/hannes_intro_1.ogg",
+      "npc": "hannes",
+      "duration": 7.91
+    },
+    "zweiundzwanzig saisons lang hab ich diese zielgerade gemäht, bis 2018 schluss war mit dem galopp. die alte tribüne aus holz steht seit 1907 — riecht heute noch nach zeder und weser-regen.": {
+      "file": "./assets/audio/voices/de/hannes_intro_2.ogg",
+      "npc": "hannes",
+      "duration": 13.81
+    },
+    "echtes bremer schietwetter heute, ne? geh mal hinter die alte tribüne zum ovalen führring — die geschnittenen hecken stehen noch genau so, wie wir sie hinterlassen haben.": {
+      "file": "./assets/audio/voices/de/hannes_intro_3_wet.ogg",
+      "npc": "hannes",
+      "duration": 10.21
+    },
+    "schau hinter der alten tribüne unbedingt beim ovalen führring vorbei, oder lauf rüber zum hotelparkplatz — die hälfte der e-autos da lief zwei kilometer weiter bei mercedes-benz in bremen vom band.": {
+      "file": "./assets/audio/voices/de/hannes_intro_3_dry.ogg",
+      "npc": "hannes",
+      "duration": 11.61
+    },
+    "moin! ich mach grad kurz pause vom roten klinker-radweg an der ludwig-roselius-allee. die halbe vahr pendelt hier auf e-bikes und lastenrädern vorbei.": {
+      "file": "./assets/audio/voices/de/lina_intro_1.ogg",
+      "npc": "lina",
+      "duration": 9.31
+    },
+    "2026 hörst du die allee kaum noch — flüsterleise elektrische bsag-busse der linie 25, e-limousinen von mercedes und audi und die swb-schnelllader hinterm atlantic hotel.": {
+      "file": "./assets/audio/voices/de/lina_intro_2.ogg",
+      "npc": "lina",
+      "duration": 15.71
+    },
+    "gut, dass du eine taschenlampe (f) für die wiesenwege dabeihast — die straßenlaternen hören direkt am eingangsplatz auf.": {
+      "file": "./assets/audio/voices/de/lina_intro_3_night.ogg",
+      "npc": "lina",
+      "duration": 6.41
+    },
+    "in der neuen vahr streiten noch immer alle darüber, ob die rennbahn wilder park bleiben soll oder wohnungen hergehören. geh mal ins infield und mach dir selbst ein bild!": {
+      "file": "./assets/audio/voices/de/lina_intro_3_day.ogg",
+      "npc": "lina",
+      "duration": 9.71
+    },
+    "ganz leise jetzt — schau mal über das gras direkt hinter dem innenrail. das schwarze vollblut liegt schon den ganzen nachmittag ganz entspannt in seitenlage.": {
+      "file": "./assets/audio/voices/de/tarek_intro_1.ogg",
+      "npc": "tarek",
+      "duration": 11.41
+    },
+    "es erinnert mich an steve mcqueens film „running thunder“ von 2007 — ein einziger ruhiger atemzug mitten auf einer weiten, stillen wiese, während hinter den bäumen die stadt summt.": {
+      "file": "./assets/audio/voices/de/tarek_intro_2.ogg",
+      "npc": "tarek",
+      "duration": 15.51
+    },
+    "seit die rennen vorbei sind, haben zwölf regentümpel, hängebirken und wiesenvögel diese dreißig hektar zurückerobert. geh ruhig leise an den wiesenrand und mach eine feldnotiz (e oder c).": {
+      "file": "./assets/audio/voices/de/tarek_intro_3.ogg",
+      "npc": "tarek",
+      "duration": 15.01
+    },
+    "moin! lust, deinen schwung mal im echten bremer wind zu testen? der 9-loch-platz mit par 34 schlängelt sich mitten durchs rennbahn-infield.": {
+      "file": "./assets/audio/voices/de/svenja_intro_1.ogg",
+      "npc": "svenja",
+      "duration": 9.51
+    },
+    "die grüns sind heute ordentlich feucht — der ball rollt langsamer, nimm beim annäherungsschlag also lieber einen schläger mehr.": {
+      "file": "./assets/audio/voices/de/svenja_intro_2_wet.ogg",
+      "npc": "svenja",
+      "duration": 8.91
+    },
+    "schön feste fairways heute! drück jederzeit g für 9-loch-golf oder die überdachte driving range, und tab für die übersicht von oben.": {
+      "file": "./assets/audio/voices/de/svenja_intro_2_dry.ogg",
+      "npc": "svenja",
+      "duration": 8.91
+    },
+    "achte auf den seitenwind von der weser rüber — mit q und e wechselst du die schläger, mit z und x spielst du draw oder fade.": {
+      "file": "./assets/audio/voices/de/svenja_intro_3.ogg",
+      "npc": "svenja",
+      "duration": 8.41
+    },
+    "moin nochmal, archivar der galopprennbahn bremen! deine bremer feldnotizen und 35mm-aufnahmen sind längst im turmarchiv katalogisiert.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_done_1.ogg",
+      "npc": "maren",
+      "duration": 9.51
+    },
+    "von muybridges galopp-tafeln von 1887 über die holzbögen von 1907 und das ruhende pferd auf der wiese bis zu den radwegen der vahr 2026 — jede zeitschicht des geländes ist festgehalten.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_done_2.ogg",
+      "npc": "maren",
+      "duration": 15.51
+    },
+    "lass dir ruhig zeit auf dem platz: spiel jederzeit oben an den projektorpulten herum, dreh eine runde über die allee oder mach neun windige löcher im infield.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_done_3.ogg",
+      "npc": "maren",
+      "duration": 12.21
+    },
+    "du hast die ganze runde zurück in den turm gebracht — die optischen tafeln von 1887, hannes’ alte tribüne von 1907, dr. tareks stille wiese und das bremen-vahr von 2026 vor den toren.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_1.ogg",
+      "npc": "maren",
+      "duration": 16.31
+    },
+    "damit ist das ausstellungslogbuch offiziell besiegelt. aus dem archiv der hfk bremen: willkommen als unser archivar der galopprennbahn bremen.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_2.ogg",
+      "npc": "maren",
+      "duration": 12.61
+    },
+    "dein kontaktabzug und deine feldnotizen bleiben im tagebuch (j), wann immer du die turmpulte wieder testen, durch die vahr radeln oder in der dämmerung verweilen willst.": {
+      "file": "./assets/audio/voices/de/maren_epilogue_3.ogg",
+      "npc": "maren",
+      "duration": 11.11
+    },
+    "sieh an, unser archivar der galopprennbahn bremen — maren hat mir erzählt, dass du jeden winkel vom führring bis zur allee festgehalten hast!": {
+      "file": "./assets/audio/voices/de/hannes_done_1.ogg",
+      "npc": "hannes",
+      "duration": 8.81
+    },
+    "gut zu wissen, dass die alte tribüne von 1907 und ihre rasengeschichten ordentlich aufgeschrieben sind. komm gern an der zielgeraden vorbei, wenn dir der duft von zeder und regen fehlt.": {
+      "file": "./assets/audio/voices/de/hannes_done_2.ogg",
+      "npc": "hannes",
+      "duration": 11.21
+    },
+    "dein foto von der wiese ist wunderbar ruhig geworden — kaum ein grashalm rund um das schlafende pferd wurde gestört.": {
+      "file": "./assets/audio/voices/de/tarek_done_1.ogg",
+      "npc": "tarek",
+      "duration": 8.01
+    },
+    "jetzt, da maren das archiv geschlossen hat, gehört das infield dir für langsame spaziergänge im wind und vogelgesang.": {
+      "file": "./assets/audio/voices/de/tarek_done_2.ogg",
+      "npc": "tarek",
+      "duration": 11.31
+    },
+    "hey, archivar! hab dich vorhin aus den rennbahn-toren rollen sehen — fühlt sich auf zwei rädern gleich ganz anders an, oder?": {
+      "file": "./assets/audio/voices/de/lina_done_1.ogg",
+      "npc": "lina",
+      "duration": 6.91
+    },
+    "der rote klinker-radweg an der ludwig-roselius-allee ist den ganzen nachmittag frei, falls du noch eine runde an der linie 25 vorbei drehen willst.": {
+      "file": "./assets/audio/voices/de/lina_done_2.ogg",
+      "npc": "lina",
+      "duration": 8.31
+    },
+    "archiv komplett — herzlichen glückwunsch! das heißt, du hast endlich zeit für neun windige löcher im infield.": {
+      "file": "./assets/audio/voices/de/svenja_done_1.ogg",
+      "npc": "svenja",
+      "duration": 13.91
+    },
+    "drück einfach g, wann immer du am totalisator-pavillon abschlagen und den weser-seitenwind testen möchtest.": {
+      "file": "./assets/audio/voices/de/svenja_done_2.ogg",
+      "npc": "svenja",
+      "duration": 7.41
+    },
+    "bevor du die zielgerade entlanggehst, erfasse unbedingt die optische ebene direkt hier vorn und steig die hintere wendeltreppe hoch, um eines der projektorpulte (e) auszuprobieren.": {
+      "file": "./assets/audio/voices/de/maren_q0_1.ogg",
+      "npc": "maren",
+      "duration": 11.31
+    },
+    "auf jedem geschoss hängt außerdem eine archivtafel — drück einfach e neben den messingrahmen im turm.": {
+      "file": "./assets/audio/voices/de/maren_q0_2.ogg",
+      "npc": "maren",
+      "duration": 6.91
+    },
+    "die signale im turm sind kalibriert. geh als nächstes richtung osten über die zielgerade zur alten tribüne von 1907.": {
+      "file": "./assets/audio/voices/de/maren_q1_1.ogg",
+      "npc": "maren",
+      "duration": 8.21
+    },
+    "hannes dreht dort meistens direkt davor seine runde — sprich mit ihm, erfasse die tribüne und schau dir dahinter den ovalen führring an.": {
+      "file": "./assets/audio/voices/de/maren_q1_2.ogg",
+      "npc": "maren",
+      "duration": 8.21
+    },
+    "deine notizen zu tribüne und führring lesen sich großartig. schneide jetzt quer über das geläuf zum innenrail und halte nach dr. tarek ausschau.": {
+      "file": "./assets/audio/voices/de/maren_q2_1.ogg",
+      "npc": "maren",
+      "duration": 10.21
+    },
+    "nähere dich der wiese von „running thunder“ ganz leise und drück c für ein 35mm-foto des schlafenden vollbluts.": {
+      "file": "./assets/audio/voices/de/maren_q2_2.ogg",
+      "npc": "maren",
+      "duration": 9.21
+    },
+    "für das ausstellungsdossier fehlen nur noch der rand von 2026 und das infield. schnapp dir ein geparktes bremer fahrrad (e) und roll nach süden zu lina an der ludwig-roselius-allee.": {
+      "file": "./assets/audio/voices/de/maren_q3_1.ogg",
+      "npc": "maren",
+      "duration": 13.11
+    },
+    "danach geht es im bogen nach osten zu svenja am totalisator-pavillon & infield-golf — sobald beides erfasst ist, komm direkt wieder zu mir.": {
+      "file": "./assets/audio/voices/de/maren_q3_2.ogg",
+      "npc": "maren",
+      "duration": 10.11
+    },
+    "vergiss bloß nicht den ovalen führring hinter der alten tribüne — geh durch die gestutzten buchsbaumhecken und trag sowohl die 1907er tribüne als auch den führring ein.": {
+      "file": "./assets/audio/voices/de/hannes_q1_1.ogg",
+      "npc": "hannes",
+      "duration": 13.81
+    },
+    "wenn du beides im kasten hast, geh rüber richtung stille infield-wiese.": {
+      "file": "./assets/audio/voices/de/hannes_q1_2.ogg",
+      "npc": "hannes",
+      "duration": 5.31
+    },
+    "die alte holzgeschichte hast du sauber im kasten! jetzt rüber übers innenrail — dr. tarek beobachtet draußen auf der stillen wiese das schwarze vollblut.": {
+      "file": "./assets/audio/voices/de/hannes_q2_1.ogg",
+      "npc": "hannes",
+      "duration": 11.81
+    },
+    "tritt leise auf und nimm deine 35mm-kamera (c) für ein klares bild mit.": {
+      "file": "./assets/audio/voices/de/hannes_q2_2.ogg",
+      "npc": "hannes",
+      "duration": 6.11
+    },
+    "ich behalte hier weiter die zielgerade für dich im blick. schnapp dir am eingang ein fahrrad, falls du noch nicht runter zur ludwig-roselius-allee geradelt bist.": {
+      "file": "./assets/audio/voices/de/hannes_qf_1.ogg",
+      "npc": "hannes",
+      "duration": 16.61
+    },
+    "schau wieder bei maren am zielrichterturm vorbei, wenn dein dossier voll ist.": {
+      "file": "./assets/audio/voices/de/hannes_qf_2.ogg",
+      "npc": "hannes",
+      "duration": 7.01
+    },
+    "bleib am wiesenrand ganz behutsam — nimm das schlafende vollblut aus unter fünfundzwanzig metern ins bild und drück c für eine 35mm-aufnahme.": {
+      "file": "./assets/audio/voices/de/tarek_q2_1.ogg",
+      "npc": "tarek",
+      "duration": 12.81
+    },
+    "sobald du die wiese erfasst und fotografiert hast, geht es nach süden richtung vahr-allee.": {
+      "file": "./assets/audio/voices/de/tarek_q2_2.ogg",
+      "npc": "tarek",
+      "duration": 6.31
+    },
+    "danke, dass du die ruhe auf der wiese bewahrt hast. für den kontrast zwischen park und stadt radle nach süden zu lina an der ludwig-roselius-allee und besuche svenja am totalisator-pavillon.": {
+      "file": "./assets/audio/voices/de/tarek_q3_1.ogg",
+      "npc": "tarek",
+      "duration": 20.71
+    },
+    "maren wird alles sehen wollen, sobald du die schleife geschlossen hast.": {
+      "file": "./assets/audio/voices/de/tarek_q3_2.ogg",
+      "npc": "tarek",
+      "duration": 11.31
+    },
+    "das pferd hat sich keinen zentimeter gerührt — pure nachmittagsstille.": {
+      "file": "./assets/audio/voices/de/tarek_qf_1.ogg",
+      "npc": "tarek",
+      "duration": 6.81
+    },
+    "geh einfach wieder zurück zu maren am zielrichterturm, wann immer du bereit bist.": {
+      "file": "./assets/audio/voices/de/tarek_qf_2.ogg",
+      "npc": "tarek",
+      "duration": 8.71
+    },
+    "falls du noch keines der geparkten bremer räder ausprobiert hast, steig mit e auf — auf dem roten klinker-radweg rollt es sich wie von selbst.": {
+      "file": "./assets/audio/voices/de/lina_q3_1.ogg",
+      "npc": "lina",
+      "duration": 8.41
+    },
+    "achte darauf, dass die ludwig-roselius-allee vermerkt ist, und roll dann östlich an der alten tribüne vorbei zu svenja am totalisator-pavillon.": {
+      "file": "./assets/audio/voices/de/lina_q3_2.ogg",
+      "npc": "lina",
+      "duration": 10.21
+    },
+    "die linie 25 ist grad wieder völlig lautlos vorbeigeglitten — die vahr klingt 2026 wirklich ganz anders.": {
+      "file": "./assets/audio/voices/de/lina_qf_1.ogg",
+      "npc": "lina",
+      "duration": 8.11
+    },
+    "maren wartet hinten am zielrichterturm, sobald du fertig bist.": {
+      "file": "./assets/audio/voices/de/lina_qf_2.ogg",
+      "npc": "lina",
+      "duration": 3.81
+    },
+    "trag direkt neben den zwillings-wettpavillons den punkt totalisator-pavillon & infield-golf ein — und vergiss nicht die kleine radtour raus zu lina an der ludwig-roselius-allee.": {
+      "file": "./assets/audio/voices/de/svenja_q3_1.ogg",
+      "npc": "svenja",
+      "duration": 11.51
+    },
+    "sobald allee und totalisator-pavillon abgehakt sind, bring alles zurück zu maren.": {
+      "file": "./assets/audio/voices/de/svenja_q3_2.ogg",
+      "npc": "svenja",
+      "duration": 5.61
+    },
+    "der wind weht heute schön gleichmäßig über die teiche — beste bedingungen für schnelle neun löcher, wann immer du g drückst.": {
+      "file": "./assets/audio/voices/de/svenja_qf_1.ogg",
+      "npc": "svenja",
+      "duration": 8.41
+    },
+    "schau am zielrichterturm vorbei, um dein feldtagebuch mit maren abzuschließen.": {
+      "file": "./assets/audio/voices/de/svenja_qf_2.ogg",
+      "npc": "svenja",
+      "duration": 5.11
+    }
+  },
+  "byPrefix": [
+    {
+      "npc": "hannes",
+      "prefix": "als nächstes in deinem tagebuch:",
+      "file": "./assets/audio/voices/de/hannes_q1_2.ogg",
+      "duration": 5.31
+    },
+    {
+      "npc": "hannes",
+      "prefix": "wenn ich marens liste richtig lese, ist dein nächster halt:",
+      "file": "./assets/audio/voices/de/hannes_qf_2.ogg",
+      "duration": 7.01
+    },
+    {
+      "npc": "tarek",
+      "prefix": "dein aktueller feldschritt:",
+      "file": "./assets/audio/voices/de/tarek_q2_2.ogg",
+      "duration": 6.31
+    },
+    {
+      "npc": "tarek",
+      "prefix": "auf deiner runde noch offen:",
+      "file": "./assets/audio/voices/de/tarek_q3_2.ogg",
+      "duration": 11.31
+    },
+    {
+      "npc": "tarek",
+      "prefix": "dein tagebuch zeigt noch auf:",
+      "file": "./assets/audio/voices/de/tarek_qf_2.ogg",
+      "duration": 8.71
+    },
+    {
+      "npc": "lina",
+      "prefix": "sieht so aus, als wäre dein nächster stopp:",
+      "file": "./assets/audio/voices/de/lina_qf_2.ogg",
+      "duration": 3.81
+    },
+    {
+      "npc": "svenja",
+      "prefix": "nächster punkt auf deiner karte:",
+      "file": "./assets/audio/voices/de/svenja_q3_2.ogg",
+      "duration": 5.61
+    },
+    {
+      "npc": "svenja",
+      "prefix": "für marens archiv ist dein nächstes ziel:",
+      "file": "./assets/audio/voices/de/svenja_qf_2.ogg",
+      "duration": 5.11
+    }
+  ]
+}

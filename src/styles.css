@@ -173,6 +173,59 @@ body.state-paused .title-menu {
   font-variant-numeric: tabular-nums;
 }
 
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px;
+  margin-top: -12px;
+  border-radius: 999px;
+  background: var(--slate-glass);
+  border: 1px solid var(--hairline);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+}
+
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.lang-pill:hover {
+  color: var(--ink);
+  background: rgba(242, 239, 231, 0.08);
+}
+
+.lang-pill:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 2px;
+}
+
+.lang-pill.is-active {
+  color: var(--lamp);
+  background: var(--lamp-soft);
+  border-color: rgba(217, 190, 120, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(217, 190, 120, 0.12);
+}
+
 .title-actions {
   display: flex;
   flex-direction: column;
@@ -2351,6 +2404,7 @@ body.touch-controls-active .bike-hud-hint {
   .opt-row select,
   .opt-toggle,
   .mode-pills button,
+  .lang-pill,
   .proj-floor-btn,
   .proj-mode-btn,
   .proj-reset-btn,
@@ -2484,6 +2538,10 @@ body.touch-controls-active .bike-hud-hint {
     width: 100%;
     padding: clamp(24px, 6vh, 48px) 22px max(28px, env(safe-area-inset-bottom, 28px));
     gap: 22px;
+  }
+
+  .lang-switch {
+    margin-top: -6px;
   }
 
   .title-actions {
@@ -2638,6 +2696,15 @@ body.touch-controls-active .bike-hud-hint {
 
   .title-identity h1 {
     font-size: 26px;
+  }
+
+  .lang-switch {
+    margin-top: -4px;
+  }
+
+  .lang-pill {
+    padding: 4px 10px;
+    font-size: 11px;
   }
 
   .title-actions {

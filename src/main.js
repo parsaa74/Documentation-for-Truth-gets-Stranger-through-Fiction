@@ -21,6 +21,7 @@ import { createBremen2026System } from './world/bremen2026.js';
 import { createNpcSystem } from './world/npcs.js';
 import { createBicycleSystem } from './world/bicycle.js';
 import { createGameplaySystem } from './game/gameplay.js';
+import { getLang, setLang, onLangChange, t } from './game/i18n.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createMinimap } from './ui/minimap.js';
@@ -31,12 +32,16 @@ const dom = {
   openingCurtain: document.querySelector('#openingCurtain'),
   loadingText: document.querySelector('#loadingText'),
   titleMenu: document.querySelector('#titleMenu'),
+  titleLangEn: document.querySelector('#titleLangEn'),
+  titleLangDe: document.querySelector('#titleLangDe'),
   btnStart: document.querySelector('#btnStart'),
   btnOptions: document.querySelector('#btnOptions'),
   btnExit: document.querySelector('#btnExit'),
   btnReturnField: document.querySelector('#btnReturnField'),
   optionsSheet: document.querySelector('#optionsSheet'),
   btnCloseOptions: document.querySelector('#btnCloseOptions'),
+  optLang: document.querySelector('#optLang'),
+  optLangLabel: document.querySelector('#optLangLabel'),
   optCameraMode: document.querySelector('#optCameraMode'),
   optActivity: document.querySelector('#optActivity'),
   optTouchControls: document.querySelector('#optTouchControls'),
@@ -47,6 +52,9 @@ const dom = {
   audioAmbienceOut: document.querySelector('#audioAmbienceOut'),
   audioSfx: document.querySelector('#audioSfx'),
   audioSfxOut: document.querySelector('#audioSfxOut'),
+  audioVoices: document.querySelector('#audioVoices'),
+  audioVoicesOut: document.querySelector('#audioVoicesOut'),
+  audioVoicesLabel: document.querySelector('#audioVoicesLabel'),
   flashlightToggle: document.querySelector('#flashlightToggle'),
   presetDay: document.querySelector('#presetDay'),
   presetDusk: document.querySelector('#presetDusk'),
@@ -420,6 +428,30 @@ async function bootstrap() {
   let projectorDeskOpen = false;
   let activePlacard = null;
   let bellCount = 0;
+  let lastPromptKey = '';
+
+  const AUDIO_MUTE_STORAGE_KEY = 'galopprennbahn_audio_muted';
+  function isAudioManuallyMuted() {
+    try {
+      return window.localStorage?.getItem(AUDIO_MUTE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+  function setAudioManuallyMuted(muted) {
+    try {
+      window.localStorage?.setItem(AUDIO_MUTE_STORAGE_KEY, muted ? '1' : '0');
+    } catch {
+      // Ignore storage restriction
+    }
+  }
+  function syncAudioToggleUi(on) {
+    if (!dom.audioToggle) return;
+    const active = Boolean(on);
+    dom.audioToggle.classList.toggle('active', active);
+    dom.audioToggle.textContent = active ? t('common.on') : t('common.off');
+    dom.audioToggle.setAttribute('aria-pressed', String(active));
+  }
 
   function showToast(msg, kind = 'info') {
     if (!dom.fieldToast) return;
@@ -443,22 +475,28 @@ async function bootstrap() {
   }
 
   function renderJournal(snap) {
-    if (!dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
-    dom.journalSummary.textContent = `${snap.discoveredCount} / ${snap.totalLandmarks} Landmarks · ${snap.metCount} / ${snap.totalNpcs} Bremen Locals`;
+    const data = snap || gameplay?.getJournalSnapshot?.();
+    if (!data || !dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
+    dom.journalSummary.textContent = t('journal.summary', {
+      discovered: data.discoveredCount,
+      totalLandmarks: data.totalLandmarks,
+      met: data.metCount,
+      totalNpcs: data.totalNpcs,
+    });
 
-    const q = snap.quest;
+    const q = data.quest;
     if (dom.journalProgressFill) {
       const totalItems =
-        snap.totalLandmarks + snap.totalNpcs + (q?.totalStages || 0);
+        data.totalLandmarks + data.totalNpcs + (q?.totalStages || 0);
       const doneItems =
-        snap.discoveredCount + snap.metCount + (q?.completedStages?.length || 0);
+        data.discoveredCount + data.metCount + (q?.completedStages?.length || 0);
       const pct = totalItems > 0 ? Math.min(100, (doneItems / totalItems) * 100) : 0;
       dom.journalProgressFill.style.width = `${pct.toFixed(1)}%`;
     }
 
     if (q) {
       if (dom.journalQuestBadge) {
-        dom.journalQuestBadge.textContent = q.completed ? 'Archive Complete' : q.title;
+        dom.journalQuestBadge.textContent = q.completed ? t('journal.archiveComplete') : q.title;
       }
       if (dom.journalQuestTitle) {
         dom.journalQuestTitle.textContent = q.completed
@@ -468,7 +506,7 @@ async function bootstrap() {
       if (dom.journalQuestStage) {
         dom.journalQuestStage.textContent = q.completed
           ? `${q.totalStages} / ${q.totalStages}`
-          : `Stage ${q.stageIndex + 1} / ${q.totalStages}`;
+          : t('journal.stageProgress', { stage: q.stageIndex + 1, total: q.totalStages });
       }
       if (dom.journalQuestSteps) {
         const stepsHtml = q.completed
@@ -488,22 +526,22 @@ async function bootstrap() {
       }
     }
 
-    dom.journalLandmarks.innerHTML = snap.landmarks
+    dom.journalLandmarks.innerHTML = data.landmarks
       .map(
         (lm) =>
           `<li class="${lm.discovered ? 'done' : ''}"><strong>${lm.discovered ? '✓ ' : '◇ '}${escapeHtml(lm.title)}</strong><span>${escapeHtml(lm.discovered ? lm.note : lm.subtitle)}</span></li>`
       )
       .join('');
-    dom.journalNpcs.innerHTML = snap.npcs
+    dom.journalNpcs.innerHTML = data.npcs
       .map(
         (n) =>
           `<li class="${n.met ? 'done' : ''}"><strong>${n.met ? '✓ ' : '○ '}${escapeHtml(n.name)}</strong><span>${escapeHtml(n.role)}</span></li>`
       )
       .join('');
-    if (!snap.photos.length) {
-      dom.journalPhotos.innerHTML = '<p class="journal-empty">No field photos captured yet.</p>';
+    if (!data.photos.length) {
+      dom.journalPhotos.innerHTML = `<p class="journal-empty">${escapeHtml(t('journal.noPhotos'))}</p>`;
     } else {
-      dom.journalPhotos.innerHTML = snap.photos
+      dom.journalPhotos.innerHTML = data.photos
         .filter((p) => p.dataUrl)
         .map(
           (p) =>
@@ -629,7 +667,7 @@ async function bootstrap() {
 
   function mountBike(stationIndexOrTarget = null) {
     if (physics.isInsideTowerOrStairs(physics.state.worldPos)) {
-      showToast('Step outside the tower and stairs to mount a bicycle.', 'warn');
+      showToast(t('toast.bikeStepOutside'), 'warn');
       return false;
     }
     triggerDeferredHydration();
@@ -672,7 +710,7 @@ async function bootstrap() {
     syncBikeHudVisibility(true);
     if (dom.bikeSpeedVal) dom.bikeSpeedVal.textContent = '0.0';
     gameplay.recordBikeRidden();
-    showToast(`Mounted Bremen E-Bike · ${mounted.label}`, 'bike');
+    showToast(t('toast.bikeMounted', { label: mounted.label }), 'bike');
     return true;
   }
 
@@ -692,7 +730,7 @@ async function bootstrap() {
     character.resetCameraSmooth();
     syncBikeHudVisibility(false);
     if (!silent) {
-      showToast('Parked Bremen E-Bike on kickstand', 'bike');
+      showToast(t('toast.bikeParked'), 'bike');
     }
     return true;
   }
@@ -737,6 +775,8 @@ async function bootstrap() {
     onOpenProjectorDesk: () => setProjectorPanelOpen(true),
     onOpenPlacard: (p) => (p ? openPlacard(p) : closePlacard()),
     onMountBike: (target) => mountBike(target),
+    onVoiceLine: (npcId, text, worldPos, lang) => soundscape.playNpcVoice(npcId, text, worldPos, lang),
+    onVoiceStop: () => soundscape.stopNpcVoice(),
   });
   renderJournal(gameplay.getJournalSnapshot());
 
@@ -918,7 +958,7 @@ async function bootstrap() {
     document.body.classList.remove('state-title', 'state-playing', 'state-paused', 'state-exited');
     document.body.classList.add(`state-${next}`);
     if (dom.btnStart) {
-      dom.btnStart.textContent = next === 'paused' ? 'Resume' : 'Start';
+      dom.btnStart.textContent = next === 'paused' ? t('menu.resume') : t('menu.start');
     }
     if (next !== 'playing') {
       movementKeys.clear();
@@ -1084,14 +1124,13 @@ async function bootstrap() {
     setOptionsOpen(false);
     const wasTitle = appState === 'title';
     setBodyState('playing');
-    if (!instant && !soundscape.enabled) {
-      soundscape.setEnabled(true).then((ok) => {
-        if (dom.audioToggle) {
-          dom.audioToggle.classList.toggle('active', ok);
-          dom.audioToggle.textContent = ok ? 'On' : 'Off';
-          dom.audioToggle.setAttribute('aria-pressed', String(ok));
-        }
-      });
+    if (!isAudioManuallyMuted() && !soundscape.enabled) {
+      soundscape
+        .setEnabled(true)
+        .then((ok) => {
+          syncAudioToggleUi(ok);
+        })
+        .catch(() => {});
     }
     setView(currentView, instant || !wasTitle);
     dom.canvas.focus();
@@ -1122,11 +1161,7 @@ async function bootstrap() {
       camera.updateProjectionMatrix();
     } else {
       soundscape.setEnabled(false);
-      if (dom.audioToggle) {
-        dom.audioToggle.classList.remove('active');
-        dom.audioToggle.textContent = 'Off';
-        dom.audioToggle.setAttribute('aria-pressed', 'false');
-      }
+      syncAudioToggleUi(false);
       setBodyState('exited');
     }
   });
@@ -1140,12 +1175,15 @@ async function bootstrap() {
     const mPct = Math.round(vols.master * 100);
     const aPct = Math.round(vols.ambience * 100);
     const sPct = Math.round(vols.sfx * 100);
+    const vPct = Math.round((vols.voices ?? 0.95) * 100);
     if (dom.audioMaster) dom.audioMaster.value = String(mPct);
     if (dom.audioMasterOut) dom.audioMasterOut.textContent = `${mPct}%`;
     if (dom.audioAmbience) dom.audioAmbience.value = String(aPct);
     if (dom.audioAmbienceOut) dom.audioAmbienceOut.textContent = `${aPct}%`;
     if (dom.audioSfx) dom.audioSfx.value = String(sPct);
     if (dom.audioSfxOut) dom.audioSfxOut.textContent = `${sPct}%`;
+    if (dom.audioVoices) dom.audioVoices.value = String(vPct);
+    if (dom.audioVoicesOut) dom.audioVoicesOut.textContent = `${vPct}%`;
   }
   syncAudioSlidersUi();
 
@@ -1163,6 +1201,11 @@ async function bootstrap() {
     const v = Number(dom.audioSfx.value);
     soundscape.setVolumes({ sfx: v / 100 });
     if (dom.audioSfxOut) dom.audioSfxOut.textContent = `${Math.round(v)}%`;
+  });
+  dom.audioVoices?.addEventListener('input', () => {
+    const v = Number(dom.audioVoices.value);
+    soundscape.setVolumes({ voices: v / 100 });
+    if (dom.audioVoicesOut) dom.audioVoicesOut.textContent = `${Math.round(v)}%`;
   });
 
   // Options Controls Wiring
@@ -1184,21 +1227,19 @@ async function bootstrap() {
   dom.audioToggle?.addEventListener('click', async () => {
     if (soundscape.enabled) {
       await soundscape.setEnabled(false);
-      dom.audioToggle.classList.remove('active');
-      dom.audioToggle.textContent = 'Off';
-      dom.audioToggle.setAttribute('aria-pressed', 'false');
+      setAudioManuallyMuted(true);
+      syncAudioToggleUi(false);
     } else {
-      const ok = await soundscape.setEnabled(true);
-      dom.audioToggle.classList.toggle('active', ok);
-      dom.audioToggle.textContent = ok ? 'On' : 'Off';
-      dom.audioToggle.setAttribute('aria-pressed', String(ok));
+      setAudioManuallyMuted(false);
+      const ok = await soundscape.setEnabled(true).catch(() => false);
+      syncAudioToggleUi(ok);
     }
   });
 
   function syncFlashlightUi(on) {
     if (!dom.flashlightToggle) return;
     dom.flashlightToggle.classList.toggle('active', on);
-    dom.flashlightToggle.textContent = on ? 'On' : 'Off';
+    dom.flashlightToggle.textContent = on ? t('common.on') : t('common.off');
     dom.flashlightToggle.setAttribute('aria-pressed', String(on));
   }
 
@@ -1261,6 +1302,215 @@ async function bootstrap() {
   dom.gridToggle?.addEventListener('change', () => {
     setCalibrationGridState(dom.gridToggle.checked);
   });
+
+  // Bilingual English / Deutsch UI Switcher
+  function applyLanguage(lang) {
+    const activeLang = lang === 'de' ? 'de' : 'en';
+    document.documentElement.lang = activeLang;
+
+    if (dom.titleLangEn) {
+      dom.titleLangEn.classList.toggle('is-active', activeLang === 'en');
+      dom.titleLangEn.setAttribute('aria-pressed', String(activeLang === 'en'));
+    }
+    if (dom.titleLangDe) {
+      dom.titleLangDe.classList.toggle('is-active', activeLang === 'de');
+      dom.titleLangDe.setAttribute('aria-pressed', String(activeLang === 'de'));
+    }
+    if (dom.optLang) {
+      dom.optLang.value = activeLang;
+    }
+
+    const setText = (selOrEl, text) => {
+      const el = typeof selOrEl === 'string' ? document.querySelector(selOrEl) : selOrEl;
+      if (el) el.textContent = text;
+    };
+    const setAttr = (selOrEl, attr, val) => {
+      const el = typeof selOrEl === 'string' ? document.querySelector(selOrEl) : selOrEl;
+      if (el) el.setAttribute(attr, val);
+    };
+
+    // Title / Pause Menu & Exit Screen
+    setText(dom.btnStart, appState === 'paused' ? t('menu.resume') : t('menu.start'));
+    setText(dom.btnOptions, t('menu.options'));
+    setText(dom.btnExit, t('menu.exit'));
+    const menuKeyHint = document.querySelector('#titleMenu .menu-key-hint');
+    if (menuKeyHint) {
+      menuKeyHint.innerHTML = `<kbd>↑</kbd><kbd>↓</kbd> ${escapeHtml(t('menu.navigate'))} <span class="hint-sep">·</span> <kbd>Enter</kbd> ${escapeHtml(t('menu.select'))}`;
+    }
+    setText('#exitScreen .exit-note', t('exit.note'));
+    setText(dom.btnReturnField, t('exit.return'));
+
+    // Options Sheet
+    setAttr(dom.optionsSheet, 'aria-label', t('options.title'));
+    setText('#optionsSheet .options-head h2', t('options.title'));
+    setText(dom.btnCloseOptions, t('common.close'));
+    setAttr(dom.btnCloseOptions, 'aria-label', t('options.closeAria'));
+
+    const optGroupKeys = [
+      'options.group.experience',
+      'options.group.atmosphere',
+      'options.group.graphics',
+      'options.group.controls',
+      'options.group.archive',
+    ];
+    document.querySelectorAll('#optionsSheet .opt-group > h3').forEach((h3, i) => {
+      if (optGroupKeys[i]) h3.textContent = t(optGroupKeys[i]);
+    });
+
+    setText(dom.optLangLabel || document.querySelector('label[for="optLang"]'), t('options.language'));
+    setText('#optLang option[value="en"]', t('options.lang.en'));
+    setText('#optLang option[value="de"]', t('options.lang.de'));
+
+    setText('label[for="optCameraMode"]', t('options.camera'));
+    setText('#optCameraMode option[value="third"]', t('options.camera.third'));
+    setText('#optCameraMode option[value="first"]', t('options.camera.first'));
+
+    setText('label[for="optActivity"]', t('options.mode'));
+    setText('#optActivity option[value="pov"]', t('options.mode.pov'));
+    setText('#optActivity option[value="golf"]', t('options.mode.golf'));
+    setText('#optActivity option[value="projector"]', t('options.mode.projector'));
+    setText('#optActivity option[value="aerial"]', t('options.mode.aerial'));
+
+    setText('label[for="audioToggle"]', t('options.audio'));
+    syncAudioToggleUi(soundscape.enabled);
+    setText('label[for="audioMaster"]', t('options.audio.master'));
+    setText('label[for="audioAmbience"]', t('options.audio.ambience'));
+    setText('label[for="audioSfx"]', t('options.audio.sfx'));
+    setText(dom.audioVoicesLabel || document.querySelector('label[for="audioVoices"]'), t('options.audio.voices'));
+
+    setText('label[for="flashlightToggle"]', t('options.flashlight'));
+    syncFlashlightUi(character.isFlashlightOn());
+
+    setText('label[for="optTouchControls"]', t('options.touchControls'));
+    setText('#optTouchControls option[value="auto"]', t('common.auto'));
+    setText('#optTouchControls option[value="on"]', t('common.alwaysOn'));
+    setText('#optTouchControls option[value="off"]', t('common.off'));
+
+    setText(dom.modeExhibition?.closest('.opt-row')?.querySelector('label'), t('options.timeSource'));
+    setText(dom.modeExhibition, t('options.timeSource.exhibition'));
+    setText(dom.modeLive, t('options.timeSource.live'));
+    setText(dom.presetDay?.closest('.opt-row')?.querySelector('label'), t('options.lightingPreset'));
+    setText(dom.presetDay, t('options.lighting.day'));
+    setText(dom.presetDusk, t('options.lighting.dusk'));
+    setText(dom.presetNight, t('options.lighting.night'));
+    setText('#timeScrubberWrap .opt-slider-head span', t('options.timeOfDay'));
+
+    setText('label[for="weatherPreset"]', t('options.weather'));
+    setText('#weatherPreset option[value="auto"]', t('options.weather.auto'));
+    setText('#weatherPreset option[value="clear"]', t('options.weather.clear'));
+    setText('#weatherPreset option[value="bremen_overcast"]', t('options.weather.bremen_overcast'));
+    setText('#weatherPreset option[value="rain_shower"]', t('options.weather.rain_shower'));
+    setText('#weatherPreset option[value="mist"]', t('options.weather.mist'));
+
+    setText('label[for="qualityTier"]', t('options.quality'));
+    setText('#qualityTier option[value="balanced"]', t('options.quality.balanced'));
+    setText('#qualityTier option[value="high"]', t('options.quality.high'));
+    setText('#qualityTier option[value="ultra"]', t('options.quality.ultra'));
+    setText('label[for="gridToggle"]', t('options.grid'));
+
+    const ctrlKeys = [
+      'controls.move',
+      'controls.runJump',
+      'controls.look',
+      'controls.interact',
+      'controls.photoJournal',
+      'controls.camera',
+      'controls.flashlight',
+      'controls.gesture',
+      'controls.dayNight',
+      'controls.mapGolf',
+      'controls.bicycle',
+      'controls.bikeBell',
+      'controls.projectorDesk',
+      'controls.menu',
+    ];
+    document.querySelectorAll('#optionsSheet .controls-list > div').forEach((row, i) => {
+      const dt = row.querySelector('dt');
+      if (dt && ctrlKeys[i]) dt.textContent = t(ctrlKeys[i]);
+      if (i === 2) {
+        const dd = row.querySelector('dd');
+        if (dd) dd.textContent = t('controls.lookValue');
+      }
+    });
+
+    setText('#optionsSheet a[href="./topology/"]', t('archive.topology'));
+    setText('#optionsSheet a[href="./map-sketches/"]', t('archive.sketches'));
+    setText('label[for="splatFileInput"]', t('archive.loadSplat'));
+    setText('#dropOverlay p', t('archive.dropHint'));
+
+    // Journal Sheet
+    setAttr(dom.journalSheet, 'aria-label', t('journal.title'));
+    setText('#journalSheet .options-head h2', t('journal.title'));
+    setText(dom.btnCloseJournal, t('common.close'));
+    setText(dom.journalLandmarks?.closest('.opt-group')?.querySelector('h3'), t('journal.landmarks'));
+    setText(dom.journalNpcs?.closest('.opt-group')?.querySelector('h3'), t('journal.locals'));
+    const contactHeader = dom.journalPhotos?.closest('.opt-group')?.querySelector('h3');
+    if (contactHeader) {
+      contactHeader.innerHTML = `${escapeHtml(t('journal.contactSheet'))} <span class="journal-hint">${escapeHtml(t('journal.contactHint'))}</span>`;
+    }
+    setText(dom.btnResetJournal, t('journal.clear'));
+
+    // Projector Desk
+    if (dom.projectorDeckBtn) {
+      dom.projectorDeckBtn.innerHTML = `${escapeHtml(t('projector.button'))} <kbd>P</kbd>`;
+    }
+    setAttr(dom.projectorPanel, 'aria-label', t('projector.title'));
+    setText('#projectorPanel .proj-title-wrap h2', t('projector.title'));
+    setText('#projectorPanel .proj-sub', t('projector.subtitle'));
+    setText(dom.btnCloseProjector, t('common.close'));
+    setAttr(dom.btnCloseProjector, 'aria-label', t('projector.closeAria'));
+    const projLabels = document.querySelectorAll('#projectorPanel .proj-label');
+    if (projLabels[0]) projLabels[0].textContent = t('projector.activeFloors');
+    if (projLabels[1]) projLabels[1].textContent = t('projector.playbackMode');
+    setText('#projFloor0 span:last-child', t('projector.f1'));
+    setText('#projFloor1 span:last-child', t('projector.f2'));
+    setText('#projFloor2 span:last-child', t('projector.f3'));
+    setText(dom.projModeReactive, t('projector.mode.reactive'));
+    setText(dom.projModeSynced, t('projector.mode.synced'));
+    setText(dom.projModeFreeze, t('projector.mode.freeze'));
+    setText('label[for="projSpeed"]', t('projector.reelSpeed'));
+    setText('label[for="projDesync"]', t('projector.floorDesync'));
+    setText('label[for="projScrub"]', t('projector.phaseScrub'));
+    const projGridLabel = dom.projGridToggle?.closest('label');
+    if (projGridLabel) {
+      let textNode = Array.from(projGridLabel.childNodes).find(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0
+      );
+      if (!textNode) {
+        textNode = document.createTextNode('');
+        projGridLabel.appendChild(textNode);
+      }
+      textNode.textContent = ` ${t('projector.calibrationGrid')}`;
+    }
+    setText(dom.projResetBtn, t('projector.reset'));
+
+    // Placard, Dialogue, Bike, Night & Minimap HUD
+    setAttr(dom.placardModal, 'aria-label', t('placard.aria'));
+    setText(dom.btnClosePlacard, t('common.close'));
+    setAttr(dom.btnClosePlacard, 'aria-label', t('placard.closeAria'));
+    const dialogueHint = document.querySelector('#dialogueBox .dialogue-hint');
+    if (dialogueHint) {
+      dialogueHint.innerHTML = `<kbd>E</kbd> ${escapeHtml(t('dialogue.hint'))}`;
+    }
+    setText('#bikeHud .bike-hud-hint', t('bike.hudHint'));
+    setText(dom.nightHint, t('night.hint'));
+    setAttr(dom.minimapBtn, 'title', t('minimap.title'));
+
+    // Refresh dynamic gameplay, journal, and open placard content
+    lastPromptKey = '';
+    gameplay.refreshLanguage?.();
+    renderJournal();
+    if (activePlacard?.id) {
+      const updatedPlacard = gameplay.getPlacardById?.(activePlacard.id);
+      if (updatedPlacard) openPlacard(updatedPlacard);
+    }
+  }
+
+  dom.titleLangEn?.addEventListener('click', () => setLang('en'));
+  dom.titleLangDe?.addEventListener('click', () => setLang('de'));
+  dom.optLang?.addEventListener('change', () => setLang(dom.optLang.value));
+  onLangChange((lang) => applyLanguage(lang));
+  applyLanguage(getLang());
 
   // Golf HUD buttons (guarded for lazy-loaded golf system)
   dom.golfPrevHole?.addEventListener('click', () => golf?.prevHole());
@@ -1795,6 +2045,8 @@ async function bootstrap() {
     closePlacard,
     ensureGolfLoaded,
     applyQualityTier,
+    getLang,
+    setLang,
     touchControls,
     bicycle,
     projection,
@@ -1870,6 +2122,7 @@ async function bootstrap() {
           enabled: soundscape.enabled,
           volumes: soundscape.getVolumes(),
         },
+        lang: getLang(),
         cameraMode: character.getCameraMode(),
         flashlightOn: character.isFlashlightOn(),
         activeGesture: character.getActiveGesture(),
@@ -1899,7 +2152,6 @@ async function bootstrap() {
     fov: 49,
     updateProjectionMatrix() {},
   };
-  let lastPromptKey = '';
 
   function setDoorPrompt(ctx) {
     const show = Boolean(ctx) && ctx.type !== 'dialogue' && !projectorDeskOpen && !activePlacard && !journalOpen;
@@ -2089,6 +2341,7 @@ async function bootstrap() {
       npcSnap: npcs.getAudioSnapshot(camera.position),
       natureSnap: nature.getAudioSnapshot(camera.position),
       projectionState: projRes,
+      sleepingHorsePos: sleepingHorse.worldPosition,
       playerBikeSpeed: bicycle.isRiding() ? Math.abs(physicsStep?.bikeSpeed || 0) : 0,
     };
     soundscape.update(nowSec, weatherState, surfaceType, spatialCtx);

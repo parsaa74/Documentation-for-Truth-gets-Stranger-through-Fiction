@@ -1,7 +1,28 @@
 import * as THREE from 'three/webgpu';
 
 const STORAGE_KEY = 'galopprennbahn_audio_v1';
-const DEFAULT_VOLUMES = { master: 0.75, ambience: 0.85, sfx: 0.90 };
+const DEFAULT_VOLUMES = { master: 0.75, ambience: 0.85, sfx: 0.90, voices: 0.95 };
+const FOLEY_MANIFEST_URL = './assets/audio/foley/manifest.json';
+const VOICE_MANIFEST_URLS = {
+  en: './assets/audio/voices/manifest.json',
+  de: './assets/audio/voices/de/manifest.json',
+};
+
+export function normalizeVoiceKey(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[“”„"‘’']/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeAssetUrl(path) {
+  if (!path || typeof path !== 'string') return '';
+  if (/^(https?:)?\/\//i.test(path) || path.startsWith('./') || path.startsWith('/')) {
+    return path;
+  }
+  return `./${path}`;
+}
 
 function loadStoredVolumes() {
   const out = { ...DEFAULT_VOLUMES };
@@ -14,6 +35,7 @@ function loadStoredVolumes() {
       if (Number.isFinite(parsed.master)) out.master = THREE.MathUtils.clamp(parsed.master, 0, 1);
       if (Number.isFinite(parsed.ambience)) out.ambience = THREE.MathUtils.clamp(parsed.ambience, 0, 1);
       if (Number.isFinite(parsed.sfx)) out.sfx = THREE.MathUtils.clamp(parsed.sfx, 0, 1);
+      if (Number.isFinite(parsed.voices)) out.voices = THREE.MathUtils.clamp(parsed.voices, 0, 1);
     }
   } catch {
     // Ignore storage read errors in restricted contexts
@@ -43,9 +65,11 @@ function extractPoint(obj) {
 }
 
 /**
- * Procedural weather-coupled & 3D spatialized WebAudio soundscape (zero external audio file bloat).
- * Synthesizes Bremen wind gusts, rain patter, interior acoustic muffling, HRTF spatial traffic,
- * BSAG electric bus, pond laps, woodland songbirds, walker/cyclist beds, Muybridge tower projectors,
+ * Hybrid procedural + field-recorded foley & 3D spatialized bilingual WebAudio soundscape.
+ * Combines Wikimedia Commons Opus foley beds/one-shots with seamless procedural fallbacks,
+ * weather-coupled wind & rain, interior acoustic muffling, HRTF spatial traffic, BSAG Line 25
+ * electric bus + announcements, resting horse breathing, pond laps, woodland songbirds,
+ * walker/cyclist beds + ambient greetings, Muybridge tower projectors, 3D bilingual NPC voices,
  * player bicycle hum, and surface-aware / interactive SFX.
  */
 export function createSoundscape() {
@@ -57,25 +81,31 @@ export function createSoundscape() {
   let masterGain = null;
   let ambienceBus = null;
   let sfxBus = null;
+  let voiceBus = null;
   let interiorFilter = null;
   let noiseBuffer = null;
+  let ambienceDuckFactor = 1.0;
 
-  // Weather bed nodes
+  // Weather bed nodes (procedural + real foley layers)
   let windGain = null;
   let windFilter = null;
+  let windRealGain = null;
   let rainGain = null;
   let rainFilter = null;
+  let rainRealGain = null;
 
   // Spatial HRTF panners & continuous beds
   let trafficAmbiencePanner = null;
   let trafficGain = null;
   let trafficFilter = null;
+  let trafficRealGain = null;
 
   let passCarPanner = null;
   let passCarGain = null;
   let passCarFilter = null;
 
   let busPanner = null;
+  let busVoicePanner = null;
   let busMotorGain = null;
   let busMotorFilter = null;
   let busOsc1 = null;
@@ -83,9 +113,17 @@ export function createSoundscape() {
 
   let pondPanner = null;
   let pondGain = null;
+  let pondRealGain = null;
 
   let birdsPanner = null;
+  let birdsRealGain = null;
+
+  let horsePanner = null;
+  let horseBreathGain = null;
+
   let npcPanner = null;
+  let npcVoicePanner = null;
+  let voicePanner = null;
 
   let cyclistPanner = null;
   let cyclistGain = null;
@@ -93,12 +131,41 @@ export function createSoundscape() {
 
   let towerProjectorPanner = null;
   let projFanGain = null;
+  let projRealGain = null;
+  let projRealSrc = null;
 
   // Player bicycle hum (routed to sfxBus)
   let bikeTireGain = null;
   let bikeTireFilter = null;
   let bikeHubGain = null;
   let bikeHubOsc = null;
+
+  // Real foley loading state & decoded one-shot buffers
+  let foleyLoadStarted = false;
+  const foleyLoaded = {
+    meadow_wind: false,
+    bremen_rain: false,
+    horse_breathing: false,
+    bremen_birds: false,
+    pond_water: false,
+    tower_projector: false,
+    bremen_traffic: false,
+    bus_airbrake: false,
+  };
+  const foleyBuffers = {
+    bus_airbrake: null,
+  };
+
+  // Bilingual NPC & world voice manifests, buffer cache, and active playback state
+  const voiceManifestPromises = {};
+  const voiceManifestCache = {};
+  const voiceBufferCache = new Map();
+  const voiceBufferInFlight = new Map();
+  let activeVoice = null;
+  let voicePlayToken = 0;
+  let isNpcSpeaking = false;
+  let bsagArriveTimer = null;
+  let bsagDepartTimer = null;
 
   // Reusable math objects for zero-GC listener sync
   const _camPos = new THREE.Vector3();
@@ -111,6 +178,8 @@ export function createSoundscape() {
   let nextNpcStepSec = 0;
   let lastCyclistBellSec = -100;
   let nextShutterClickSec = 0;
+  let lastAmbientMoinSec = -100;
+  let nextMoinRollSec = 0;
 
   function createSpatialPanner(refDistance = 8, maxDistance = 180, rolloffFactor = 1.35) {
     const panner = ctx.createPanner();
@@ -197,11 +266,24 @@ export function createSoundscape() {
       masterGain.gain.setTargetAtTime(targetMaster, t, tau);
     }
     if (ambienceBus) {
-      ambienceBus.gain.setTargetAtTime(Math.max(0.0001, volumes.ambience), t, tau);
+      ambienceBus.gain.setTargetAtTime(Math.max(0.0001, volumes.ambience * ambienceDuckFactor), t, tau);
     }
     if (sfxBus) {
       sfxBus.gain.setTargetAtTime(Math.max(0.0001, volumes.sfx), t, tau);
     }
+    if (voiceBus) {
+      voiceBus.gain.setTargetAtTime(Math.max(0.0001, volumes.voices), t, tau);
+    }
+  }
+
+  function setAmbienceDuck(ducked) {
+    ambienceDuckFactor = ducked ? 0.65 : 1.0;
+    if (!ctx || !ambienceBus) return;
+    ambienceBus.gain.setTargetAtTime(
+      Math.max(0.0001, volumes.ambience * ambienceDuckFactor),
+      ctx.currentTime,
+      ducked ? 0.08 : 0.22
+    );
   }
 
   function initAudio() {
@@ -232,24 +314,29 @@ export function createSoundscape() {
     // Core bus graph:
     // masterGain <- ambienceBus <- interiorFilter (outdoor beds) + towerProjectorPanner (direct)
     // masterGain <- sfxBus <- footsteps, golf, flashlight, bell, shutter, discovery, bike hum
+    // masterGain <- voiceBus <- voicePanner (NPCs) + busVoicePanner / npcVoicePanner (Bremen world voices)
     masterGain = ctx.createGain();
     masterGain.gain.value = 0.0001;
     masterGain.connect(ctx.destination);
 
     ambienceBus = ctx.createGain();
-    ambienceBus.gain.value = Math.max(0.0001, volumes.ambience);
+    ambienceBus.gain.value = Math.max(0.0001, volumes.ambience * ambienceDuckFactor);
     ambienceBus.connect(masterGain);
 
     sfxBus = ctx.createGain();
     sfxBus.gain.value = Math.max(0.0001, volumes.sfx);
     sfxBus.connect(masterGain);
 
+    voiceBus = ctx.createGain();
+    voiceBus.gain.value = Math.max(0.0001, volumes.voices);
+    voiceBus.connect(masterGain);
+
     interiorFilter = ctx.createBiquadFilter();
     interiorFilter.type = 'lowpass';
     interiorFilter.frequency.value = 16000;
     interiorFilter.connect(ambienceBus);
 
-    // 1. Wind bed
+    // 1. Wind bed (procedural + real meadow_wind.ogg layer)
     const windSrc = ctx.createBufferSource();
     windSrc.buffer = noiseBuffer;
     windSrc.loop = true;
@@ -264,7 +351,11 @@ export function createSoundscape() {
     windGain.connect(interiorFilter);
     windSrc.start();
 
-    // 2. Rain bed
+    windRealGain = ctx.createGain();
+    windRealGain.gain.value = 0.0;
+    windRealGain.connect(interiorFilter);
+
+    // 2. Rain bed (procedural + real bremen_rain.ogg layer)
     const rainSrc = ctx.createBufferSource();
     rainSrc.buffer = noiseBuffer;
     rainSrc.loop = true;
@@ -278,7 +369,11 @@ export function createSoundscape() {
     rainGain.connect(interiorFilter);
     rainSrc.start();
 
-    // 3. Spatial Ludwig-Roselius-Allee traffic ambience rumble
+    rainRealGain = ctx.createGain();
+    rainRealGain.gain.value = 0.0;
+    rainRealGain.connect(interiorFilter);
+
+    // 3. Spatial Ludwig-Roselius-Allee traffic ambience rumble (+ real bremen_traffic.ogg)
     trafficAmbiencePanner = createSpatialPanner(18, 340, 1.1);
     trafficAmbiencePanner.connect(interiorFilter);
     const trafficSrc = ctx.createBufferSource();
@@ -294,6 +389,10 @@ export function createSoundscape() {
     trafficFilter.connect(trafficGain);
     trafficGain.connect(trafficAmbiencePanner);
     trafficSrc.start(0, 0.35);
+
+    trafficRealGain = ctx.createGain();
+    trafficRealGain.gain.value = 0.0;
+    trafficRealGain.connect(trafficAmbiencePanner);
 
     // 4. Spatial passing car tire whoosh (Doppler-shifted bandpass)
     passCarPanner = createSpatialPanner(7, 140, 1.45);
@@ -312,9 +411,11 @@ export function createSoundscape() {
     passCarGain.connect(passCarPanner);
     passCarSrc.start(0, 0.9);
 
-    // 5. Spatial BSAG electric bus (detuned traction motor whine + brake hiss + departure chime)
+    // 5. Spatial BSAG electric bus (detuned traction motor whine + real/synth airbrake + departure chime + BSAG voice panner)
     busPanner = createSpatialPanner(9, 180, 1.35);
     busPanner.connect(interiorFilter);
+    busVoicePanner = createSpatialPanner(9, 180, 1.35);
+    busVoicePanner.connect(voiceBus);
     busOsc1 = ctx.createOscillator();
     busOsc1.type = 'sine';
     busOsc1.frequency.value = 120;
@@ -361,13 +462,33 @@ export function createSoundscape() {
     pondSrc.start(0, 1.4);
     pondLfo.start();
 
-    // 7. Spatial woodland birds panner
+    pondRealGain = ctx.createGain();
+    pondRealGain.gain.value = 0.0;
+    pondRealGain.connect(pondPanner);
+
+    // 7. Spatial woodland birds panner (+ real bremen_birds.ogg bed)
     birdsPanner = createSpatialPanner(10, 130, 1.25);
     birdsPanner.connect(interiorFilter);
+    birdsRealGain = ctx.createGain();
+    birdsRealGain.gain.value = 0.0;
+    birdsRealGain.connect(birdsPanner);
 
-    // 8. Spatial NPC walker footsteps panner
+    // 7b. Spatial sleeping thoroughbred breathing panner (real horse_breathing.ogg)
+    horsePanner = createSpatialPanner(3.5, 32, 1.7);
+    horsePanner.connect(interiorFilter);
+    horseBreathGain = ctx.createGain();
+    horseBreathGain.gain.value = 0.0;
+    horseBreathGain.connect(horsePanner);
+
+    // 8. Spatial NPC walker footsteps panner + voice panners
     npcPanner = createSpatialPanner(3.5, 32, 1.65);
     npcPanner.connect(interiorFilter);
+    npcVoicePanner = createSpatialPanner(3.5, 32, 1.65);
+    npcVoicePanner.connect(voiceBus);
+
+    // Dedicated 3D HRTF NPC dialogue panner
+    voicePanner = createSpatialPanner(4.5, 40, 1.0);
+    voicePanner.connect(voiceBus);
 
     // 9. Spatial cyclist wheel whirr & close-pass bell panner
     cyclistPanner = createSpatialPanner(4.5, 42, 1.55);
@@ -392,6 +513,10 @@ export function createSoundscape() {
     projFanGain = ctx.createGain();
     projFanGain.gain.value = 0.0;
     projFanGain.connect(towerProjectorPanner);
+
+    projRealGain = ctx.createGain();
+    projRealGain.gain.value = 0.0;
+    projRealGain.connect(towerProjectorPanner);
 
     const fanNoiseSrc = ctx.createBufferSource();
     fanNoiseSrc.buffer = noiseBuffer;
@@ -445,10 +570,381 @@ export function createSoundscape() {
     bikeHubOsc.start();
   }
 
-  // --- Synthesized spatial one-shots ---
+  // --- Real field-recorded foley loader (graceful procedural fallback) ---
+
+  async function fetchAndDecodeAudio(url) {
+    if (!ctx || !url || typeof fetch !== 'function') return null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      if (!ctx) return null;
+      return await ctx.decodeAudioData(arr);
+    } catch {
+      return null;
+    }
+  }
+
+  function startFoleyLoop(buffer, gainNode, onSource = null) {
+    if (!ctx || !buffer || !gainNode) return false;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      src.connect(gainNode);
+      const offset = buffer.duration > 1 ? Math.random() * Math.min(2.0, buffer.duration * 0.25) : 0;
+      src.start(0, offset);
+      if (typeof onSource === 'function') onSource(src);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadFoleyAssets() {
+    if (foleyLoadStarted || !ctx || typeof fetch !== 'function') return;
+    foleyLoadStarted = true;
+    let manifest = null;
+    try {
+      const res = await fetch(FOLEY_MANIFEST_URL);
+      if (!res.ok) return;
+      manifest = await res.json();
+    } catch {
+      return;
+    }
+    const assets = Array.isArray(manifest?.assets) ? manifest.assets : [];
+    if (!assets.length) return;
+
+    const handlers = {
+      'meadow_wind.ogg': (buf) => {
+        if (startFoleyLoop(buf, windRealGain)) foleyLoaded.meadow_wind = true;
+      },
+      'bremen_rain.ogg': (buf) => {
+        if (startFoleyLoop(buf, rainRealGain)) foleyLoaded.bremen_rain = true;
+      },
+      'horse_breathing.ogg': (buf) => {
+        if (startFoleyLoop(buf, horseBreathGain)) foleyLoaded.horse_breathing = true;
+      },
+      'bremen_birds.ogg': (buf) => {
+        if (startFoleyLoop(buf, birdsRealGain)) foleyLoaded.bremen_birds = true;
+      },
+      'pond_water.ogg': (buf) => {
+        if (startFoleyLoop(buf, pondRealGain)) foleyLoaded.pond_water = true;
+      },
+      'tower_projector.ogg': (buf) => {
+        if (startFoleyLoop(buf, projRealGain, (src) => {
+          projRealSrc = src;
+        })) {
+          foleyLoaded.tower_projector = true;
+        }
+      },
+      'bremen_traffic.ogg': (buf) => {
+        if (startFoleyLoop(buf, trafficRealGain)) foleyLoaded.bremen_traffic = true;
+      },
+      'bus_airbrake.ogg': (buf) => {
+        foleyBuffers.bus_airbrake = buf;
+        foleyLoaded.bus_airbrake = true;
+      },
+    };
+
+    await Promise.allSettled(
+      assets.map(async (asset) => {
+        const fname = asset?.filename;
+        const handler = handlers[fname];
+        if (!handler) return;
+        const url = normalizeAssetUrl(asset.path || `./assets/audio/foley/${fname}`);
+        const buffer = await fetchAndDecodeAudio(url);
+        if (buffer && ctx) handler(buffer);
+      })
+    );
+  }
+
+  // --- Spatial 3D bilingual NPC & Bremen world voice system ---
+
+  function indexVoiceManifest(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const byText = new Map();
+    if (raw.byText && typeof raw.byText === 'object') {
+      for (const [k, v] of Object.entries(raw.byText)) {
+        const nk = normalizeVoiceKey(k);
+        if (nk && v?.file) {
+          byText.set(nk, { ...v, file: normalizeAssetUrl(v.file) });
+        }
+      }
+    }
+    const byPrefix = [];
+    if (Array.isArray(raw.byPrefix)) {
+      for (const entry of raw.byPrefix) {
+        const np = normalizeVoiceKey(entry?.prefix);
+        if (np && entry?.file) {
+          byPrefix.push({ ...entry, file: normalizeAssetUrl(entry.file), normPrefix: np });
+        }
+      }
+      byPrefix.sort((a, b) => b.normPrefix.length - a.normPrefix.length);
+    }
+    let world = null;
+    if (raw.world && typeof raw.world === 'object') {
+      world = {
+        bsagArrive: raw.world.bsagArrive?.file
+          ? { ...raw.world.bsagArrive, file: normalizeAssetUrl(raw.world.bsagArrive.file) }
+          : null,
+        bsagDepart: raw.world.bsagDepart?.file
+          ? { ...raw.world.bsagDepart, file: normalizeAssetUrl(raw.world.bsagDepart.file) }
+          : null,
+        ambientMoin: Array.isArray(raw.world.ambientMoin)
+          ? raw.world.ambientMoin
+              .filter((m) => m?.file)
+              .map((m) => ({ ...m, file: normalizeAssetUrl(m.file) }))
+          : [],
+      };
+    }
+    return { byText, byPrefix, world };
+  }
+
+  function loadVoiceManifest(lang = 'en') {
+    const key = lang === 'de' ? 'de' : 'en';
+    if (Object.prototype.hasOwnProperty.call(voiceManifestCache, key)) {
+      return Promise.resolve(voiceManifestCache[key]);
+    }
+    if (voiceManifestPromises[key]) return voiceManifestPromises[key];
+
+    const url = VOICE_MANIFEST_URLS[key];
+    voiceManifestPromises[key] = (async () => {
+      if (typeof fetch !== 'function') {
+        voiceManifestCache[key] = null;
+        return null;
+      }
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          voiceManifestCache[key] = null;
+          return null;
+        }
+        const raw = await res.json();
+        const indexed = indexVoiceManifest(raw);
+        voiceManifestCache[key] = indexed;
+        return indexed;
+      } catch {
+        voiceManifestCache[key] = null;
+        return null;
+      }
+    })();
+    return voiceManifestPromises[key];
+  }
+
+  async function loadVoiceBuffer(url) {
+    if (!ctx || !url) return null;
+    if (voiceBufferCache.has(url)) return voiceBufferCache.get(url);
+    if (voiceBufferInFlight.has(url)) return voiceBufferInFlight.get(url);
+    const p = fetchAndDecodeAudio(url).then((buf) => {
+      voiceBufferInFlight.delete(url);
+      if (buf) voiceBufferCache.set(url, buf);
+      return buf;
+    });
+    voiceBufferInFlight.set(url, p);
+    return p;
+  }
+
+  function resolveVoiceEntry(manifest, npcId, normText) {
+    if (!manifest || !normText) return null;
+    const exact = manifest.byText.get(normText);
+    if (exact && (!npcId || !exact.npc || exact.npc === npcId)) {
+      return exact;
+    }
+    if (exact) return exact;
+    for (let i = 0; i < manifest.byPrefix.length; i++) {
+      const entry = manifest.byPrefix[i];
+      if ((!npcId || entry.npc === npcId) && normText.startsWith(entry.normPrefix)) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  function stopNpcVoice() {
+    voicePlayToken++;
+    if (activeVoice && ctx) {
+      const { src, gain } = activeVoice;
+      activeVoice = null;
+      try {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+        gain.gain.linearRampToValueAtTime(0.0001, now + 0.025);
+        src.onended = null;
+        src.stop(now + 0.03);
+        setTimeout(() => {
+          try {
+            gain.disconnect();
+          } catch {
+            // ignore
+          }
+        }, 60);
+      } catch {
+        // already stopped
+      }
+    } else {
+      activeVoice = null;
+    }
+    isNpcSpeaking = false;
+    setAmbienceDuck(false);
+  }
+
+  async function playNpcVoice(npcId, lineText, worldPos = null, lang = 'en') {
+    if (!enabled) return false;
+    initAudio();
+    if (!ctx || !voiceBus) return false;
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        return false;
+      }
+    }
+
+    // Stop any currently speaking NPC clip immediately (25 ms fade-out)
+    stopNpcVoice();
+    const token = ++voicePlayToken;
+
+    const normText = normalizeVoiceKey(lineText);
+    if (!normText) return false;
+
+    const reqLang = lang === 'de' ? 'de' : 'en';
+    let entry = null;
+    const primaryManifest = await loadVoiceManifest(reqLang);
+    if (token !== voicePlayToken || !enabled) return false;
+    entry = resolveVoiceEntry(primaryManifest, npcId, normText);
+
+    if (!entry && reqLang !== 'en') {
+      const fallbackManifest = await loadVoiceManifest('en');
+      if (token !== voicePlayToken || !enabled) return false;
+      entry = resolveVoiceEntry(fallbackManifest, npcId, normText);
+    }
+
+    if (!entry?.file) return false;
+    const buffer = await loadVoiceBuffer(entry.file);
+    if (!buffer || !enabled || !ctx || token !== voicePlayToken) return false;
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        return false;
+      }
+    }
+    if (!enabled || token !== voicePlayToken) return false;
+
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const clipGain = ctx.createGain();
+    clipGain.gain.setValueAtTime(0.0001, now);
+    clipGain.gain.linearRampToValueAtTime(1.0, now + 0.012);
+
+    const pt = extractPoint(worldPos);
+    if (pt && voicePanner) {
+      setPannerPosition(voicePanner, pt.x, pt.y + 1.55, pt.z, now, 0);
+      src.connect(clipGain);
+      clipGain.connect(voicePanner);
+    } else {
+      src.connect(clipGain);
+      clipGain.connect(voiceBus);
+    }
+
+    activeVoice = { src, gain: clipGain };
+    isNpcSpeaking = true;
+    setAmbienceDuck(true);
+
+    src.onended = () => {
+      if (activeVoice?.src === src) {
+        activeVoice = null;
+        isNpcSpeaking = false;
+        setAmbienceDuck(false);
+      }
+      try {
+        clipGain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+
+    try {
+      src.start(now);
+      return true;
+    } catch {
+      if (activeVoice?.src === src) {
+        activeVoice = null;
+        isNpcSpeaking = false;
+        setAmbienceDuck(false);
+      }
+      return false;
+    }
+  }
+
+  async function playWorldVoice(fileUrl, destNode, gainLevel = 0.9) {
+    if (!enabled || !ctx || !fileUrl || !destNode) return false;
+    const buffer = await loadVoiceBuffer(fileUrl);
+    if (!buffer || !enabled || !ctx) return false;
+    try {
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gainLevel, now);
+      src.connect(g);
+      g.connect(destNode);
+      src.onended = () => {
+        try {
+          g.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+      src.start(now);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearBusVoiceTimers() {
+    if (bsagArriveTimer !== null) {
+      clearTimeout(bsagArriveTimer);
+      bsagArriveTimer = null;
+    }
+    if (bsagDepartTimer !== null) {
+      clearTimeout(bsagDepartTimer);
+      bsagDepartTimer = null;
+    }
+  }
+
+  // --- Synthesized / real spatial one-shots ---
 
   function triggerBusBrakeHiss(t) {
-    if (!ctx || !noiseBuffer || !busPanner) return;
+    if (!ctx || !busPanner) return;
+    if (foleyBuffers.bus_airbrake) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = foleyBuffers.bus_airbrake;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.62, t);
+        src.connect(g);
+        g.connect(busPanner);
+        src.onended = () => {
+          try {
+            g.disconnect();
+          } catch {
+            // ignore
+          }
+        };
+        src.start(t);
+        return;
+      } catch {
+        // fall through to procedural airbrake synth
+      }
+    }
+    if (!noiseBuffer) return;
     const src = ctx.createBufferSource();
     src.buffer = noiseBuffer;
     const flt = ctx.createBiquadFilter();
@@ -488,7 +984,7 @@ export function createSoundscape() {
     }
   }
 
-  function triggerSongbirdPhrase(t) {
+  function triggerSongbirdPhrase(t, gainScale = 1.0) {
     if (!ctx || !birdsPanner) return;
     const notes = 2 + Math.floor(Math.random() * 4);
     const baseFreq = 2500 + Math.random() * 1700;
@@ -512,7 +1008,10 @@ export function createSoundscape() {
       modGain.gain.setValueAtTime(90 + Math.random() * 190, start);
 
       env.gain.setValueAtTime(0.0006, start);
-      env.gain.exponentialRampToValueAtTime(0.085 + Math.random() * 0.04, start + 0.012);
+      env.gain.exponentialRampToValueAtTime(
+        Math.max(0.001, (0.085 + Math.random() * 0.04) * gainScale),
+        start + 0.012
+      );
       env.gain.exponentialRampToValueAtTime(0.0005, start + dur);
 
       mod.connect(modGain);
@@ -601,6 +1100,7 @@ export function createSoundscape() {
       if (Number.isFinite(patch.master)) volumes.master = THREE.MathUtils.clamp(patch.master, 0, 1);
       if (Number.isFinite(patch.ambience)) volumes.ambience = THREE.MathUtils.clamp(patch.ambience, 0, 1);
       if (Number.isFinite(patch.sfx)) volumes.sfx = THREE.MathUtils.clamp(patch.sfx, 0, 1);
+      if (Number.isFinite(patch.voices)) volumes.voices = THREE.MathUtils.clamp(patch.voices, 0, 1);
     }
     persistVolumes(volumes);
     applyBusVolumes(0.08);
@@ -612,6 +1112,11 @@ export function createSoundscape() {
     if (enabled) {
       initAudio();
       if (ctx?.state === 'suspended') await ctx.resume();
+      loadFoleyAssets();
+      loadVoiceManifest('en');
+    } else {
+      clearBusVoiceTimers();
+      stopNpcVoice();
     }
     applyBusVolumes(0.18);
     return enabled;
@@ -625,15 +1130,30 @@ export function createSoundscape() {
     const wetness = weatherState?.wetness ?? 0;
     const daylight = weatherState?.daylight ?? 0.6;
 
-    // 1. Weather beds & interior lowpass
+    // 1. Weather beds & interior lowpass (real meadow_wind.ogg & bremen_rain.ogg crossfade smoothly over synth)
     const gust = 0.72 + 0.28 * Math.sin(nowSec * 0.42) + 0.15 * Math.sin(nowSec * 1.13);
     const windAmt = THREE.MathUtils.clamp(windStr * 0.28 * gust, 0.02, 0.52);
-    windGain.gain.setTargetAtTime(windAmt, t, 0.25);
+    const windSynthScale = foleyLoaded.meadow_wind ? 0.18 : 1.0;
+    windGain.gain.setTargetAtTime(windAmt * windSynthScale, t, 0.25);
     windFilter.frequency.setTargetAtTime(220 + windStr * 290 * gust, t, 0.25);
+    if (windRealGain) {
+      const windRealAmt = foleyLoaded.meadow_wind
+        ? THREE.MathUtils.clamp(windStr * 0.36 * gust, 0.025, 0.54)
+        : 0.0;
+      windRealGain.gain.setTargetAtTime(windRealAmt, t, 0.25);
+    }
 
     const rainAmt = THREE.MathUtils.clamp(rainStr * 0.48, 0, 0.5);
-    rainGain.gain.setTargetAtTime(rainAmt, t, 0.25);
+    const rainActive = rainStr > 0.02;
+    const rainSynthScale = foleyLoaded.bremen_rain && rainActive ? 0.15 : 1.0;
+    rainGain.gain.setTargetAtTime(rainActive ? rainAmt * rainSynthScale : 0.0, t, 0.25);
     rainFilter.frequency.setTargetAtTime(1400 - rainStr * 520, t, 0.25);
+    if (rainRealGain) {
+      const rainRealAmt = foleyLoaded.bremen_rain && rainActive
+        ? THREE.MathUtils.clamp(rainStr * 0.52, 0, 0.56)
+        : 0.0;
+      rainRealGain.gain.setTargetAtTime(rainRealAmt, t, 0.25);
+    }
 
     const inside = surfaceType === 'concrete_interior';
     interiorFilter.frequency.setTargetAtTime(inside ? 780 : 16000, t, 0.22);
@@ -647,16 +1167,22 @@ export function createSoundscape() {
     const natureSnap = spatialCtx?.natureSnap || null;
     const npcSnap = spatialCtx?.npcSnap || null;
     const projState = spatialCtx?.projectionState || null;
+    const enWorldVoices = voiceManifestCache.en?.world || null;
 
-    // 3. Ludwig-Roselius-Allee traffic ambience rumble (boosted with wetness)
+    // 3. Ludwig-Roselius-Allee traffic ambience rumble (+ real bremen_traffic.ogg)
     const lraPt = extractPoint(bremenSnap?.lraPoint);
     if (lraPt && trafficAmbiencePanner) {
       setPannerPosition(trafficAmbiencePanner, lraPt.x, lraPt.y, lraPt.z, t, 0.12);
       const wetBoost = 1 + wetness * 0.55;
       trafficFilter.frequency.setTargetAtTime(280 + wetness * 260, t, 0.25);
-      trafficGain.gain.setTargetAtTime(0.18 * wetBoost, t, 0.25);
-    } else if (trafficGain) {
-      trafficGain.gain.setTargetAtTime(0.0, t, 0.25);
+      const trafficSynthScale = foleyLoaded.bremen_traffic ? 0.18 : 1.0;
+      trafficGain.gain.setTargetAtTime(0.18 * wetBoost * trafficSynthScale, t, 0.25);
+      if (trafficRealGain) {
+        trafficRealGain.gain.setTargetAtTime(foleyLoaded.bremen_traffic ? 0.34 * wetBoost : 0.0, t, 0.25);
+      }
+    } else {
+      if (trafficGain) trafficGain.gain.setTargetAtTime(0.0, t, 0.25);
+      if (trafficRealGain) trafficRealGain.gain.setTargetAtTime(0.0, t, 0.25);
     }
 
     // 4. Passing car tire whoosh + Doppler bandpass shift from radial velocity
@@ -687,11 +1213,14 @@ export function createSoundscape() {
       passCarGain.gain.setTargetAtTime(0.0, t, 0.15);
     }
 
-    // 5. BSAG electric bus traction whine + brake hiss + departure chime
+    // 5. BSAG electric bus traction whine + real/synth airbrake + departure chime + Line 25 announcements
     const bus = bremenSnap?.bus;
     const busPt = extractPoint(bus);
     if (busPt && busPanner) {
       setPannerPosition(busPanner, busPt.x, busPt.y + 1.4, busPt.z, t, 0.08);
+      if (busVoicePanner) {
+        setPannerPosition(busVoicePanner, busPt.x, busPt.y + 1.8, busPt.z, t, 0.08);
+      }
       const busSpeed = Math.max(0, bus.speed ?? 0);
       const dist = hasListener
         ? Math.hypot(busPt.x - _camPos.x, busPt.y - _camPos.y, busPt.z - _camPos.z)
@@ -706,13 +1235,37 @@ export function createSoundscape() {
       const distFade = inRange ? 1 - THREE.MathUtils.smoothstep(dist, 50, 140) : 0;
       busMotorGain.gain.setTargetAtTime((idleHum + speedMix * 0.13) * distFade, t, 0.15);
 
-      if (inRange && bus.justStopped) triggerBusBrakeHiss(t);
-      if (inRange && bus.justDeparted) triggerBusDepartureChime(t);
+      if (inRange && bus.justStopped) {
+        triggerBusBrakeHiss(t);
+        if (dist < 65 && enWorldVoices?.bsagArrive?.file && busVoicePanner) {
+          if (bsagArriveTimer !== null) clearTimeout(bsagArriveTimer);
+          const arriveFile = enWorldVoices.bsagArrive.file;
+          bsagArriveTimer = setTimeout(() => {
+            bsagArriveTimer = null;
+            if (enabled && ctx && busVoicePanner) {
+              playWorldVoice(arriveFile, busVoicePanner, 0.92);
+            }
+          }, 650);
+        }
+      }
+      if (inRange && bus.justDeparted) {
+        triggerBusDepartureChime(t);
+        if (dist < 55 && enWorldVoices?.bsagDepart?.file && busVoicePanner) {
+          if (bsagDepartTimer !== null) clearTimeout(bsagDepartTimer);
+          const departFile = enWorldVoices.bsagDepart.file;
+          bsagDepartTimer = setTimeout(() => {
+            bsagDepartTimer = null;
+            if (enabled && ctx && busVoicePanner) {
+              playWorldVoice(departFile, busVoicePanner, 0.90);
+            }
+          }, 300);
+        }
+      }
     } else if (busMotorGain) {
       busMotorGain.gain.setTargetAtTime(0.0, t, 0.2);
     }
 
-    // 6. Pond water lap
+    // 6. Pond water lap (+ real pond_water.ogg)
     const pondPt = extractPoint(natureSnap?.nearestPond);
     if (pondPt && pondPanner) {
       const dist = Number.isFinite(natureSnap.nearestPond.dist)
@@ -724,15 +1277,24 @@ export function createSoundscape() {
         setPannerPosition(pondPanner, pondPt.x, pondPt.y, pondPt.z, t, 0.15);
         const fade = 1 - THREE.MathUtils.smoothstep(dist, 12, 72);
         const amp = (0.10 + windStr * 0.09) * fade;
-        pondGain.gain.setTargetAtTime(amp, t, 0.25);
+        pondGain.gain.setTargetAtTime(foleyLoaded.pond_water ? amp * 0.16 : amp, t, 0.25);
+        if (pondRealGain) {
+          pondRealGain.gain.setTargetAtTime(
+            foleyLoaded.pond_water ? (0.28 + windStr * 0.16) * fade : 0.0,
+            t,
+            0.25
+          );
+        }
       } else {
         pondGain.gain.setTargetAtTime(0.0, t, 0.25);
+        if (pondRealGain) pondRealGain.gain.setTargetAtTime(0.0, t, 0.25);
       }
-    } else if (pondGain) {
-      pondGain.gain.setTargetAtTime(0.0, t, 0.25);
+    } else {
+      if (pondGain) pondGain.gain.setTargetAtTime(0.0, t, 0.25);
+      if (pondRealGain) pondRealGain.gain.setTargetAtTime(0.0, t, 0.25);
     }
 
-    // 7. Daytime stochastic woodland songbirds
+    // 7. Daytime woodland songbirds (real bremen_birds.ogg bed + subtle accent FM chirps)
     const woodPt = extractPoint(natureSnap?.nearestWoodland);
     if (woodPt && birdsPanner && daylight > 0.2 && rainStr < 0.55) {
       const dist = Number.isFinite(natureSnap.nearestWoodland.dist)
@@ -742,14 +1304,50 @@ export function createSoundscape() {
           : 999;
       if (dist < 105) {
         setPannerPosition(birdsPanner, woodPt.x, woodPt.y, woodPt.z, t, 0.2);
-        if (nowSec >= nextBirdSec) {
-          triggerSongbirdPhrase(t);
-          nextBirdSec = nowSec + 1.9 + Math.random() * 4.2;
+        if (birdsRealGain) {
+          if (foleyLoaded.bremen_birds) {
+            const fade = 1 - THREE.MathUtils.smoothstep(dist, 18, 102);
+            const dayFactor = THREE.MathUtils.smoothstep(daylight, 0.2, 0.45);
+            const rainFactor = 1 - THREE.MathUtils.smoothstep(rainStr, 0.25, 0.55);
+            birdsRealGain.gain.setTargetAtTime(0.46 * fade * dayFactor * rainFactor, t, 0.35);
+          } else {
+            birdsRealGain.gain.setTargetAtTime(0.0, t, 0.3);
+          }
         }
+        if (nowSec >= nextBirdSec) {
+          if (foleyLoaded.bremen_birds) {
+            triggerSongbirdPhrase(t, 0.35);
+            nextBirdSec = nowSec + 7.5 + Math.random() * 11.0;
+          } else {
+            triggerSongbirdPhrase(t, 1.0);
+            nextBirdSec = nowSec + 1.9 + Math.random() * 4.2;
+          }
+        }
+      } else if (birdsRealGain) {
+        birdsRealGain.gain.setTargetAtTime(0.0, t, 0.3);
       }
+    } else if (birdsRealGain) {
+      birdsRealGain.gain.setTargetAtTime(0.0, t, 0.3);
     }
 
-    // 8. Nearest NPC walker rhythmic footsteps (< 22 m)
+    // 7b. Spatial calm resting thoroughbred breathing (Running Thunder in the meadow)
+    const horsePt = extractPoint(spatialCtx?.sleepingHorsePos);
+    if (horsePt && horsePanner && horseBreathGain && foleyLoaded.horse_breathing) {
+      const dist = hasListener
+        ? Math.hypot(horsePt.x - _camPos.x, horsePt.y + 0.55 - _camPos.y, horsePt.z - _camPos.z)
+        : 999;
+      if (dist < 30) {
+        setPannerPosition(horsePanner, horsePt.x, horsePt.y + 0.55, horsePt.z, t, 0.12);
+        const fade = 1 - THREE.MathUtils.smoothstep(dist, 4.5, 28);
+        horseBreathGain.gain.setTargetAtTime(0.48 * fade, t, 0.22);
+      } else {
+        horseBreathGain.gain.setTargetAtTime(0.0, t, 0.25);
+      }
+    } else if (horseBreathGain) {
+      horseBreathGain.gain.setTargetAtTime(0.0, t, 0.25);
+    }
+
+    // 8. Nearest NPC walker rhythmic footsteps (< 22 m) + occasional close-pass "Moin!" (< 3.8 m, 45 s cooldown)
     const walker = npcSnap?.nearestWalker;
     const walkerPt = extractPoint(walker);
     if (walkerPt && npcPanner) {
@@ -759,13 +1357,32 @@ export function createSoundscape() {
           ? Math.hypot(walkerPt.x - _camPos.x, walkerPt.y - _camPos.y, walkerPt.z - _camPos.z)
           : 999;
       const wSpeed = walker.speed ?? 1.25;
-      if (dist < 22 && wSpeed > 0.15) {
+      if (dist < 22) {
         setPannerPosition(npcPanner, walkerPt.x, walkerPt.y, walkerPt.z, t, 0.06);
-        if (nowSec >= nextNpcStepSec) {
+        if (npcVoicePanner) {
+          setPannerPosition(npcVoicePanner, walkerPt.x, walkerPt.y + 1.55, walkerPt.z, t, 0.06);
+        }
+        if (wSpeed > 0.15 && nowSec >= nextNpcStepSec) {
           const prox = 1 - THREE.MathUtils.smoothstep(dist, 4, 22);
           triggerNpcStep(t, 0.16 * prox);
           const cadence = THREE.MathUtils.clamp(0.72 / Math.max(0.6, wSpeed), 0.36, 0.68);
           nextNpcStepSec = nowSec + cadence;
+        }
+        if (
+          dist < 3.8 &&
+          !isNpcSpeaking &&
+          nowSec - lastAmbientMoinSec >= 45 &&
+          nowSec >= nextMoinRollSec &&
+          enWorldVoices?.ambientMoin?.length &&
+          npcVoicePanner
+        ) {
+          nextMoinRollSec = nowSec + 1.0;
+          if (Math.random() < 0.65) {
+            lastAmbientMoinSec = nowSec;
+            const clips = enWorldVoices.ambientMoin;
+            const pick = clips[Math.floor(Math.random() * clips.length)];
+            if (pick?.file) playWorldVoice(pick.file, npcVoicePanner, 0.88);
+          }
         }
       }
     }
@@ -797,7 +1414,7 @@ export function createSoundscape() {
       cyclistGain.gain.setTargetAtTime(0.0, t, 0.15);
     }
 
-    // 10. Tower Muybridge projector cooling fan hum & optical shutter clicks (direct to ambienceBus)
+    // 10. Tower Muybridge projector (real tower_projector.ogg + cooling fan & optical shutter clicks, direct to ambienceBus)
     const projPositions = projState?.projectorWorldPositions;
     if (projPositions?.length && towerProjectorPanner) {
       let bestP = null;
@@ -823,7 +1440,17 @@ export function createSoundscape() {
         setPannerPosition(towerProjectorPanner, bestP.x, bestP.y ?? 5, bestP.z, t, 0.08);
         const fade = 1 - THREE.MathUtils.smoothstep(dist, 12, 58);
         const fanLvl = (0.14 + projVis * 0.08 + energy * 0.06) * fade;
-        projFanGain.gain.setTargetAtTime(fanLvl, t, 0.18);
+        projFanGain.gain.setTargetAtTime(foleyLoaded.tower_projector ? fanLvl * 0.18 : fanLvl, t, 0.18);
+
+        if (projRealGain) {
+          const realLvl = foleyLoaded.tower_projector
+            ? (0.26 + projVis * 0.22 + energy * 0.14) * fade
+            : 0.0;
+          projRealGain.gain.setTargetAtTime(realLvl, t, 0.18);
+        }
+        if (projRealSrc?.playbackRate) {
+          projRealSrc.playbackRate.setTargetAtTime(0.85 + energy * 0.45, t, 0.15);
+        }
 
         if (projState.jumped) {
           triggerProjectorShutterClick(t, 0.22 * fade);
@@ -831,14 +1458,17 @@ export function createSoundscape() {
           nextShutterClickSec = nowSec + 0.095;
         } else if (nowSec >= nextShutterClickSec) {
           const rateHz = 6 + energy * 12; // 6–18 Hz driven by motion energy
-          triggerProjectorShutterClick(t, (0.09 + energy * 0.10) * fade);
+          const clickScale = foleyLoaded.tower_projector ? 0.25 : 1.0;
+          triggerProjectorShutterClick(t, (0.09 + energy * 0.10) * fade * clickScale);
           nextShutterClickSec = nowSec + 1 / rateHz;
         }
       } else {
         projFanGain.gain.setTargetAtTime(0.0, t, 0.2);
+        if (projRealGain) projRealGain.gain.setTargetAtTime(0.0, t, 0.2);
       }
-    } else if (projFanGain) {
-      projFanGain.gain.setTargetAtTime(0.0, t, 0.2);
+    } else {
+      if (projFanGain) projFanGain.gain.setTargetAtTime(0.0, t, 0.2);
+      if (projRealGain) projRealGain.gain.setTargetAtTime(0.0, t, 0.2);
     }
 
     // 11. Subtle player bicycle tire & freewheel hum
@@ -1153,5 +1783,8 @@ export function createSoundscape() {
     playShutter,
     playCameraShutter: playShutter,
     playDiscovery,
+    playNpcVoice,
+    stopNpcVoice,
+    normalizeVoiceKey,
   };
 }

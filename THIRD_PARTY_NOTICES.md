@@ -58,6 +58,25 @@ Note: `bus_bsag.glb` (BSAG eCitaro G Line 25), `dhl_packstation.glb` (DHL Packst
 
 The playable visitor (`visitor.glb`) and five Bremen NPCs (`npc_maren.glb`, `npc_hannes.glb`, `npc_lina.glb`, `npc_tarek.glb`, `npc_svenja.glb`) are built from [MakeHuman / MPFB2](http://www.makehumancommunity.org/) CC0 base human meshes and PBR clothing/skin/eye textures.
 
+## Bremen Field-Recording Foley Audio (assets/audio/foley/)
+
+The following open-licensed field recordings were sourced from [Wikimedia Commons](https://commons.wikimedia.org/) and normalized/encoded to Opus (`.ogg`, 48 kHz, 48 kbps VBR, highpass 35 Hz, EBU R128 −18 LUFS) via `scripts/fetch_bremen_foley.py`:
+
+| Local Asset | Wikimedia Commons Source | Author | License |
+| --- | --- | --- | --- |
+| `meadow_wind.ogg` | [File:Het ruisen van de wind - SoundCloud - Beeld en Geluid.ogg](https://commons.wikimedia.org/wiki/File:Het_ruisen_van_de_wind_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| `bremen_rain.ogg` | [File:Regen met druipwater - SoundCloud - Beeld en Geluid.ogg](https://commons.wikimedia.org/wiki/File:Regen_met_druipwater_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| `horse_breathing.ogg` | [File:Horse sound effect.wav](https://commons.wikimedia.org/wiki/File:Horse_sound_effect.wav) | Zagzav12 | [CC0](http://creativecommons.org/publicdomain/zero/1.0/deed.en) |
+| `bremen_birds.ogg` | [File:Common Blackbird song (Turdus merula).ogg](https://commons.wikimedia.org/wiki/File:Common_Blackbird_song_(Turdus_merula).ogg) | Diana Tudor | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| `pond_water.ogg` | [File:Het kabbelen van water - SoundCloud - Beeld en Geluid.ogg](https://commons.wikimedia.org/wiki/File:Het_kabbelen_van_water_-_SoundCloud_-_Beeld_en_Geluid.ogg) | Beeld en Geluid | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| `tower_projector.ogg` | [File:WWS Super8MovieProjector8211Projection.ogg](https://commons.wikimedia.org/wiki/File:WWS_Super8MovieProjector8211Projection.ogg) | Work With Sounds / La Fonderie | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0) |
+| `bremen_traffic.ogg` | [File:Ambient sound street traffic Berlin 2026-05-17.oga](https://commons.wikimedia.org/wiki/File:Ambient_sound_street_traffic_Berlin_2026-05-17.oga) | Panjamo | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| `bus_airbrake.ogg` | [File:Train automatic inner door opening closing 02.ogg](https://commons.wikimedia.org/wiki/File:Train_automatic_inner_door_opening_closing_02.ogg) | ezwa | Public domain |
+
+### First-Party / AI-Generated Audio (`assets/audio/voices/`)
+
+Bilingual English and German NPC dialogues, BSAG Line 25 transit announcements, and ambient Bremen greetings in `assets/audio/voices/` are first-party AI-generated audio synthesized via Google Gemini TTS (`gemini-3.8-flash-tts`) using `scripts/generate_bremen_voices.py` and `scripts/generate_bremen_voices_de.py`.
+
 ## FluffyGrass
 
 The shader-instanced racecourse grass is an original adaptation of the rendering ideas demonstrated by [thebenezer/FluffyGrass](https://github.com/thebenezer/FluffyGrass), commit `34745a1028067e90591bd388df60117edbefa23a`. No model or texture asset from that repository is distributed here; this project generates its own tuft mask and uses a shader integrated with Three.js r171 lighting and fog.

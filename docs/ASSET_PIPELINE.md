@@ -73,7 +73,39 @@ All modern Bremen vehicles, mobility props, companion dog, and rigged NPCs are e
 
 ---
 
-## 4. Bremen Geodata, Architecture & Botanical Assets
+## 4. Bilingual Voiceover & Field-Recorded Bremen Foley Audio
+
+The 3D HRTF soundscape (`src/audio/soundscape.js`) and bilingual English / Deutsch UI (`src/game/i18n.js`, controlled via the Title `EN`/`DE` switcher or the `Language` dropdown in Options and persisted in `localStorage`) pair real field recordings with language-matched voice clips, mixed via independent **Master**, **Ambience**, **Effects**, and **Voices** sliders in Options.
+
+### 4a. Bilingual Gemini TTS Voice Clips (`126` Opus `.ogg` clips)
+- **English + Transit & Ambient pack (`assets/audio/voices/`, `65` clips)**: English NPC dialogue lines, BSAG Linie 25 German transit PA announcements, and ambient *"Moin!"* greetings.
+  - **Generator script**: `scripts/generate_bremen_voices.py`
+- **Native North-German NPC pack (`assets/audio/voices/de/`, `61` clips)**: Native North-German dialogue clips played automatically when Deutsch (`de`) is selected.
+  - **Generator script**: `scripts/generate_bremen_voices_de.py`
+- **Reproducible commands**:
+  ```bash
+  python3 scripts/generate_bremen_voices.py
+  python3 scripts/generate_bremen_voices_de.py
+  ```
+
+### 4b. Field-Recorded Bremen Foley Tracks (`assets/audio/foley/`, `8` tracks · `495 KB` total)
+- **Fetch & transcode script**: `scripts/fetch_bremen_foley.py` — Downloads and normalizes 8 real field-recorded environmental and mechanical foley tracks into compact runtime audio under `assets/audio/foley/` (`495 KB` total):
+  1. Sleeping-horse breathing (spatialized at the opening infield meadow horse)
+  2. Eurasian blackbird song (infield trees & treeline)
+  3. North-Sea lowland wind (dynamic weather-coupled meadow ambience)
+  4. North-Sea rain (weather-reactive rainfall bed)
+  5. 16mm projector mechanism (commentator tower interior Muybridge array)
+  6. Pond water (carved infield OSM ponds)
+  7. German street traffic (Ludwig-Roselius-Allee corridor bed)
+  8. Pneumatic bus air-brake (BSAG eCitaro G Bus 25 stops)
+- **Reproducible command**:
+  ```bash
+  python3 scripts/fetch_bremen_foley.py
+  ```
+
+---
+
+## 5. Bremen Geodata, Architecture & Botanical Assets
 
 | Script | Purpose | Output |
 | --- | --- | --- |
@@ -85,7 +117,7 @@ All modern Bremen vehicles, mobility props, companion dog, and rigged NPCs are e
 
 ---
 
-## 5. Verification Checklist After Asset Changes
+## 6. Verification Checklist After Asset Changes
 
 1. Run `npm run build` and verify updated `.glb` timestamps in `dist/assets/models/` (confirm no `.blend` files are copied to `dist/`).
 2. Start `npm run preview` (`http://localhost:4173/`) and inspect in Chromium:

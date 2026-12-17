@@ -12,6 +12,14 @@ import {
   isStageComplete,
   isReadyForSynthesis,
 } from './questData.js';
+import {
+  getLang,
+  t,
+  LANDMARKS_DE,
+  QUEST_DE,
+  PLACARDS_DE,
+  NPC_ROLES_DE,
+} from './i18n.js';
 
 /**
  * Exploration Gameplay System for Galopprennbahn Bremen (2026):
@@ -60,6 +68,8 @@ export function createGameplaySystem({
   onOpenProjectorDesk = null,
   onOpenPlacard = null,
   onMountBike = null,
+  onVoiceLine = null,
+  onVoiceStop = null,
   architecture = null,
   bicycle = null,
 }) {
@@ -263,6 +273,22 @@ export function createGameplaySystem({
     return landmarks.find((lm) => lm.id === canon || lm.id === id) || null;
   }
 
+  function getLandmarkText(lm, lang = getLang()) {
+    if (!lm) return { title: '', subtitle: '', note: '' };
+    const de = lang === 'de' ? LANDMARKS_DE[lm.id] : null;
+    return {
+      title: de?.title || lm.title,
+      subtitle: de?.subtitle || lm.subtitle,
+      note: de?.note || lm.note,
+    };
+  }
+
+  function getNpcRole(npc, lang = getLang()) {
+    if (!npc) return '';
+    if (typeof npc.getRole === 'function') return npc.getRole(lang);
+    return lang === 'de' && NPC_ROLES_DE[npc.id] ? NPC_ROLES_DE[npc.id] : npc.role;
+  }
+
   // =========================================================================
   // 2. QUEST ENGINE ("Spuren der Rennbahn") & ARCHIVAL PLACARDS
   // =========================================================================
@@ -312,22 +338,25 @@ export function createGameplaySystem({
     }
 
     if (!silent && newlyCompleted.length > 0) {
+      const isDe = getLang() === 'de';
+      const compTitle = isDe ? QUEST_DE.completionTitle : COMPLETION_TITLE;
       for (const st of newlyCompleted) {
         const isFinal = st.id === 'curatorial-synthesis';
+        const stTitle = (isDe && QUEST_DE.stages?.[st.id]?.title) || st.title;
         if (onToast) {
           onToast(
             isFinal
-              ? `Quest Complete — ${COMPLETION_TITLE}`
-              : `Spuren der Rennbahn: "${st.title}" complete`
+              ? t('toast.questComplete', { title: compTitle })
+              : t('toast.questStageComplete', { title: stTitle })
           );
         }
         if (onDiscovery) {
           onDiscovery('quest', {
             stageId: st.id,
             stageIndex: st.index,
-            title: st.title,
+            title: stTitle,
             completed: questState.completed,
-            completionTitle: isFinal ? COMPLETION_TITLE : null,
+            completionTitle: isFinal ? compTitle : null,
           });
         }
       }
@@ -340,14 +369,16 @@ export function createGameplaySystem({
   recalculateQuest({ silent: true });
 
   function getQuestSnapshot() {
+    const isDe = getLang() === 'de';
     const evalState = buildQuestEvalState();
     const readyForSynthesis = isReadyForSynthesis(evalState);
     const stages = QUEST_STAGES.map((st) => {
+      const stDe = isDe ? QUEST_DE.stages?.[st.id] : null;
       const objectives = st.objectives.map((obj) => ({
         id: obj.id,
         kind: obj.kind,
         targetId: obj.targetId,
-        label: obj.label,
+        label: stDe?.objectives?.[obj.id] || obj.label,
         done: obj.check(evalState),
       }));
       const done =
@@ -356,8 +387,8 @@ export function createGameplaySystem({
       return {
         index: st.index,
         id: st.id,
-        title: st.title,
-        summary: st.summary,
+        title: stDe?.title || st.title,
+        summary: stDe?.summary || st.summary,
         done,
         objectives,
       };
@@ -369,8 +400,8 @@ export function createGameplaySystem({
       : activeStage.objectives.find((o) => !o.done) || activeStage.objectives[0] || null;
 
     return {
-      title: QUEST_TITLE,
-      completionTitle: COMPLETION_TITLE,
+      title: isDe ? QUEST_DE.title : QUEST_TITLE,
+      completionTitle: isDe ? QUEST_DE.completionTitle : COMPLETION_TITLE,
       stageIndex: questState.stageIndex,
       totalStages: QUEST_STAGES.length,
       completedStages: Array.from(questState.completedStages),
@@ -385,7 +416,12 @@ export function createGameplaySystem({
 
   function getPlacardById(id) {
     if (!id) return null;
-    return TOWER_PLACARDS.find((p) => p.id === id) || null;
+    const base = TOWER_PLACARDS.find((p) => p.id === id) || null;
+    if (!base) return null;
+    if (getLang() === 'de' && PLACARDS_DE[base.id]) {
+      return { ...base, ...PLACARDS_DE[base.id] };
+    }
+    return base;
   }
 
   function recordProjectorUsed() {
@@ -395,7 +431,7 @@ export function createGameplaySystem({
     persist();
     emitJournal();
     if (isNew && onToast) {
-      onToast('Tower Rear-Projection Desk operated — logged in Field Journal');
+      onToast(t('toast.projectorOperated'));
     }
     return isNew;
   }
@@ -407,7 +443,7 @@ export function createGameplaySystem({
     persist();
     emitJournal();
     if (isNew && onToast) {
-      onToast('Bremen Bicycle Ride logged — explore Ludwig-Roselius-Allee');
+      onToast(t('toast.bikeLogged'));
     }
     return isNew;
   }
@@ -427,7 +463,7 @@ export function createGameplaySystem({
   // =========================================================================
   // 3. DIALOGUE STATE & INTERACTION ENGINE
   // =========================================================================
-  let activeDialogue = null; // { npc, lines: string[], index: number }
+  let activeDialogue = null; // { npc, lines: string[], index: number, ctx: object }
 
   function emitJournal() {
     if (onJournalChange) onJournalChange(getJournalSnapshot());
@@ -440,7 +476,7 @@ export function createGameplaySystem({
           ? {
               open: true,
               speaker: activeDialogue.npc.name,
-              role: activeDialogue.npc.role,
+              role: getNpcRole(activeDialogue.npc),
               text: activeDialogue.lines[activeDialogue.index],
               page: activeDialogue.index + 1,
               total: activeDialogue.lines.length,
@@ -456,30 +492,36 @@ export function createGameplaySystem({
       activeDialogue.npc.talking = false;
     }
 
+    const lang = getLang();
     const alreadyMet = metNpcs.has(npc.id);
     const questSnap = getQuestSnapshot();
     const completingSynthesis =
       npc.id === 'maren' && questSnap.readyForSynthesis && !questState.epilogueSeen;
 
-    const ctx = {
+    const baseCtx = {
       isNight: (weatherState?.daylight ?? 0.7) < 0.22,
       isWet: (weatherState?.wetness ?? 0.2) > 0.45,
       alreadyMet,
       met: alreadyMet,
       completingSynthesis,
+    };
+    const ctx = {
+      ...baseCtx,
+      lang,
       quest: questSnap,
     };
-    const lines = npc.getDialogue(ctx);
+    const lines = npc.getDialogue(ctx) || [];
     npc.talking = true;
-    activeDialogue = { npc, lines, index: 0 };
+    activeDialogue = { npc, lines, index: 0, ctx: baseCtx };
 
+    const role = getNpcRole(npc, lang);
     let changed = false;
     if (!alreadyMet) {
       metNpcs.add(npc.id);
       npc.met = true;
       changed = true;
-      if (onToast) onToast(`Met ${npc.name} — ${npc.role}`);
-      if (onDiscovery) onDiscovery('npc', { id: npc.id, name: npc.name, role: npc.role });
+      if (onToast) onToast(t('toast.metNpc', { name: npc.name, role }));
+      if (onDiscovery) onDiscovery('npc', { id: npc.id, name: npc.name, role });
     }
 
     if (completingSynthesis) {
@@ -495,6 +537,9 @@ export function createGameplaySystem({
     }
 
     emitDialogue();
+    if (lines.length > 0) {
+      onVoiceLine?.(npc.id, lines[0], npc.worldPos, lang);
+    }
   }
 
   function advanceDialogue() {
@@ -502,6 +547,12 @@ export function createGameplaySystem({
     if (activeDialogue.index + 1 < activeDialogue.lines.length) {
       activeDialogue.index++;
       emitDialogue();
+      onVoiceLine?.(
+        activeDialogue.npc.id,
+        activeDialogue.lines[activeDialogue.index],
+        activeDialogue.npc.worldPos,
+        getLang()
+      );
       return true;
     }
     closeDialogue();
@@ -513,10 +564,38 @@ export function createGameplaySystem({
     activeDialogue.npc.talking = false;
     activeDialogue = null;
     emitDialogue();
+    onVoiceStop?.();
+  }
+
+  function refreshLanguage() {
+    const lang = getLang();
+    if (activeDialogue) {
+      const ctx = {
+        ...activeDialogue.ctx,
+        lang,
+        quest: getQuestSnapshot(),
+      };
+      const nextLines = activeDialogue.npc.getDialogue(ctx) || [];
+      if (nextLines.length > 0) {
+        activeDialogue.lines = nextLines;
+        activeDialogue.index = Math.min(activeDialogue.index, nextLines.length - 1);
+        emitDialogue();
+        onVoiceLine?.(
+          activeDialogue.npc.id,
+          activeDialogue.lines[activeDialogue.index],
+          activeDialogue.npc.worldPos,
+          lang
+        );
+      } else {
+        closeDialogue();
+      }
+    }
+    emitJournal();
   }
 
   function discoverLandmark(lm, photoUrl = null, { skipQuest = false } = {}) {
     if (!lm) return false;
+    const loc = getLandmarkText(lm);
     const isNew = !discoveredLandmarks.has(lm.id);
     if (isNew) {
       discoveredLandmarks.add(lm.id);
@@ -526,8 +605,8 @@ export function createGameplaySystem({
       const existing = photos.find((p) => p.id === lm.id);
       const entry = {
         id: lm.id,
-        title: lm.title,
-        subtitle: lm.subtitle,
+        title: loc.title,
+        subtitle: loc.subtitle,
         dataUrl: photoUrl,
       };
       if (existing) Object.assign(existing, entry);
@@ -535,7 +614,7 @@ export function createGameplaySystem({
       if (photos.length > 10) photos.pop();
     }
     if (isNew && onDiscovery) {
-      onDiscovery('landmark', { id: lm.id, title: lm.title, subtitle: lm.subtitle });
+      onDiscovery('landmark', { id: lm.id, title: loc.title, subtitle: loc.subtitle });
     }
     if (!skipQuest) {
       recalculateQuest();
@@ -545,8 +624,12 @@ export function createGameplaySystem({
     if (onToast) {
       onToast(
         isNew
-          ? `Field Note Logged (${discoveredLandmarks.size}/${landmarks.length}): ${lm.title}`
-          : `Observed: ${lm.title}`
+          ? t('toast.fieldNoteLogged', {
+              count: discoveredLandmarks.size,
+              total: landmarks.length,
+              title: loc.title,
+            })
+          : t('toast.observedLandmark', { title: loc.title })
       );
     }
     return isNew;
@@ -591,21 +674,22 @@ export function createGameplaySystem({
 
     const nearLm = findNearestPhotoLandmark(playerPos);
     if (nearLm) {
+      const loc = getLandmarkText(nearLm);
       photoLandmarks.add(nearLm.id);
       discoverLandmark(nearLm, dataUrl, { skipQuest: true });
       if (onDiscovery) {
-        onDiscovery('photo', { landmarkId: nearLm.id, title: nearLm.title });
+        onDiscovery('photo', { landmarkId: nearLm.id, title: loc.title });
       }
       recalculateQuest();
       persist();
       emitJournal();
-      return { landmark: nearLm.id, title: nearLm.title, dataUrl };
+      return { landmark: nearLm.id, title: loc.title, dataUrl };
     }
 
     const label = weatherState?.label || 'Galopprennbahn Bremen';
     const entry = {
       id: `snap-${Date.now()}`,
-      title: 'Bremen Field Snapshot',
+      title: t('toast.snapshotTitle'),
       subtitle: label,
       dataUrl,
     };
@@ -617,7 +701,7 @@ export function createGameplaySystem({
     recalculateQuest();
     persist();
     emitJournal();
-    if (onToast) onToast('Saved 35mm field photo to Journal (J)');
+    if (onToast) onToast(t('toast.savedPhoto'));
     return { landmark: null, title: entry.title, dataUrl };
   }
 
@@ -671,8 +755,8 @@ export function createGameplaySystem({
       return {
         type: 'dialogue',
         key: 'E',
-        label: 'Continue dialogue',
-        prompt: 'Press E / Space to continue · Esc to close',
+        label: t('prompt.dialogueLabel'),
+        prompt: t('prompt.dialogue'),
         target: activeDialogue.npc,
       };
     }
@@ -681,8 +765,8 @@ export function createGameplaySystem({
       return {
         type: 'placard',
         key: 'E',
-        label: 'Close archival placard',
-        prompt: 'Press E / Esc to close placard',
+        label: t('prompt.placardCloseLabel'),
+        prompt: t('prompt.placardClose'),
         target: null,
       };
     }
@@ -692,8 +776,8 @@ export function createGameplaySystem({
       return {
         type: 'door',
         key: 'E',
-        label: open ? 'Close tower door' : 'Open tower door',
-        prompt: open ? 'Press E to close tower door' : 'Press E to open tower door',
+        label: open ? t('prompt.doorCloseLabel') : t('prompt.doorOpenLabel'),
+        prompt: open ? t('prompt.doorClose') : t('prompt.doorOpen'),
         target: nearestRearDoor,
       };
     }
@@ -713,15 +797,19 @@ export function createGameplaySystem({
     );
     if (consoleTarget) {
       const title =
-        consoleTarget.label ||
-        (consoleTarget.floorLabel
-          ? `Projector Desk (${consoleTarget.floorLabel})`
-          : 'Projector Control Desk');
+        getLang() === 'de'
+          ? consoleTarget.floorLabel
+            ? t('prompt.projectorDeskFloor', { floor: consoleTarget.floorLabel })
+            : t('prompt.projectorDeskDefault')
+          : consoleTarget.label ||
+            (consoleTarget.floorLabel
+              ? t('prompt.projectorDeskFloor', { floor: consoleTarget.floorLabel })
+              : t('prompt.projectorDeskDefault'));
       return {
         type: 'projector-console',
         key: 'E',
         label: title,
-        prompt: `Press E to operate ${title}`,
+        prompt: t('prompt.projectorDesk', { title }),
         target: consoleTarget,
       };
     }
@@ -735,24 +823,24 @@ export function createGameplaySystem({
     if (placardTarget) {
       const placardId = placardTarget.id || placardTarget.placardId;
       const placardInfo = getPlacardById(placardId);
-      const title = placardInfo?.title || placardTarget.title || 'Archival Wall Placard';
+      const title = placardInfo?.title || placardTarget.title || t('prompt.placardDefault');
       return {
         type: 'placard',
         key: 'E',
-        label: `Read: ${title}`,
-        prompt: `Press E to read placard: ${title}`,
+        label: t('prompt.placardReadLabel', { title }),
+        prompt: t('prompt.placardRead', { title }),
         target: placardTarget,
       };
     }
 
     const npc = npcSystem.findNearestNpc(playerPos, 4.4);
     if (npc) {
-      const shortRole = npc.role.split('·')[0].trim();
+      const shortRole = getNpcRole(npc).split('·')[0].trim();
       return {
         type: 'npc',
         key: 'E',
-        label: `Talk to ${npc.name} (${shortRole})`,
-        prompt: `Press E to talk to ${npc.name} (${shortRole})`,
+        label: t('prompt.talkNpcLabel', { name: npc.name, role: shortRole }),
+        prompt: t('prompt.talkNpc', { name: npc.name, role: shortRole }),
         target: npc,
       };
     }
@@ -760,12 +848,12 @@ export function createGameplaySystem({
     if (!extra?.ridingBike && typeof bicycle?.getNearestMountableBike === 'function') {
       const bike = bicycle.getNearestMountableBike(playerPos, 3.2);
       if (bike) {
-        const bikeName = bike.label || bike.name || 'Bremen bicycle';
+        const bikeName = bike.label || bike.name || t('bike.defaultName');
         return {
           type: 'bike',
           key: 'E',
-          label: `Ride ${bikeName}`,
-          prompt: `Press E to ride ${bikeName}`,
+          label: t('prompt.rideBikeLabel', { name: bikeName }),
+          prompt: t('prompt.rideBike', { name: bikeName }),
           target: bike,
         };
       }
@@ -773,22 +861,23 @@ export function createGameplaySystem({
 
     const lm = findNearestLandmark(playerPos);
     if (lm) {
+      const loc = getLandmarkText(lm);
       const done = discoveredLandmarks.has(lm.id);
       const needsPhoto = !photoLandmarks.has(lm.id);
       if (!done) {
         return {
           type: 'landmark',
           key: 'E',
-          label: `Log field note: ${lm.title}`,
-          prompt: `Press E to log field note: ${lm.title}`,
+          label: t('prompt.landmarkLogLabel', { title: loc.title }),
+          prompt: t('prompt.landmarkLog', { title: loc.title }),
           target: lm,
         };
       }
       return {
         type: 'landmark',
         key: 'C',
-        label: needsPhoto ? `Photograph ${lm.title}` : lm.title,
-        prompt: `${lm.title} · Press C to photograph`,
+        label: needsPhoto ? t('prompt.landmarkPhotoLabel', { title: loc.title }) : loc.title,
+        prompt: t('prompt.landmarkPhoto', { title: loc.title }),
         target: lm,
       };
     }
@@ -860,23 +949,27 @@ export function createGameplaySystem({
     }
     persist();
     emitJournal();
-    if (onToast) onToast('Field journal progress cleared');
+    if (onToast) onToast(t('toast.journalCleared'));
   }
 
   function getJournalSnapshot() {
+    const lang = getLang();
     return {
-      landmarks: landmarks.map((lm) => ({
-        id: lm.id,
-        title: lm.title,
-        subtitle: lm.subtitle,
-        note: lm.note,
-        discovered: discoveredLandmarks.has(lm.id),
-        photographed: photoLandmarks.has(lm.id),
-      })),
+      landmarks: landmarks.map((lm) => {
+        const loc = getLandmarkText(lm, lang);
+        return {
+          id: lm.id,
+          title: loc.title,
+          subtitle: loc.subtitle,
+          note: loc.note,
+          discovered: discoveredLandmarks.has(lm.id),
+          photographed: photoLandmarks.has(lm.id),
+        };
+      }),
       npcs: npcSystem.namedNpcs.map((n) => ({
         id: n.id,
         name: n.name,
-        role: n.role,
+        role: getNpcRole(n, lang),
         met: metNpcs.has(n.id),
       })),
       discoveredCount: discoveredLandmarks.size,
@@ -886,7 +979,14 @@ export function createGameplaySystem({
       golfPlayed,
       projectorUsed,
       bikeRidden,
-      photos: photos.slice(),
+      photos: photos.map((p) => {
+        const lm = findLandmarkById(p.id);
+        if (lm) {
+          const loc = getLandmarkText(lm, lang);
+          return { ...p, title: loc.title, subtitle: loc.subtitle };
+        }
+        return { ...p };
+      }),
       photoLandmarks: Array.from(photoLandmarks),
       placardsRead: Array.from(placardsRead),
       quest: getQuestSnapshot(),
@@ -1002,6 +1102,7 @@ export function createGameplaySystem({
     openDialogue,
     advanceDialogue,
     closeDialogue,
+    refreshLanguage,
     getInteractionContext,
     triggerInteract,
     captureFieldPhoto,

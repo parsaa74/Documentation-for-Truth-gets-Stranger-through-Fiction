@@ -9,6 +9,12 @@ import {
   cloneSkinnedGltf,
 } from './gltfAssets.js';
 import { getNpcQuestDialogue } from '../game/questData.js';
+import {
+  getLang,
+  NPC_ROLES_DE,
+  getNpcBaseDialogueDe,
+  getNpcQuestDialogueDe,
+} from '../game/i18n.js';
 
 /**
  * Living 2026 Bremen NPCs, joggers, dog-walker with German Shepherd, and cyclists:
@@ -398,6 +404,13 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       anchor: towerToWorld(6.5, -13.5),
       facingYaw: TOWER_ROTATION + Math.PI,
       getDialogue: (ctx = {}) => {
+        const lang = ctx.lang || getLang();
+        if (lang === 'de') {
+          const questLinesDe = getNpcQuestDialogueDe('maren', ctx);
+          if (questLinesDe && questLinesDe.length > 0) return questLinesDe;
+          const baseDe = getNpcBaseDialogueDe('maren', ctx);
+          if (baseDe && baseDe.length > 0) return baseDe;
+        }
         const questLines = getNpcQuestDialogue('maren', ctx);
         if (questLines && questLines.length > 0) return questLines;
         return [
@@ -418,6 +431,13 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       patrolEnd: towerToWorld(48.0, -11.5),
       speed: 1.12,
       getDialogue: (ctx = {}) => {
+        const lang = ctx.lang || getLang();
+        if (lang === 'de') {
+          const questLinesDe = getNpcQuestDialogueDe('hannes', ctx);
+          if (questLinesDe && questLinesDe.length > 0) return questLinesDe;
+          const baseDe = getNpcBaseDialogueDe('hannes', ctx);
+          if (baseDe && baseDe.length > 0) return baseDe;
+        }
         const questLines = getNpcQuestDialogue('hannes', ctx);
         if (questLines && questLines.length > 0) return questLines;
         return [
@@ -437,6 +457,13 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       anchor: [-104.8, 198.8],
       facingYaw: 0.142,
       getDialogue: (ctx = {}) => {
+        const lang = ctx.lang || getLang();
+        if (lang === 'de') {
+          const questLinesDe = getNpcQuestDialogueDe('lina', ctx);
+          if (questLinesDe && questLinesDe.length > 0) return questLinesDe;
+          const baseDe = getNpcBaseDialogueDe('lina', ctx);
+          if (baseDe && baseDe.length > 0) return baseDe;
+        }
         const questLines = getNpcQuestDialogue('lina', ctx);
         if (questLines && questLines.length > 0) return questLines;
         return [
@@ -456,6 +483,13 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       anchor: towerToWorld(23.5, -62.5),
       facingYaw: TOWER_ROTATION + 2.4,
       getDialogue: (ctx = {}) => {
+        const lang = ctx.lang || getLang();
+        if (lang === 'de') {
+          const questLinesDe = getNpcQuestDialogueDe('tarek', ctx);
+          if (questLinesDe && questLinesDe.length > 0) return questLinesDe;
+          const baseDe = getNpcBaseDialogueDe('tarek', ctx);
+          if (baseDe && baseDe.length > 0) return baseDe;
+        }
         const questLines = getNpcQuestDialogue('tarek', ctx);
         if (questLines && questLines.length > 0) return questLines;
         return [
@@ -473,6 +507,13 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       anchor: towerToWorld(75.5, -16.5),
       facingYaw: TOWER_ROTATION + 2.9,
       getDialogue: (ctx = {}) => {
+        const lang = ctx.lang || getLang();
+        if (lang === 'de') {
+          const questLinesDe = getNpcQuestDialogueDe('svenja', ctx);
+          if (questLinesDe && questLinesDe.length > 0) return questLinesDe;
+          const baseDe = getNpcBaseDialogueDe('svenja', ctx);
+          if (baseDe && baseDe.length > 0) return baseDe;
+        }
         const questLines = getNpcQuestDialogue('svenja', ctx);
         if (questLines && questLines.length > 0) return questLines;
         return [
@@ -509,6 +550,8 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
 
     return {
       ...def,
+      getRole: (lang = getLang()) =>
+        lang === 'de' && NPC_ROLES_DE[def.id] ? NPC_ROLES_DE[def.id] : def.role,
       agent,
       halo,
       haloMat,
