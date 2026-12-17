@@ -1055,7 +1055,7 @@ export function createSoundscape() {
     flt.Q.value = 2.8;
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0008, t);
-    env.gain.exponentialRampToValueAtTime(amp, t + 0.003);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.001, amp), t + 0.003);
     env.gain.exponentialRampToValueAtTime(0.0005, t + 0.026);
     src.connect(flt);
     flt.connect(env);
@@ -1570,7 +1570,7 @@ export function createSoundscape() {
       flt.frequency.value = lie === 'bunker' ? 1950 : 540;
       flt.Q.value = lie === 'bunker' ? 0.75 : 1.1;
       env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(amp * (lie === 'bunker' ? 0.95 : 0.65), t + 0.012);
+      env.gain.exponentialRampToValueAtTime(Math.max(0.001, amp * (lie === 'bunker' ? 0.95 : 0.65)), t + 0.012);
       env.gain.exponentialRampToValueAtTime(0.0005, t + (lie === 'bunker' ? 0.24 : 0.13));
       src.connect(flt);
       flt.connect(env);

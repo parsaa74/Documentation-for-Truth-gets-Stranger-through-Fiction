@@ -43,6 +43,10 @@ BEANIE_VERIFY_DIR=/tmp/visitor_beanie_verify \
   - `EarFlick` — Occasional calm sleeping ear micro-twitch every 10–16 s.
   - `TailRelax` — Wind-coupled tail and mane whisper modulated by live `weatherState.windSpeedKmh`.
 - **Orientation**: In Three.js Y-up local space, `+X` points toward the horse's head, `-X` toward the tail, `+Z` toward the belly/folded legs (opening camera side), and `-Z` toward the dorsal mane.
+- **PBR Texturing & Ground Settlement (`scripts/upgrade_sleeping_horse.py`)**: Reads `assets/models/sleeping-horse.blend` non-destructively, settles the resting ribcage/rump/neck/cheek/lower legs flush onto `Z = 0` (`z_min ≈ -0.024 m`) while pinning `BreathInhale` ground-contact vertices, generates 1024×1024 anatomical WebP PBR maps (directional brushed dark-bay coat albedo with meadow dust & ground-contact AO, tangent-space hair/hoof normal map, packed metallicRoughness map, and coarse mane/tail hair texture), and exports Draco-compressed `assets/models/sleeping-horse.glb` (`2.34 MB`, loaded via `loadCachedGltf`). Paired at runtime in `src/world/sleepingHorse.js` & `src/world/nature.js` with a terrain-conforming compressed-turf contact nest, 224-tuft parted perimeter grass ring, and elliptical flattened-meadow weight imprint.
+  ```bash
+  blender --background assets/models/sleeping-horse.blend --python scripts/upgrade_sleeping_horse.py
+  ```
 
 ---
 

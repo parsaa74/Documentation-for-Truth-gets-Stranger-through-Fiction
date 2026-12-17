@@ -230,6 +230,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   // Also cache CPU-side surface mask pixels so near-field 3D grass skips asphalt/buildings cleanly
   let maskDataCpu = null;
   let maskSizeCpu = 0;
+  let maskHeightCpu = 0;
   const maskProbeImg = new Image();
   maskProbeImg.onload = () => {
     const c = document.createElement('canvas');
@@ -239,14 +240,61 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     ctx.drawImage(maskProbeImg, 0, 0);
     maskDataCpu = ctx.getImageData(0, 0, c.width, c.height).data;
     maskSizeCpu = c.width;
+    maskHeightCpu = c.height;
   };
   maskProbeImg.src = './assets/geodata/site-surface-mask.png';
 
   function sampleHardMaskCpu(wx, wz) {
     if (!maskDataCpu || !maskSizeCpu) return 0;
+    const mh = maskHeightCpu || maskSizeCpu;
     const px = Math.max(0, Math.min(maskSizeCpu - 1, Math.round((wx / GROUND_WIDTH + 0.5) * (maskSizeCpu - 1))));
-    const pz = Math.max(0, Math.min(maskSizeCpu - 1, Math.round((wz / GROUND_DEPTH + 0.5) * (maskSizeCpu - 1))));
+    const pz = Math.max(0, Math.min(mh - 1, Math.round((wz / GROUND_DEPTH + 0.5) * (mh - 1))));
     return maskDataCpu[(pz * maskSizeCpu + px) * 4 + 2] / 255;
+  }
+
+  const cosTwCpu = Math.cos(-TOWER_ROTATION);
+  const sinTwCpu = Math.sin(-TOWER_ROTATION);
+  const cosTrCpu = Math.cos(-TRACK_ROTATION);
+  const sinTrCpu = Math.sin(-TRACK_ROTATION);
+
+  function sampleSurfaceKind(wx, wz) {
+    const lrx = wx - TOWER_POSITION.x;
+    const lrz = wz - TOWER_POSITION.z;
+
+    // 1. 1907 Grandstand timber terrace/steps & Führring gravel-sand parade ring (towerLocal)
+    const tlx = lrx * cosTwCpu + lrz * sinTwCpu;
+    const tlz = -lrx * sinTwCpu + lrz * cosTwCpu;
+    if (tlx >= 6 && tlx <= 66 && tlz >= -5 && tlz <= 16) {
+      return 'wood';
+    }
+    const fhrEllR = Math.hypot((tlx - 48) / 18.5, (tlz - 46) / 11.2);
+    if (fhrEllR >= 0.78 && fhrEllR <= 1.22) {
+      return 'sand';
+    }
+
+    // 2. Curved Sandbahn service lane outside the 1.8 km racecourse oval (trackLocal)
+    const tx = lrx * cosTrCpu + lrz * sinTrCpu;
+    const tz = -lrx * sinTrCpu + lrz * cosTrCpu;
+    const odx = Math.max(0, Math.abs(tx - OVAL_SPEC.cx) - OVAL_SPEC.straightHalf);
+    const odz = tz - OVAL_SPEC.cz;
+    const rOval = Math.hypot(odx, odz);
+    if (rOval >= OVAL_SPEC.rOuter - 0.5 && rOval <= OVAL_SPEC.rSandOuter + 0.8) {
+      return 'sand';
+    }
+
+    // 3. Cached CPU surface mask (R = basin, G = turf, B = hard asphalt/plazas/cycleways)
+    if (!maskDataCpu || !maskSizeCpu) return 'turf';
+    const mh = maskHeightCpu || maskSizeCpu;
+    const px = Math.max(0, Math.min(maskSizeCpu - 1, Math.round((wx / GROUND_WIDTH + 0.5) * (maskSizeCpu - 1))));
+    const pz = Math.max(0, Math.min(mh - 1, Math.round((wz / GROUND_DEPTH + 0.5) * (mh - 1))));
+    const idx = (pz * maskSizeCpu + px) * 4;
+    const maskR = maskDataCpu[idx] / 255;
+    const maskG = maskDataCpu[idx + 1] / 255;
+    const maskB = maskDataCpu[idx + 2] / 255;
+
+    if (maskB > 0.45) return 'asphalt';
+    if (maskG > 0.35 || maskR > 0.35) return 'turf';
+    return 'turf';
   }
 
   const uWetness = uniform(0.25);
@@ -791,6 +839,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     terrainAtTrackLocal,
     isInPond,
     sampleHardMaskCpu,
+    sampleSurfaceKind,
     updateFromWeather,
   };
 }

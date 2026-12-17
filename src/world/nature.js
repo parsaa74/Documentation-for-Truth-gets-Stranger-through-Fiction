@@ -43,6 +43,7 @@ import {
   sampleOvalLoop,
   seededRandom,
   towerLocalToTrackLocal,
+  towerLocalToWorld,
   worldToTowerLocal,
 } from '../config/site.js';
 import { classifyGolfSurface, isShortMowedGolfZone } from '../golf/courseData.js';
@@ -321,6 +322,14 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   // CRITICAL AAA FIX: keep smooth sky-up normals on BOTH sides of thin translucent blades (no dark backface flip!)
   grassMat.normalNode = normalViewGeometry;
 
+  // Permanent elliptical sleeping-horse weight imprint (centered at towerLocalToWorld(32, 0, -74), yaw = TOWER_ROTATION + 0.16)
+  const sleepingHorseAnchor = towerLocalToWorld(32.0, 0, -74.0);
+  const sleepingHorseYaw = TOWER_ROTATION + 0.16;
+  const shCos = Math.cos(sleepingHorseYaw);
+  const shSin = Math.sin(sleepingHorseYaw);
+  const uHorseCenter = uniform(new THREE.Vector2(sleepingHorseAnchor.x, sleepingHorseAnchor.z));
+  const uHorseBasis = uniform(new THREE.Vector2(shCos, shSin));
+
   const sampleGrassWake = Fn(([worldXZ]) => {
     const wuv = worldXZ.sub(uWakeCenter).div(WAKE_SPAN).add(0.5);
     const inBounds =
@@ -369,14 +378,30 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     const playerPush = smoothstep(1.32, 0.16, playerDist).mul(bendWeight).mul(0.26);
     const playerDir = toPlayer.div(max(playerDist, 0.001));
 
-    const totalX = swayAlong.mul(uWindDir.x).sub(swayCross.mul(uWindDir.y)).add(ballBendX).add(wake.x.mul(wakeBend).mul(0.30)).add(playerDir.x.mul(playerPush));
-    const totalZ = swayAlong.mul(uWindDir.y).add(swayCross.mul(uWindDir.x)).add(ballBendZ).add(wake.y.mul(wakeBend).mul(0.30)).add(playerDir.y.mul(playerPush));
-    const totalFlatten = clamp(ballPush.mul(0.86).add(wakeBend.mul(0.65)).add(playerPush.mul(1.35)), 0.0, 0.86);
+    // Permanent sleeping-horse weight imprint: suppress/flatten core silhouette (r < 1.0)
+    // and tilt/part surrounding rim blades (1.0 <= r < 1.85) organically outward away from the resting horse
+    const horseRel = worldPos.xz.sub(uHorseCenter);
+    const horseU = horseRel.x.mul(uHorseBasis.x).sub(horseRel.y.mul(uHorseBasis.y));
+    const horseV = horseRel.x.mul(uHorseBasis.y).add(horseRel.y.mul(uHorseBasis.x));
+    const horseR = length(vec2(horseU.div(1.12), horseV.div(0.58)));
+    const horseCoreFlat = smoothstep(1.08, 0.86, horseR);
+    const horseRimPart = smoothstep(1.85, 1.0, horseR).mul(bendWeight);
+    const horseGradLoc = vec2(horseU.div(1.2544), horseV.div(0.3364));
+    const horseGradDir = horseGradLoc.div(max(length(horseGradLoc), 0.001));
+    const horseOutX = horseGradDir.x.mul(uHorseBasis.x).add(horseGradDir.y.mul(uHorseBasis.y));
+    const horseOutZ = horseGradDir.x.mul(uHorseBasis.y).negate().add(horseGradDir.y.mul(uHorseBasis.x));
+    const horsePartX = horseOutX.mul(horseRimPart).mul(0.36);
+    const horsePartZ = horseOutZ.mul(horseRimPart).mul(0.36);
+
+    const totalX = swayAlong.mul(uWindDir.x).sub(swayCross.mul(uWindDir.y)).add(ballBendX).add(wake.x.mul(wakeBend).mul(0.30)).add(playerDir.x.mul(playerPush)).add(horsePartX);
+    const totalZ = swayAlong.mul(uWindDir.y).add(swayCross.mul(uWindDir.x)).add(ballBendZ).add(wake.y.mul(wakeBend).mul(0.30)).add(playerDir.y.mul(playerPush)).add(horsePartZ);
+    const totalFlatten = clamp(ballPush.mul(0.86).add(wakeBend.mul(0.65)).add(playerPush.mul(1.35)).add(horseRimPart.mul(0.45)), 0.0, 0.86);
+    const finalDrop = max(totalFlatten.mul(0.72), horseCoreFlat.mul(0.96));
 
     pos.x.addAssign(totalX);
     pos.z.addAssign(totalZ);
     // Flatten only the blade's local height above its root (never offset terrain elevation!)
-    pos.y.subAssign(positionGeometry.y.mul(totalFlatten).mul(0.72));
+    pos.y.subAssign(positionGeometry.y.mul(finalDrop));
     return pos;
   })();
 
@@ -466,6 +491,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     if (isShortMowedGolfZone(wx, wz)) return 0;
     if (sampleHardMaskCpu(wx, wz) > 0.48) return 0;
     if (isOnHardInfrastructure && isOnHardInfrastructure(wx, wz)) return 0;
+
+    // Suppress streaming grass tufts inside the sleeping horse's core body silhouette
+    const hdx = wx - sleepingHorseAnchor.x;
+    const hdz = wz - sleepingHorseAnchor.z;
+    const hu = hdx * shCos - hdz * shSin;
+    const hv = hdx * shSin + hdz * shCos;
+    if ((hu * hu) / (1.12 * 1.12) + (hv * hv) / (0.58 * 0.58) < 1.0) return 0;
 
     tmpTowerLoc.set(wx, 0, wz);
     worldToTowerLocal(tmpTowerLoc, tmpTowerLoc);
@@ -668,6 +700,11 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
 
     const wx = TOWER_POSITION.x + lx * cosTw + lz * sinTw;
     const wz = TOWER_POSITION.z - lx * sinTw + lz * cosTw;
+    const hdx = wx - sleepingHorseAnchor.x;
+    const hdz = wz - sleepingHorseAnchor.z;
+    const hu = hdx * shCos - hdz * shSin;
+    const hv = hdx * shSin + hdz * shCos;
+    if ((hu * hu) / (1.12 * 1.12) + (hv * hv) / (0.58 * 0.58) < 1.0) continue;
     dummy.position.set(wx, sampleTerrainHeight(wx, wz) - 0.008, wz);
     dummy.rotation.set(0, seededRandom(i, 33) * Math.PI * 2, 0);
     const w = (0.84 + seededRandom(i, 34) * 0.38) * (0.85 + 0.15 * wildScale);

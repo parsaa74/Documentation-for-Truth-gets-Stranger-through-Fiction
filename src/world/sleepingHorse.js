@@ -1,11 +1,543 @@
 import * as THREE from 'three/webgpu';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { TOWER_ROTATION, towerLocalToWorld } from '../config/site.js';
+import {
+  Fn,
+  positionLocal,
+  positionWorld,
+  modelWorldMatrix,
+  normalViewGeometry,
+  uv,
+  uniform,
+  texture,
+  attribute,
+  mix,
+  clamp,
+  smoothstep,
+  sin,
+  dot,
+  floor,
+  fract,
+  vec2,
+  vec3,
+  vec4,
+  float,
+  pow,
+  length,
+  max,
+  min,
+  normalize,
+  time,
+  cameraPosition,
+} from 'three/tsl';
+import { GROUND_DEPTH, GROUND_WIDTH, TOWER_ROTATION, seededRandom, towerLocalToWorld } from '../config/site.js';
+import { loadCachedGltf } from './gltfAssets.js';
 
 /**
- * Loads the calm sleeping glossy-black thoroughbred (`assets/models/sleeping-horse.glb`),
- * composed in quiet lateral recumbency in the sunlit meadow grass as a living,
- * gently breathing homage to Steve McQueen's "Running Thunder" (2007).
+ * Curved multi-blade botanical meadow tuft for the parted contact ring hugging the
+ * resting horse's flank, belly, hooves, neck, and jaw. Smooth sky-up normals prevent
+ * harsh dark backface flipping.
+ */
+function createPartedMeadowTuftGeometry(bladeCount = 6) {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const bladeSeeds = [];
+  const indices = [];
+  let vOff = 0;
+
+  for (let b = 0; b < bladeCount; b++) {
+    const angle = (b / bladeCount) * Math.PI * 2 + seededRandom(b, 811) * 0.72;
+    const rad = Math.pow(seededRandom(b, 812), 0.65) * 0.13;
+    const bx = Math.cos(angle) * rad;
+    const bz = Math.sin(angle) * rad;
+    // Bias individual blades gently toward local +Z (outward away from horse) with natural spread
+    const yaw = (seededRandom(b, 813) - 0.5) * 1.45;
+    const h = THREE.MathUtils.lerp(0.14, 0.30, seededRandom(b, 814));
+    const baseW = THREE.MathUtils.lerp(0.013, 0.022, seededRandom(b, 815));
+    const lean = h * THREE.MathUtils.lerp(0.58, 1.08, seededRandom(b, 816));
+    const bSeed = seededRandom(b, 817);
+
+    const sideX = Math.cos(yaw);
+    const sideZ = -Math.sin(yaw);
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+
+    // Base (t = 0)
+    positions.push(bx - sideX * baseW * 0.5, 0, bz - sideZ * baseW * 0.5);
+    normals.push(0, 1, 0);
+    uvs.push(0, 0);
+    bladeSeeds.push(bSeed);
+
+    positions.push(bx + sideX * baseW * 0.5, 0, bz + sideZ * baseW * 0.5);
+    normals.push(0, 1, 0);
+    uvs.push(1, 0);
+    bladeSeeds.push(bSeed);
+
+    // Mid (t = 0.52)
+    const midW = baseW * 0.52;
+    const mx = bx + fwdX * lean * 0.38;
+    const mz = bz + fwdZ * lean * 0.38;
+    const my = h * 0.58;
+    positions.push(mx - sideX * midW * 0.5, my, mz - sideZ * midW * 0.5);
+    normals.push(fwdX * 0.15, 0.99, fwdZ * 0.15);
+    uvs.push(0, 0.52);
+    bladeSeeds.push(bSeed);
+
+    positions.push(mx + sideX * midW * 0.5, my, mz + sideZ * midW * 0.5);
+    normals.push(fwdX * 0.15, 0.99, fwdZ * 0.15);
+    uvs.push(1, 0.52);
+    bladeSeeds.push(bSeed);
+
+    // Gracefully arched pointed tip (t = 1.0)
+    const tx = bx + fwdX * lean;
+    const tz = bz + fwdZ * lean;
+    positions.push(tx, h * 0.88, tz);
+    normals.push(fwdX * 0.26, 0.96, fwdZ * 0.26);
+    uvs.push(0.5, 1.0);
+    bladeSeeds.push(bSeed);
+
+    indices.push(vOff, vOff + 1, vOff + 2, vOff + 1, vOff + 3, vOff + 2, vOff + 2, vOff + 3, vOff + 4);
+    vOff += 5;
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setAttribute('aBladeSeed', new THREE.Float32BufferAttribute(bladeSeeds, 1));
+  geom.setIndex(indices);
+  return geom;
+}
+
+/**
+ * Paint a 512x512 multi-lobe anatomical contact AO + compressed meadow-turf & damp-earth
+ * nest texture aligned 1:1 with the horse's local XZ footprint (lx in [-W/2, W/2], lz in [-H/2, H/2]).
+ */
+function createAnatomicalContactNestTexture(planeW, planeH) {
+  const res = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = res;
+  canvas.height = res;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, res, res);
+
+  const toPxX = (lx) => ((lx + planeW * 0.5) / planeW) * res;
+  const toPxY = (lz) => ((lz + planeH * 0.5) / planeH) * res;
+  const sx = res / planeW;
+  const sy = res / planeH;
+
+  function drawLobe(lx, lz, rx, rz, rotRad, stops) {
+    ctx.save();
+    ctx.translate(toPxX(lx), toPxY(lz));
+    ctx.rotate(rotRad);
+    ctx.scale(rx * sx, rz * sy);
+    const g = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1.0);
+    for (const [stop, color] of stops) g.addColorStop(stop, color);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 1. Broad flattened / compressed olive-earth meadow bed pressed down by the 500 kg body
+  drawLobe(-0.02, -0.04, 1.46, 1.04, 0.04, [
+    [0.0, 'rgba(30, 34, 18, 0.56)'],
+    [0.52, 'rgba(36, 42, 20, 0.34)'],
+    [0.82, 'rgba(42, 48, 24, 0.14)'],
+    [1.0, 'rgba(42, 48, 24, 0.0)'],
+  ]);
+
+  // 2. Subtle radially crushed grass blades / flattened thatch impressions around the nest
+  ctx.save();
+  for (let i = 0; i < 180; i++) {
+    const a = seededRandom(i, 901) * Math.PI * 2;
+    const rad = 0.55 + seededRandom(i, 902) * 0.68;
+    const lx = Math.cos(a) * rad * 1.15;
+    const lz = Math.sin(a) * rad * 0.78 - 0.05;
+    const len = 0.14 + seededRandom(i, 903) * 0.24;
+    const outAngle = Math.atan2(lz * 1.35, lx) + (seededRandom(i, 904) - 0.5) * 0.35;
+    const alpha = (1.0 - THREE.MathUtils.smoothstep(rad, 0.85, 1.25)) * 0.22;
+    ctx.strokeStyle = i % 3 === 0 ? `rgba(54, 58, 28, ${alpha.toFixed(3)})` : `rgba(18, 22, 11, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.6 + seededRandom(i, 905) * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(toPxX(lx), toPxY(lz));
+    ctx.lineTo(toPxX(lx + Math.cos(outAngle) * len), toPxY(lz + Math.sin(outAngle) * len));
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 3. Multi-lobe anatomical deep contact AO + damp compressed loam right beneath resting body parts
+  //    (glTF local coords: +X = head, -X = tail, -Z = dorsal/mane, +Z = belly/folded legs)
+  const deepContact = [
+    [0.0, 'rgba(8, 10, 6, 0.86)'],
+    [0.48, 'rgba(13, 15, 9, 0.62)'],
+    [0.78, 'rgba(20, 23, 13, 0.24)'],
+    [1.0, 'rgba(20, 23, 13, 0.0)'],
+  ];
+  const limbContact = [
+    [0.0, 'rgba(10, 11, 7, 0.78)'],
+    [0.50, 'rgba(18, 19, 12, 0.48)'],
+    [0.82, 'rgba(28, 29, 17, 0.16)'],
+    [1.0, 'rgba(28, 29, 17, 0.0)'],
+  ];
+
+  // Ribcage & barrel (deepest weight bearing!)
+  drawLobe(-0.14, -0.34, 0.62, 0.38, -0.05, deepContact);
+  // Hip & rump
+  drawLobe(-0.78, -0.40, 0.44, 0.36, 0.12, deepContact);
+  // Shoulder & lower chest
+  drawLobe(0.32, -0.28, 0.36, 0.32, -0.10, deepContact);
+  // Neck & throatlatch
+  drawLobe(0.66, -0.50, 0.28, 0.22, -0.24, limbContact);
+  // Resting cheek, jaw & muzzle
+  drawLobe(0.96, -0.42, 0.26, 0.24, 0.15, deepContact);
+  // Rear hind leg & hoof extending outward (+Z)
+  drawLobe(-0.90, 0.42, 0.19, 0.46, 0.08, limbContact);
+  // Tucked forward hind hoof & pastern
+  drawLobe(-0.20, 0.48, 0.26, 0.22, -0.22, limbContact);
+  // Front legs & lower hoof pressing into turf (+X, +Z)
+  drawLobe(0.46, 0.46, 0.24, 0.46, -0.28, limbContact);
+  // Soft tail fan shadow behind rump
+  drawLobe(-1.05, -0.46, 0.28, 0.22, 0.22, [
+    [0.0, 'rgba(10, 12, 7, 0.56)'],
+    [0.6, 'rgba(16, 18, 11, 0.24)'],
+    [1.0, 'rgba(16, 18, 11, 0.0)'],
+  ]);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Build a 28x20 terrain-conforming mesh snapped vertex-by-vertex to real DGM1 height
+ * (`sampleTerrainHeight(wx, wz) + 0.014`) in world space so there is zero floating or clipping.
+ */
+function createTerrainConformingContactNest(worldAnchor, yaw, terrainSystem, maxAniso) {
+  const planeW = 3.25;
+  const planeH = 2.35;
+  const segX = 28;
+  const segZ = 20;
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+
+  const vertCount = (segX + 1) * (segZ + 1);
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices = [];
+
+  let ptr = 0;
+  let uvPtr = 0;
+  for (let iz = 0; iz <= segZ; iz++) {
+    const tz = iz / segZ;
+    const lz = (tz - 0.5) * planeH;
+    for (let ix = 0; ix <= segX; ix++) {
+      const tx = ix / segX;
+      const lx = (tx - 0.5) * planeW;
+
+      const wx = worldAnchor.x + lx * cosY + lz * sinY;
+      const wz = worldAnchor.z - lx * sinY + lz * cosY;
+      const wy = terrainSystem.sampleTerrainHeight(wx, wz) + 0.014;
+
+      positions[ptr] = wx;
+      positions[ptr + 1] = wy;
+      positions[ptr + 2] = wz;
+      normals[ptr] = 0;
+      normals[ptr + 1] = 1;
+      normals[ptr + 2] = 0;
+      ptr += 3;
+
+      uvs[uvPtr] = tx;
+      uvs[uvPtr + 1] = 1.0 - tz;
+      uvPtr += 2;
+    }
+  }
+
+  const stride = segX + 1;
+  for (let iz = 0; iz < segZ; iz++) {
+    for (let ix = 0; ix < segX; ix++) {
+      const a = iz * stride + ix;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+
+  const nestTex = createAnatomicalContactNestTexture(planeW, planeH);
+  nestTex.anisotropy = maxAniso;
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: nestTex,
+    transparent: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = 'SleepingHorse_TerrainConformingContactNest';
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+/**
+ * Create ~224 parted, outward-leaning Bremen meadow-grass tufts hugging the horse's
+ * perimeter contour (flank, belly, hooves, neck, jaw) so tall grass nestles over the silhouette.
+ */
+function createPartedGrassContactRing(worldAnchor, yaw, terrainSystem) {
+  const uWindDir = uniform(new THREE.Vector2(1, 0));
+  const uWindStrength = uniform(0.55);
+  const uWetness = uniform(0.22);
+  const uSunDir = uniform(new THREE.Vector3(0.3, 0.4, -0.8));
+  const uDaylight = uniform(0.7);
+  const uGoldenHour = uniform(0.15);
+
+  const grassMat = new THREE.MeshStandardNodeMaterial({
+    side: THREE.DoubleSide,
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.20,
+  });
+  grassMat.normalNode = normalViewGeometry;
+
+  // Gentle wind sway synchronized with meadow gusts
+  grassMat.positionNode = Fn(() => {
+    const pos = positionLocal.toVar();
+    const h = clamp(uv().y, 0.0, 1.0);
+    const bendWeight = pow(h, 1.65);
+    const worldPos = modelWorldMatrix.mul(vec4(pos, 1.0)).xyz;
+    const windPhase = dot(worldPos.xz, uWindDir.mul(0.095));
+    const speed = float(1.1).add(uWindStrength.mul(1.85));
+    const gust = sin(time.mul(speed).sub(windPhase)).mul(0.55).add(0.42);
+    const flutter = sin(time.mul(speed.mul(1.75)).sub(windPhase.mul(2.1))).mul(0.24);
+    const amp = float(0.024).add(uWindStrength.mul(0.056));
+    const disp = bendWeight.mul(gust.add(flutter)).mul(amp);
+    pos.x.addAssign(disp.mul(uWindDir.x));
+    pos.z.addAssign(disp.mul(uWindDir.y));
+    return pos;
+  })();
+
+  // RVT-matched Bremen meadow greens & dry straw tips (matches nature.js 1:1!)
+  const hasRvt = Boolean(terrainSystem?.orthoTex && terrainSystem?.trackGrassTex);
+  grassMat.colorNode = Fn(() => {
+    const h = clamp(uv().y, 0.0, 1.0);
+    const bladeSeed = attribute('aBladeSeed', 'float');
+    const patchCell = floor(positionWorld.xz.mul(0.85));
+    const variation = fract(sin(dot(patchCell, vec2(12.9898, 78.233))).mul(43758.5453));
+
+    let groundMatched;
+    if (hasRvt) {
+      const siteUv = vec2(
+        positionWorld.x.div(GROUND_WIDTH).add(0.5),
+        float(1.0).sub(positionWorld.z.div(GROUND_DEPTH).add(0.5))
+      ).clamp(0.004, 0.996);
+      const terrainRaw = texture(terrainSystem.orthoTex, siteUv).rgb.mul(0.83);
+      const warmSept = terrainRaw.mul(vec3(0.84, 1.14, 0.48));
+      const baseFloor = mix(terrainRaw, warmSept, 0.70);
+      const grassTile = texture(terrainSystem.trackGrassTex, positionWorld.xz.mul(0.11)).rgb;
+      const naturalTurf = baseFloor.mul(mix(vec3(0.76, 0.90, 0.56), grassTile.mul(1.52), 0.45));
+      const rawGround = mix(baseFloor, naturalTurf, 0.94);
+      const safeR = max(rawGround.r, float(0.046));
+      const safeG = max(rawGround.g, float(0.082));
+      const safeB = min(rawGround.b, safeG.mul(0.54));
+      groundMatched = vec3(safeR, safeG, safeB);
+    } else {
+      groundMatched = vec3(0.078, 0.135, 0.046);
+    }
+
+    const tipLushGreen = groundMatched.mul(vec3(1.06, 1.26, 0.72));
+    const tipGoldenStraw = groundMatched.mul(vec3(1.44, 1.32, 0.66));
+    const dryTip = smoothstep(0.64, 0.96, bladeSeed).mul(0.56);
+    const tipCol = mix(tipLushGreen, tipGoldenStraw, dryTip);
+
+    // Deeper shaded roots hugging the horse's dark coat, sunlit tips arching outward
+    const rootCol = groundMatched.mul(0.52);
+    const across = float(1.0).sub(uv().x.sub(0.5).abs().mul(0.28));
+    let col = mix(rootCol, tipCol, smoothstep(0.08, 0.92, h));
+    col = col.mul(mix(0.82, 1.16, bladeSeed)).mul(mix(0.90, 1.10, variation)).mul(across);
+    col = col.mul(mix(float(1.0), float(0.58), uWetness.mul(0.8)));
+
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.4);
+    const sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.026).add(backSun.mul(0.18)));
+    return col.add(sssTint.mul(sss));
+  })();
+
+  grassMat.roughnessNode = Fn(() => mix(float(0.94), float(0.46), uWetness.mul(0.76)))();
+
+  // Anatomical perimeter contour waypoints in horse local XZ (+X head, -Z dorsal, +Z belly/hooves)
+  const contour = [
+    [-1.16, -0.58], // tail dock / rump corner
+    [-1.20, -0.28], // rear rump
+    [-1.12, 0.10],  // rear thigh
+    [-1.08, 0.56],  // rear hind cannon
+    [-0.94, 0.86],  // rear hind hoof tip
+    [-0.72, 0.80],  // between hind legs
+    [-0.45, 0.66],  // hind fetlock
+    [-0.18, 0.72],  // tucked hind hoof
+    [0.06, 0.56],   // belly / flank bay
+    [0.24, 0.64],   // elbow / upper foreleg
+    [0.44, 0.88],   // front cannon
+    [0.68, 0.90],   // front hoof tip
+    [0.74, 0.52],   // front leg anterior
+    [0.64, 0.10],   // lower chest / brisket
+    [0.86, -0.08],  // throatlatch / muzzle front
+    [1.14, -0.24],  // muzzle / cheek front
+    [1.22, -0.52],  // poll / ears tip
+    [1.00, -0.78],  // crest / upper neck
+    [0.64, -0.92],  // mane crest
+    [0.24, -0.90],  // withers
+    [-0.24, -0.88], // mid spine
+    [-0.76, -0.90], // croup / hip crest
+  ];
+
+  // Compute cumulative arc length along closed contour for uniform perimeter placement
+  const segLens = [];
+  let totalLen = 0;
+  for (let i = 0; i < contour.length; i++) {
+    const a = contour[i];
+    const b = contour[(i + 1) % contour.length];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    segLens.push(d);
+    totalLen += d;
+  }
+
+  function sampleContour(s) {
+    let rem = ((s % totalLen) + totalLen) % totalLen;
+    for (let i = 0; i < contour.length; i++) {
+      if (rem <= segLens[i] || i === contour.length - 1) {
+        const t = segLens[i] > 1e-4 ? rem / segLens[i] : 0;
+        const a = contour[i];
+        const b = contour[(i + 1) % contour.length];
+        const lx = a[0] + (b[0] - a[0]) * t;
+        const lz = a[1] + (b[1] - a[1]) * t;
+        // Outward normal from closed CCW-ish contour (verify sign against center (0, -0.15))
+        let nx = b[1] - a[1];
+        let nz = -(b[0] - a[0]);
+        const nLen = Math.hypot(nx, nz) || 1;
+        nx /= nLen;
+        nz /= nLen;
+        if (nx * lx + nz * (lz + 0.15) < 0) {
+          nx = -nx;
+          nz = -nz;
+        }
+        return { lx, lz, nx, nz };
+      }
+      rem -= segLens[i];
+    }
+    return { lx: 0, lz: 0.8, nx: 0, nz: 1 };
+  }
+
+  const tuftCount = 224;
+  const tuftGeo = createPartedMeadowTuftGeometry(6);
+  const inst = new THREE.InstancedMesh(tuftGeo, grassMat, tuftCount);
+  inst.name = 'SleepingHorse_PartedGrassContactRing';
+  inst.receiveShadow = true;
+  inst.frustumCulled = false;
+
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const dummy = new THREE.Object3D();
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const outAxis = new THREE.Vector3();
+  const qYaw = new THREE.Quaternion();
+  const qTilt = new THREE.Quaternion();
+
+  for (let i = 0; i < tuftCount; i++) {
+    // 2 concentric hugging bands: inner silhouette-overlapping ring (136 tufts) + outer parted rim (88 tufts)
+    const isInner = i < 136;
+    const bandIdx = isInner ? i : i - 136;
+    const bandTotal = isInner ? 136 : tuftCount - 136;
+    const s = ((bandIdx + seededRandom(i, 701) * 0.85) / bandTotal) * totalLen;
+    const pt = sampleContour(s);
+
+    // Inner tufts tuck tightly right against the coat edge (0.00..0.14m out), outer rim hugs 0.14..0.38m out
+    const radialOff = isInner
+      ? -0.02 + seededRandom(i, 702) * 0.16
+      : 0.15 + seededRandom(i, 702) * 0.25;
+    const lx = pt.lx + pt.nx * radialOff;
+    const lz = pt.lz + pt.nz * radialOff;
+
+    const wx = worldAnchor.x + lx * cosY + lz * sinY;
+    const wz = worldAnchor.z - lx * sinY + lz * cosY;
+    const wy = terrainSystem.sampleTerrainHeight(wx, wz) - 0.016;
+
+    // Outward world direction away from resting horse
+    const outWx = pt.nx * cosY + pt.nz * sinY;
+    const outWz = -pt.nx * sinY + pt.nz * cosY;
+    const outYaw = Math.atan2(outWx, outWz) + (seededRandom(i, 703) - 0.5) * 0.48;
+
+    // Lean outward away from the coat (inner ring pushed slightly flatter by the horse's mass!)
+    const tiltRad = isInner
+      ? THREE.MathUtils.lerp(0.32, 0.68, seededRandom(i, 704))
+      : THREE.MathUtils.lerp(0.18, 0.44, seededRandom(i, 704));
+
+    qYaw.setFromAxisAngle(upVec, outYaw);
+    outAxis.set(Math.cos(outYaw), 0, -Math.sin(outYaw));
+    qTilt.setFromAxisAngle(outAxis, tiltRad);
+
+    dummy.position.set(wx, wy, wz);
+    dummy.quaternion.copy(qTilt).multiply(qYaw);
+
+    // Slightly taller feathery blades around the camera-facing belly/legs & rump silhouette!
+    const isCameraSide = lz > -0.15;
+    const scW = 0.85 + seededRandom(i, 705) * 0.55;
+    const scH =
+      (isInner ? 0.92 : 1.08) *
+      (isCameraSide ? 1.08 : 0.96) *
+      (0.76 + seededRandom(i, 706) * 0.64);
+    dummy.scale.set(scW, scH, scW);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+
+  return {
+    mesh: inst,
+    updateWeather(weatherState) {
+      if (!weatherState) return;
+      if (weatherState.windVector) uWindDir.value.copy(weatherState.windVector);
+      if (weatherState.windStrength != null) {
+        uWindStrength.value = weatherState.windStrength;
+      } else if (weatherState.windSpeedKmh != null) {
+        uWindStrength.value = Math.min(1.5, weatherState.windSpeedKmh / 24);
+      }
+      if (weatherState.wetness != null) uWetness.value = weatherState.wetness;
+      if (weatherState.sunDirection) uSunDir.value.copy(weatherState.sunDirection);
+      if (weatherState.daylight != null) uDaylight.value = weatherState.daylight;
+      if (weatherState.goldenHour != null) {
+        uGoldenHour.value = THREE.MathUtils.clamp(
+          weatherState.goldenHour * (1 - (weatherState.cloud ?? 0) * 0.65),
+          0,
+          1
+        );
+      }
+    },
+  };
+}
+
+/**
+ * Loads the calm sleeping photorealistic thoroughbred (`assets/models/sleeping-horse.glb`),
+ * composed in quiet lateral recumbency nestled deeply into the sunlit Bremen meadow grass
+ * as a living, gently breathing homage to Steve McQueen's "Running Thunder" (2007).
  */
 export function createSleepingHorseSystem(scene, terrainSystem, renderer = null) {
   const root = new THREE.Group();
@@ -20,9 +552,9 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
   const groundY = terrainSystem.sampleTerrainHeight(worldAnchor.x, worldAnchor.z);
 
   // Align horse gently angled across the right-center foreground of the opening composition
-  // (spine roughly parallel to the distant grandstand, belly & folded legs softly facing the opening camera!)
   const yaw = TOWER_ROTATION + 0.16;
-  root.position.set(worldAnchor.x, groundY + 0.015, worldAnchor.z);
+  // Settle flush / slightly nestled into the compressed turf bed (never floating!)
+  root.position.set(worldAnchor.x, groundY - 0.01, worldAnchor.z);
 
   // Conform sleeping horse smoothly to the real surveyed DGM1 meadow slope
   const fwdX = Math.cos(yaw);
@@ -39,40 +571,19 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
   root.rotation.order = 'YXZ';
   root.rotation.set(-slopeAcrossFlank * 0.85, yaw, slopeAlongSpine * 0.85);
 
-  // Soft dark grass-nestled contact AO shadow beneath the resting flank, neck, and folded legs
-  const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 256;
-  shadowCanvas.height = 256;
-  const sctx = shadowCanvas.getContext('2d');
-  sctx.clearRect(0, 0, 256, 256);
-  const gBody = sctx.createRadialGradient(128, 124, 18, 128, 128, 118);
-  gBody.addColorStop(0, 'rgba(6, 10, 7, 0.72)');
-  gBody.addColorStop(0.55, 'rgba(6, 10, 7, 0.36)');
-  gBody.addColorStop(1, 'rgba(6, 10, 7, 0.0)');
-  sctx.fillStyle = gBody;
-  sctx.fillRect(0, 0, 256, 256);
-  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
-  const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.95, 2.15),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    })
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0.05, 0.025, 0.04);
-  root.add(contactShadow);
+  // Terrain-conforming subdivided anatomical contact nest (28x20 snapped vertex-by-vertex to DGM1 terrain)
+  const contactNest = createTerrainConformingContactNest(worldAnchor, yaw, terrainSystem, maxAniso);
+  scene.add(contactNest);
+
+  // Lush parted meadow-grass contact ring (~224 curved tufts hugging flank, belly, hooves, neck & jaw)
+  const partedGrassRing = createPartedGrassContactRing(worldAnchor, yaw, terrainSystem);
+  scene.add(partedGrassRing.mesh);
 
   const morphMeshes = [];
   let loaded = false;
 
-  const loader = new GLTFLoader();
-  loader.load(
-    './assets/models/sleeping-horse.glb',
-    (gltf) => {
+  loadCachedGltf('./assets/models/sleeping-horse.glb')
+    .then((gltf) => {
       const model = gltf.scene;
       model.name = 'SleepingHorse_GLB';
       model.traverse((obj) => {
@@ -95,21 +606,22 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
           if (!m) continue;
           if (m.map) m.map.anisotropy = maxAniso;
           if (m.normalMap) m.normalMap.anisotropy = maxAniso;
+          if (m.roughnessMap) m.roughnessMap.anisotropy = maxAniso;
           const n = (m.name || '').toLowerCase();
           if (n.includes('hair')) {
             m.side = THREE.DoubleSide;
             m.transparent = false;
             m.alphaTest = 0.28;
             m.depthWrite = true;
-            m.roughness = 0.48;
+            m.roughness = 0.50;
             m.metalness = 0.0;
-            m.envMapIntensity = 0.65;
+            m.envMapIntensity = 0.62;
           } else if (n.includes('body')) {
-            // Sleek sunlit velvety obsidian-black coat catching warm afternoon sky & grass bounce
-            m.roughness = 0.42;
+            // Preserve baked anatomical roughnessMap (sleek brushed coat / velvet muzzle / matte dusty underside / satin hooves)
+            m.roughness = 1.0;
             m.metalness = 0.0;
-            m.envMapIntensity = 0.78;
-            if (m.normalScale) m.normalScale.set(0.55, 0.55);
+            m.envMapIntensity = 0.72;
+            if (m.normalScale) m.normalScale.set(0.85, 0.85);
           } else if (n.includes('eye')) {
             m.roughness = 0.08;
             m.metalness = 0.02;
@@ -120,42 +632,37 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
 
       root.add(model);
       loaded = true;
-    },
-    undefined,
-    (err) => {
+    })
+    .catch((err) => {
       console.error('Failed to load sleeping-horse.glb:', err);
-    }
-  );
+    });
 
   // Organic deep-sleep animation state (slow peaceful breath, rare calm ear twitch, wind-draped tail)
   let nextEarTime = 6.5;
   let earStart = -10;
 
   function update(nowSec, weatherState = null) {
+    partedGrassRing.updateWeather(weatherState);
     if (!loaded || morphMeshes.length === 0) return;
 
     // Slow calm equine lateral-recumbency sleep breath (~7.4 s cycle: gentle inhale, soft pause, long exhale)
     const cycleT = (nowSec / 7.4) % 1.0;
     let breath = 0;
     if (cycleT < 0.36) {
-      // Slow smooth inhale (0 -> 1)
       const u = cycleT / 0.36;
       breath = 0.5 - 0.5 * Math.cos(u * Math.PI);
     } else if (cycleT < 0.46) {
-      // Tranquil fullness pause at top of breath
       breath = 1.0;
     } else if (cycleT < 0.88) {
-      // Long peaceful exhale (1 -> 0)
       const u = (cycleT - 0.46) / 0.42;
       breath = 0.5 + 0.5 * Math.cos(u * Math.PI);
     } else {
       breath = 0.0;
     }
-    // Subtle natural breath-depth variation over longer periods
     const breathDepth = 0.84 + 0.16 * Math.sin(nowSec * 0.11);
     const breathVal = breath * breathDepth;
 
-    // Rare calm sleeping ear micro-twitch every ~10–15 seconds
+    // Rare calm sleeping ear micro-twitch every ~10-15 seconds
     if (nowSec >= nextEarTime) {
       earStart = nowSec;
       nextEarTime = nowSec + 10.5 + ((Math.sin(nowSec * 1.73) * 0.5 + 0.5) * 5.5);
@@ -186,18 +693,8 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
    * shifted subtly so the horse anchors the center-right two-thirds while the left opening menu stays uncluttered!
    */
   function getOpeningCameraFrame() {
-    // Local offsets in horse space:
-    //   +X = head direction, -X = tail direction
-    //   +Z = belly/folded legs side (camera side in Three.js Y-up!), -Z = dorsal mane side
-    // Wait: Blender +Y (dorsal) -> glTF -Z; Blender -Y (belly/legs) -> glTF +Z; Blender +X (head) -> glTF +X!
-    // Put camera slightly forward-left of the horse's belly side (+Z, slightly -X) looking toward the horse's right-center flank & head
-    // so the horse sits gracefully in the CENTER-RIGHT of the viewport, cleanly away from the left side menu!
-    // Position camera low inside the sunlit grass on the horse's belly/legs 3/4 front side (+Z, slight +X)
-    // aiming left of center (-X) so the entire horse (tail -> glossy black flank -> peaceful sleeping head)
-    // anchors the right-center two-thirds cleanly away from the left menu, with pure meadow & trees behind it!
     const localCam = new THREE.Vector3(0.45, 0.98, 4.55);
     const localTarget = new THREE.Vector3(-0.68, 0.36, 0.05);
-    // Transform through horse yaw around worldAnchor
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
     const toWorld = (v) => {

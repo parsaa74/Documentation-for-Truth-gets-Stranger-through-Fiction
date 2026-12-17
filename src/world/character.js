@@ -19,8 +19,8 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const FOOT_OFFSET = 0.90; // Matches worldPhysics CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS
-const NATURAL_WALK_SPEED = 1.55; // m/s matched to 36-frame clinical gait cycle
-const NATURAL_RUN_SPEED = 4.85;  // m/s matched to 22-frame athletic run cycle
+const NATURAL_WALK_SPEED = 1.45; // m/s matched to 36-frame clinical gait cycle
+const NATURAL_RUN_SPEED = 4.65;  // m/s matched to 22-frame athletic run cycle
 
 function shortestAngleDiff(a, b) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -250,10 +250,18 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   // Smoothed camera & ergonomic hand-aim spring state
   const smoothCamPos = new THREE.Vector3();
   const smoothCamTarget = new THREE.Vector3();
+  const camPosVel = new THREE.Vector3();
+  const camTargetVel = new THREE.Vector3();
+  let smoothCamDist = 3.15;
+  let smoothCamSlope = 0;
+  let fpBobAmount = 0;
+  let lastGroundedFootY = 0;
+  let hasGroundedFootY = false;
   let camInitialized = false;
   const smoothBeamDir = new THREE.Vector3(0, 0, -1);
   const smoothBeamOrigin = new THREE.Vector3();
   let beamInitialized = false;
+  const appliedPelvisLocalDelta = new THREE.Vector3();
 
   const loader = new GLTFLoader();
   function loadModel() {
@@ -394,6 +402,55 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   const tmpLookMat = new THREE.Matrix4();
   const desiredCamPos = new THREE.Vector3();
   const desiredCamTarget = new THREE.Vector3();
+  const tmpBoneWorldPos = new THREE.Vector3();
+  const tmpTargetLocalPos = new THREE.Vector3();
+  const tmpOldLocalPos = new THREE.Vector3();
+  const tmpShadowWorldN = new THREE.Vector3();
+  const tmpShadowSlopeQ = new THREE.Quaternion();
+  const shadowBaseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+
+  /**
+   * Apply a world-space translational offset cleanly onto a live bone in parent-local space
+   * (handles Blender armature scale & orientation without drift when paired with pre-mixer undo).
+   */
+  function addWorldBoneOffset(bone, dx, dy, dz, outLocalDelta = null) {
+    if (!bone || !bone.parent) return;
+    if (Math.abs(dx) < 1e-5 && Math.abs(dy) < 1e-5 && Math.abs(dz) < 1e-5) return;
+    bone.parent.updateWorldMatrix(true, false);
+    bone.updateWorldMatrix(false, false);
+    tmpOldLocalPos.copy(bone.position);
+    tmpBoneWorldPos.setFromMatrixPosition(bone.matrixWorld);
+    tmpTargetLocalPos.set(tmpBoneWorldPos.x + dx, tmpBoneWorldPos.y + dy, tmpBoneWorldPos.z + dz);
+    bone.parent.worldToLocal(tmpTargetLocalPos);
+    bone.position.copy(tmpTargetLocalPos);
+    if (outLocalDelta) outLocalDelta.subVectors(tmpTargetLocalPos, tmpOldLocalPos);
+    bone.updateMatrixWorld(true);
+  }
+
+  function resetPelvisOffsetBeforeMixer() {
+    if (bones.pelvis && appliedPelvisLocalDelta.lengthSq() > 1e-12) {
+      bones.pelvis.position.sub(appliedPelvisLocalDelta);
+      appliedPelvisLocalDelta.set(0, 0, 0);
+    }
+  }
+
+  /** Implicit critically-damped 3D spring step (unconditionally stable for any frame delta). */
+  function stepCriticallyDampedVec3(pos, vel, target, omega, dt) {
+    const h = Math.min(dt, 0.05);
+    const f = 1 + 2 * omega * h;
+    const oo = omega * omega;
+    const hoo = h * oo;
+    const hhoo = h * hoo;
+    const detInv = 1 / (f + hhoo);
+    const nx = (f * pos.x + h * vel.x + hhoo * target.x) * detInv;
+    const ny = (f * pos.y + h * vel.y + hhoo * target.y) * detInv;
+    const nz = (f * pos.z + h * vel.z + hhoo * target.z) * detInv;
+    const nvx = (vel.x + hoo * (target.x - pos.x)) * detInv;
+    const nvy = (vel.y + hoo * (target.y - pos.y)) * detInv;
+    const nvz = (vel.z + hoo * (target.z - pos.z)) * detInv;
+    pos.set(nx, ny, nz);
+    vel.set(nvx, nvy, nvz);
+  }
 
   /**
    * Apply an exact world-space incremental rotation (`axisWorld`, `angleRad`) onto a live
@@ -457,6 +514,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   function setCameraMode(mode) {
     cameraMode = mode === 'first' ? 'first' : 'third';
     camInitialized = false;
+    camPosVel.set(0, 0, 0);
+    camTargetVel.set(0, 0, 0);
   }
 
   function setVisible(v) {
@@ -478,6 +537,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     if (next !== ridingBike) {
       ridingBike = next;
       camInitialized = false;
+      camPosVel.set(0, 0, 0);
+      camTargetVel.set(0, 0, 0);
       if (ridingBike) {
         if (activeGestureName) {
           actions.get(activeGestureName)?.setEffectiveWeight(0);
@@ -620,8 +681,11 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       actions.get('Jump')?.setEffectiveWeight(0);
       actions.get('CheckWatch')?.setEffectiveWeight(0);
       actions.get('LookAround')?.setEffectiveWeight(0);
+      resetPelvisOffsetBeforeMixer();
       if (mixer) mixer.update(delta);
       camInitialized = false;
+      camPosVel.set(0, 0, 0);
+      camTargetVel.set(0, 0, 0);
       updateFlashlightVisuals(delta, weatherState, camera, true, false);
       return;
     }
@@ -651,6 +715,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       gestureClock += delta;
 
       let wMove = 0;
+      let wRun = 0;
       let bikeSpeed = 0;
       let bikeLean = 0;
       let bikeSteer = 0;
@@ -693,6 +758,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         watchAct?.setEffectiveWeight(0);
         lookAct?.setEffectiveWeight(0);
 
+        resetPelvisOffsetBeforeMixer();
         if (mixer) mixer.update(delta);
 
         // Advance crank-pedaling cycle proportional to wheel travel
@@ -748,7 +814,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         contactShadow.visible = true;
         root.position.set(wp.x, footY, wp.z);
 
-        // Smooth velocity-aligned turning + track turn angular velocity for centripetal banking!
+        // Speed-proportional smooth body heading alignment + centripetal turn velocity tracking
         let targetYaw = facingYaw;
         if (rawSpeed > 0.12) {
           targetYaw = Math.atan2(vx, vz);
@@ -757,7 +823,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           targetYaw = physicsState.viewYaw + Math.PI;
         }
         const yawErr = shortestAngleDiff(facingYaw, targetYaw);
-        const turnRate = flashlightOn && rawSpeed < 0.12 ? 7.5 : THREE.MathUtils.lerp(8.5, 13.5, Math.min(1, rawSpeed / 4.5));
+        const speedTurnMix = THREE.MathUtils.smoothstep(smoothSpeed, 0.95, 4.75);
+        const turnRate = flashlightOn && rawSpeed < 0.12 ? 7.2 : THREE.MathUtils.lerp(6.2, 10.5, speedTurnMix);
         const dYaw = yawErr * (1 - Math.exp(-delta * turnRate));
         facingYaw += dYaw;
         root.rotation.set(0, facingYaw, 0);
@@ -765,33 +832,66 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const instTurnVel = THREE.MathUtils.clamp(dYaw / Math.max(0.008, delta), -5.0, 5.0);
         smoothTurnVel += (instTurnVel - smoothTurnVel) * (1 - Math.exp(-delta * 8));
 
-        // Terrain slope sampling ahead vs behind boots -> authentic uphill/downhill posture!
+        // Terrain slope sampling ahead vs behind boots -> authentic uphill/downhill posture
         const fwdX = Math.sin(facingYaw);
         const fwdZ = Math.cos(facingYaw);
+        const terrainH = terrainSystem.sampleTerrainHeight(wp.x, wp.z);
         const hAhead = terrainSystem.sampleTerrainHeight(wp.x + fwdX * 0.45, wp.z + fwdZ * 0.45);
         const hBehind = terrainSystem.sampleTerrainHeight(wp.x - fwdX * 0.45, wp.z - fwdZ * 0.45);
         const slopeAngle = Math.atan2(hAhead - hBehind, 0.90);
         smoothSlopePitch += (THREE.MathUtils.clamp(slopeAngle, -0.35, 0.35) - smoothSlopePitch) * (1 - Math.exp(-delta * 8));
-        contactShadow.rotation.set(-Math.PI / 2 - smoothSlopePitch * 0.7, 0, 0);
 
-        // Continuous phase-locked multi-clip weights: Idle <-> Walk <-> Run + Jump + Living Idle Gestures!
-        wMove = THREE.MathUtils.smoothstep(smoothSpeed, 0.08, 1.35);
-        const wRun = THREE.MathUtils.smoothstep(smoothSpeed, 1.95, 4.75);
+        // Ground-coupled contact shadow: stays strictly on ground/floor, expands & softens during jumps, conforms to slope
+        if (physicsStep.grounded || !hasGroundedFootY) {
+          lastGroundedFootY = footY;
+          hasGroundedFootY = true;
+        }
+        const inStructure =
+          physicsStep.surfaceType === 'concrete_interior' || physicsStep.surfaceType === 'metal_stair';
+        const shadowGroundY = inStructure
+          ? physicsStep.grounded
+            ? footY
+            : Math.min(footY, lastGroundedFootY)
+          : terrainH;
+        const heightAboveGround = Math.max(0, footY - shadowGroundY);
+        contactShadow.position.set(0, shadowGroundY + 0.025 - footY, 0);
+        const shadowScale = 1.0 + THREE.MathUtils.clamp(heightAboveGround * 0.42, 0, 0.75);
+        contactShadow.scale.set(shadowScale, shadowScale, 1);
+        contactShadow.material.opacity = THREE.MathUtils.clamp(1.0 - heightAboveGround * 0.48, 0.20, 1.0);
+        if (!inStructure) {
+          const hPosX = terrainSystem.sampleTerrainHeight(wp.x + 0.45, wp.z);
+          const hNegX = terrainSystem.sampleTerrainHeight(wp.x - 0.45, wp.z);
+          const hPosZ = terrainSystem.sampleTerrainHeight(wp.x, wp.z + 0.45);
+          const hNegZ = terrainSystem.sampleTerrainHeight(wp.x, wp.z - 0.45);
+          tmpShadowWorldN.set((hNegX - hPosX) / 0.9, 1.0, (hNegZ - hPosZ) / 0.9).normalize();
+          tmpShadowWorldN.applyAxisAngle(tmpWorldUp, -facingYaw);
+          tmpShadowSlopeQ.setFromUnitVectors(tmpWorldUp, tmpShadowWorldN);
+          contactShadow.quaternion.copy(tmpShadowSlopeQ).multiply(shadowBaseQ);
+        } else {
+          contactShadow.quaternion.copy(shadowBaseQ);
+        }
+
+        // Continuous phase-locked multi-clip weights: Idle <-> Walk <-> Run (wide 1.85..4.15 m/s jog blend!)
+        wMove = THREE.MathUtils.smoothstep(smoothSpeed, 0.06, 1.15);
+        wRun = THREE.MathUtils.smoothstep(smoothSpeed, 1.85, 4.15);
         const wWalk = wMove * (1.0 - wRun);
         const wIdle = 1.0 - wMove;
 
-        // Track airborne time with 0.10 s ground hysteresis (prevents uneven terrain seams from flashing Jump!)
+        // Track airborne time with 0.10 s ground hysteresis & drive landingSpring directly from physicsStep.landingImpact
         if (!physicsStep.grounded) {
           airTime = Math.min(1.5, airTime + delta);
         }
         const trulyAirborne = !physicsStep.grounded && airTime > 0.10;
+        const landingImpact = physicsStep.landingImpact || 0;
+        if (landingImpact > 0) {
+          landingVel += THREE.MathUtils.lerp(3.4, 10.5, landingImpact);
+        }
         if (trulyAirborne && wasGrounded && jumpAct) {
           jumpAct.reset();
           jumpAct.play();
           wasGrounded = false;
         } else if (physicsStep.grounded) {
-          if (!wasGrounded && airTime > 0.18) {
-            // Trigger damped landing crouch & instinctive open-hand balance spread!
+          if (landingImpact === 0 && !wasGrounded && airTime > 0.18) {
             landingVel += THREE.MathUtils.clamp(airTime * 11.5, 2.8, 8.5);
           }
           wasGrounded = true;
@@ -865,17 +965,20 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           const walkDur = walkAct.getClip().duration || 1.2;
           const runDur = runAct.getClip().duration || 0.73;
           const blendedNaturalSpeed = THREE.MathUtils.lerp(NATURAL_WALK_SPEED, NATURAL_RUN_SPEED, wRun);
-          const speedRatio = THREE.MathUtils.clamp(smoothSpeed / Math.max(0.4, blendedNaturalSpeed), 0.45, 1.55);
+          const speedRatio = THREE.MathUtils.clamp(smoothSpeed / Math.max(0.4, blendedNaturalSpeed), 0.42, 1.55);
           walkAct.setEffectiveTimeScale(speedRatio);
           runAct.setEffectiveTimeScale(speedRatio * (runDur / walkDur));
           if (wWalk > 0.02 && wRun > 0.02) {
             runAct.time = (walkAct.time / walkDur) * runDur;
           }
           stridePhase = ((wRun > 0.5 ? runAct.time / runDur : walkAct.time / walkDur) % 1.0) * Math.PI * 2.0;
+        } else if (typeof physicsStep.stridePhase === 'number') {
+          stridePhase = physicsStep.stridePhase;
         }
         idleAct?.setEffectiveTimeScale(1.0);
 
         // Evaluate base Blender mocap & gesture clips first
+        resetPelvisOffsetBeforeMixer();
         if (mixer) mixer.update(delta);
 
         // =====================================================================
@@ -885,11 +988,24 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         tmpCharFwd.set(Math.sin(facingYaw), 0, Math.cos(facingYaw)).normalize();
         tmpCharRight.set(-Math.cos(facingYaw), 0, Math.sin(facingYaw)).normalize();
 
+        // Grounded anatomical gait weight: subtle pelvis vertical bounce, stance-leg lateral hip shift & landing compression
+        const gaitBounce =
+          Math.abs(Math.sin(stridePhase)) * THREE.MathUtils.lerp(0.018, 0.036, wRun) * wMove * groundScale;
+        const hipWeightShift = Math.sin(stridePhase) * 0.015 * wWalk * groundScale;
+        const landHipDrop = -Math.max(0, landingSpring) * 0.052 * groundScale;
+        addWorldBoneOffset(
+          bones.pelvis,
+          tmpCharRight.x * hipWeightShift,
+          gaitBounce + landHipDrop,
+          tmpCharRight.z * hipWeightShift,
+          appliedPelvisLocalDelta
+        );
+
         // 1. Centripetal Turn Banking + Acceleration Inertia + Slope Lean + Landing Absorb + Stop Settle
-        const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 3.0) * 0.082, -0.22, 0.22);
+        const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 2.8) * 0.085, -0.22, 0.22);
         const accelPitchRad = THREE.MathUtils.clamp(smoothAccel * 0.017, -0.10, 0.12);
         const slopeLeanRad = smoothSlopePitch * 0.36 * wMove;
-        const landFlexRad = landingSpring * 0.16;
+        const landFlexRad = landingSpring * 0.22;
         const stopPitchRad = stopSettle * 0.085;
         const totalSpinePitch = accelPitchRad + slopeLeanRad + landFlexRad + stopPitchRad;
 
@@ -898,8 +1014,11 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         addWorldBoneRotation(bones.spine_02, tmpCharFwd, bankRad * 0.22);
         addWorldBoneRotation(bones.spine_03, tmpCharFwd, bankRad * 0.16);
 
-        // Pitch torso forward/back around character's right axis (-tmpCharRight pitches +Y forward toward tmpCharFwd!)
+        // Pitch torso & hips forward/back around character's right axis (-tmpCharRight pitches +Y forward toward tmpCharFwd!)
         tmpAxis.copy(tmpCharRight).negate();
+        if (Math.abs(landingSpring) > 0.01) {
+          addWorldBoneRotation(bones.pelvis, tmpAxis, Math.max(0, landingSpring) * 0.12);
+        }
         addWorldBoneRotation(bones.spine_01, tmpAxis, totalSpinePitch * 0.34);
         addWorldBoneRotation(bones.spine_02, tmpAxis, totalSpinePitch * 0.40);
         addWorldBoneRotation(bones.spine_03, tmpAxis, totalSpinePitch * 0.26);
@@ -985,16 +1104,29 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
       // Visibility & Camera Controller
       const isThird = cameraMode === 'third';
+      const reduceMotion = Boolean(physicsStep.reduceMotion);
       root.visible = isThird;
 
       if (camera && isThird) {
         const yaw = physicsState.viewYaw;
-        const pitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.68, 0.54);
+        const rawPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.68, 0.54);
         const bikeSpeedMix = THREE.MathUtils.smoothstep(Math.abs(bikeSpeed), 0.5, 10.4);
-        const sprintPull = THREE.MathUtils.smoothstep(smoothSpeed, 2.2, 6.2) * 0.68;
-        const dist = isRidingNow
+
+        // Adaptive chase distance + uphill/downhill pitch look compensation
+        const walkDist = THREE.MathUtils.lerp(2.96, 3.18, THREE.MathUtils.smoothstep(smoothSpeed, 0.3, 1.55));
+        const sprintPull = THREE.MathUtils.smoothstep(smoothSpeed, 1.85, 4.75) * 0.68;
+        const accelPull = reduceMotion ? 0 : THREE.MathUtils.clamp(smoothAccel * 0.05, -0.16, 0.22);
+        const targetDist = isRidingNow
           ? THREE.MathUtils.lerp(3.65, 4.35, bikeSpeedMix)
-          : 3.15 + sprintPull;
+          : walkDist + sprintPull + accelPull;
+        smoothCamDist += (targetDist - smoothCamDist) * (1 - Math.exp(-delta * 6.5));
+
+        const rawSlope = isRidingNow ? 0 : (physicsStep.slopeGrade ?? Math.tan(smoothSlopePitch));
+        smoothCamSlope += (THREE.MathUtils.clamp(rawSlope, -0.35, 0.35) - smoothCamSlope) * (1 - Math.exp(-delta * 5.0));
+        const slopeMoveWeight = isRidingNow ? 0 : THREE.MathUtils.smoothstep(smoothSpeed, 0.2, 1.5);
+        const slopeTargetY = smoothCamSlope * 0.45 * slopeMoveWeight;
+        const slopePitchBias = -smoothCamSlope * 0.14 * slopeMoveWeight;
+        const pitch = THREE.MathUtils.clamp(rawPitch + slopePitchBias, -0.68, 0.54);
 
         const cFwdX = -Math.sin(yaw);
         const cFwdZ = -Math.cos(yaw);
@@ -1002,15 +1134,16 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const cRightZ = -Math.sin(yaw);
 
         const shoulderOffset = isRidingNow ? 0.24 : flashlightOn ? 0.52 : 0.44;
-        const headY = footY + (isRidingNow ? 1.68 : 1.56);
+        const landCamDip = reduceMotion || isRidingNow ? 0 : Math.max(0, landingSpring) * 0.065;
+        const headY = footY + (isRidingNow ? 1.68 : 1.56) - landCamDip;
         desiredCamTarget.set(
           wp.x + cRightX * shoulderOffset + cFwdX * 1.45,
-          headY + Math.sin(pitch) * 1.2,
+          headY + Math.sin(pitch) * 1.2 + slopeTargetY,
           wp.z + cRightZ * shoulderOffset + cFwdZ * 1.45
         );
 
-        const horizDist = Math.cos(pitch) * dist;
-        const vertOffset = -Math.sin(pitch) * dist;
+        const horizDist = Math.cos(pitch) * smoothCamDist;
+        const vertOffset = -Math.sin(pitch) * smoothCamDist;
         const cx = wp.x - cFwdX * horizDist + cRightX * shoulderOffset;
         const cz = wp.z - cFwdZ * horizDist + cRightZ * shoulderOffset;
         const groundAtCam = terrainSystem.sampleTerrainHeight(cx, cz);
@@ -1020,10 +1153,21 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         if (!camInitialized) {
           smoothCamPos.copy(desiredCamPos);
           smoothCamTarget.copy(desiredCamTarget);
+          camPosVel.set(0, 0, 0);
+          camTargetVel.set(0, 0, 0);
           camInitialized = true;
+        } else if (reduceMotion) {
+          smoothCamPos.lerp(desiredCamPos, 1 - Math.exp(-delta * 18));
+          smoothCamTarget.lerp(desiredCamTarget, 1 - Math.exp(-delta * 20));
+          camPosVel.set(0, 0, 0);
+          camTargetVel.set(0, 0, 0);
         } else {
-          smoothCamPos.lerp(desiredCamPos, 1 - Math.exp(-delta * 13));
-          smoothCamTarget.lerp(desiredCamTarget, 1 - Math.exp(-delta * 16));
+          const omegaPos = isRidingNow
+            ? 14.5
+            : THREE.MathUtils.lerp(9.2, 13.0, THREE.MathUtils.smoothstep(smoothSpeed, 0.5, 4.75));
+          const omegaTgt = isRidingNow ? 17.5 : 14.2;
+          stepCriticallyDampedVec3(smoothCamPos, camPosVel, desiredCamPos, omegaPos, delta);
+          stepCriticallyDampedVec3(smoothCamTarget, camTargetVel, desiredCamTarget, omegaTgt, delta);
         }
 
         camera.position.copy(smoothCamPos);
@@ -1031,14 +1175,30 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
         const targetFov = isRidingNow
           ? THREE.MathUtils.lerp(52, 62, bikeSpeedMix)
-          : 49 + THREE.MathUtils.smoothstep(smoothSpeed, 2.4, 6.4) * 9;
+          : 49 + (reduceMotion ? 0 : THREE.MathUtils.smoothstep(smoothSpeed, 1.85, 4.75) * 7.5);
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-delta * 8));
           camera.updateProjectionMatrix();
         }
-      } else if (camera && !isThird && isRidingNow) {
-        // Shift 1st-person eye height +0.12 m when seated on bicycle saddle
-        camera.position.y += 0.12;
+      } else if (camera && !isThird) {
+        if (isRidingNow) {
+          // Shift 1st-person eye height +0.12 m when seated on bicycle saddle
+          camera.position.y += 0.12;
+        } else {
+          // Head-stabilized 1st-person heel-strike dip (~2.2 cm walk / 4.0 cm run) & lateral sway synced to stridePhase
+          const targetFpBob =
+            !reduceMotion && physicsStep.grounded ? THREE.MathUtils.smoothstep(smoothSpeed, 0.12, 1.25) : 0;
+          fpBobAmount += (targetFpBob - fpBobAmount) * (1 - Math.exp(-delta * 9.5));
+          if (!reduceMotion) {
+            const heelDip = -(0.5 + 0.5 * Math.cos(stridePhase * 2.0)) * THREE.MathUtils.lerp(0.022, 0.040, wRun) * fpBobAmount;
+            const latSway = Math.sin(stridePhase) * THREE.MathUtils.lerp(0.010, 0.018, wRun) * fpBobAmount;
+            const landDip = -Math.max(0, landingSpring) * 0.075;
+            const yaw = physicsState.viewYaw;
+            camera.position.x += Math.cos(yaw) * latSway;
+            camera.position.y += heelDip + landDip;
+            camera.position.z += -Math.sin(yaw) * latSway;
+          }
+        }
       }
 
       updateFlashlightVisuals(delta, weatherState, camera, isThird, true);
@@ -1049,8 +1209,11 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       actions.get('Jump')?.setEffectiveWeight(0);
       actions.get('CheckWatch')?.setEffectiveWeight(0);
       actions.get('LookAround')?.setEffectiveWeight(0);
+      resetPelvisOffsetBeforeMixer();
       if (mixer) mixer.update(delta);
       camInitialized = false;
+      camPosVel.set(0, 0, 0);
+      camTargetVel.set(0, 0, 0);
       updateFlashlightVisuals(delta, weatherState, camera, cameraMode === 'third', false);
     }
   }
@@ -1074,6 +1237,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     resetCameraSmooth: () => {
       camInitialized = false;
       beamInitialized = false;
+      camPosVel.set(0, 0, 0);
+      camTargetVel.set(0, 0, 0);
     },
     update,
   };

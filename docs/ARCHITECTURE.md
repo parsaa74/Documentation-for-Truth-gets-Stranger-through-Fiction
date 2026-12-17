@@ -91,10 +91,11 @@ URL query overrides: `?view=pov|golf|projector|aerial` skips the title screen di
 
 ## 5. Character Animation & Physics Notes
 
-`src/world/character.js` drives `assets/models/character/visitor.glb`:
+`src/world/character.js` drives `assets/models/character/visitor.glb`, coupled to biomechanical on-foot locomotion in `src/physics/worldPhysics.js`:
 
-- **Clip blending**: `Idle`, `Walk`, `Run`, `Jump` (speed-locked playback rates prevent foot skating), plus one-shot idle gestures `CheckWatch` and `LookAround` (triggered automatically while peacefully standing still or manually via `H`).
-- **Ground hysteresis**: `src/physics/worldPhysics.js` applies a `4.5 cm` floor tolerance above `sampleTerrainHeight`, and `character.js` requires `0.10 s` airborne before firing `Jump`, eliminating false mid-air flickers on DGM1 triangle seams.
+- **Biomechanical speeds & gravity**: Calibrated to real Earth gravity (`-9.81 m/s²`), mocap-matched walk (`1.52 m/s`), slow meditative walk (`0.95 m/s` via `Alt`), and athletic run (`4.75 m/s`) speeds with accurate 2-step stride cadence (`1.42–2.75 m`), `0.09 s` coyote time, `0.10 s` jump input buffer, landing impact recovery (`landingImpact`), and `0.28×` air control.
+- **Traction, slope & multi-surface physics**: Uses `terrainSystem.sampleSurfaceKind(wx, wz)` + site bounds to distinguish `asphalt`, `concrete_interior`, `metal_stair`, `wood` (1907 grandstand), `sand`/`gravel` (Sandbahn & Führring), `wet_turf`, and `turf` — driving per-surface foot-plant pivot inertia, uphill slowdown / gentle downhill assist, downhill terrain adhesion (`0.18 m`), and surface-matched footstep audio.
+- **Clip blending & physical gait weight**: `Idle`, `Walk`, `Run`, `Jump` (speed-locked playback rates with zero foot skating), subtle pelvis vertical gait bounce & stance-leg hip weight shift, proportional landing absorb crouch, ground-coupled slope-conforming contact shadow, head-stabilized 1st-person gait bob, critically-damped 3rd-person follow cam, plus automatic/manual idle gestures (`CheckWatch`, `LookAround`, `H`).
 - **Flashlight**: Pressing `F` smoothly blends right-arm bones toward exact Blender-extracted quaternions from the `FlashlightArm` clip and activates a spotlight + volumetric fog cone.
 - **Wearables**: `Visitor_Beanie` (100% `head` bone) and `Visitor_WerderScarf` (multi-bone blend across `neck_01`, `spine_03`, `spine_02`, `clavicle_l/r`) are skinned directly inside `visitor.glb` with matte knit wool PBR overrides (`roughness: 0.91`, `metalness: 0`).
 
