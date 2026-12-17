@@ -28,6 +28,32 @@
 
 The same license terms apply to three-mesh-bvh, copyright (c) 2018 Garrett Johnson.
 
+## Google Draco (glTF Mesh Compression Decoder)
+
+`vendor/draco/` redistributes the Draco 3D geometry WASM/JS decoder (`draco_decoder.js`, `draco_decoder.wasm`, `draco_wasm_wrapper.js`) from [google/draco](https://github.com/google/draco) (bundled with Three.js) under the Apache License 2.0.
+
+## 2026 Bremen 3D Vehicles, Mobility Props & Companion Models (`assets/models/bremen2026/`)
+
+The following real textured 3D models were sourced from [BlenderKit](https://www.blenderkit.com/) Free Plan assets (CC0 Public Domain and BlenderKit Royalty-Free licenses), normalized to real-world metric dimensions, oriented `+Z` forward, and re-encoded with Draco + WebP via `scripts/optimize_bremen_3d_assets.py`:
+
+| Local Asset | Original Title | Creator | License | Source URL |
+| --- | --- | --- | --- | --- |
+| `car_mercedes_eqs.glb` | Mercedes Benz EQS 2021 | Jayrenn Reeve | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/a908edf8-1e65-4a46-aef1-bacfab5686fc/ |
+| `car_audi_etron_gt.glb` | Audi e-tron GT quattro Black | Ibrohim Toxirov | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/c3c28d91-3547-4b7b-9cc3-68d00d7a6993/ |
+| `car_audi_q3.glb` | 2019 Audi RS Q3 Sportback | cgi Moon | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/0452bb5a-57b3-4eb2-bcf3-ecec4720565c/ |
+| `car_bmw_m4.glb` | BMW M4 Competition | Seatla Morake | CC0 1.0 Public Domain | https://www.blenderkit.com/asset-gallery-detail/ade0d0cf-a3ec-4c9c-b242-a7b6abb27a9d/ |
+| `car_tesla_x.glb` | Tesla Model X | cgi Moon | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/983e8f94-5a56-44a4-94d9-eed5e4cdcd6c/ |
+| `ev_charger.glb` | EV Charging Station PL | Pierre-Louis Baril | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/da8bc49c-81de-413b-9bcb-34fba3ff9056/ |
+| `bike_city.glb` | Blue Bicycle | Salman Ramezani | CC0 1.0 Public Domain | https://www.blenderkit.com/asset-gallery-detail/ef778d6c-78cc-49fd-9f34-2347c23fd915/ |
+| `bike_ebike.glb` | Electric Bicycle | Adeel afzal | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/8eb2f794-dcb4-4b53-86ee-ec48b3341168/ |
+| `bike_cargo.glb` | Robust heavy-duty cargo bike | Joachim Bornemann | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/98fc8a6b-5c18-4b3d-8135-41697f3df2d1/ |
+| `escooter.glb` | Scooter | Russo 3D | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/79f39744-16e0-4957-9f7f-247f15089c67/ |
+| `dog_shepherd.glb` | German Shepard | Paweł Wałasiewicz | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/d45d4039-660e-460d-b6e6-b3c2a4742a6c/ |
+
+## MakeHuman / MPFB2 Character & NPC Assets (`assets/models/character/`, `assets/models/npcs/`)
+
+The playable visitor (`visitor.glb`) and five Bremen NPCs (`npc_maren.glb`, `npc_hannes.glb`, `npc_lina.glb`, `npc_tarek.glb`, `npc_svenja.glb`) are built from [MakeHuman / MPFB2](http://www.makehumancommunity.org/) CC0 base human meshes and PBR clothing/skin/eye textures.
+
 ## FluffyGrass
 
 The shader-instanced racecourse grass is an original adaptation of the rendering ideas demonstrated by [thebenezer/FluffyGrass](https://github.com/thebenezer/FluffyGrass), commit `34745a1028067e90591bd388df60117edbefa23a`. No model or texture asset from that repository is distributed here; this project generates its own tuft mask and uses a shader integrated with Three.js r171 lighting and fog.

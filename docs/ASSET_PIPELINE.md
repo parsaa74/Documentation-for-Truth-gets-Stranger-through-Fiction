@@ -46,7 +46,24 @@ BEANIE_VERIFY_DIR=/tmp/visitor_beanie_verify \
 
 ---
 
-## 3. Bremen Geodata, Architecture & Botanical Assets
+## 3. Real 2026 Bremen 3D Models (Cars, Bikes, EV Chargers, Dog & Rigged NPCs)
+
+All modern Bremen vehicles, mobility props, companion dog, and rigged NPCs are exported as **Draco-compressed (level 6) + WebP (max 512px) GLBs**, decoded offline via the local WASM Draco decoder vendored at `vendor/draco/` and loaded through the shared cache in `src/world/gltfAssets.js`.
+
+### 3a. BlenderKit Vehicles, EV Charger, Bikes & Dog (`assets/models/bremen2026/*.glb`)
+- **Fetch script**: `scripts/fetch_bremen_3d_assets.py` — Downloads free CC0 / Royalty-Free `.glb` models from BlenderKit's public search API into `/tmp/bremen_bk_raw/` with full attribution metadata (`manifest.json`).
+- **Optimize & normalize script**: `scripts/optimize_bremen_3d_assets.py` — Removes studio backdrop/helper meshes (including the dog's custom rig `Icosphere`), normalizes orientation so **Blender `-Y` == Three.js `+Z` forward**, scales to exact real-world metric dimensions, grounds flush at `Z = 0`, downscales embedded textures to `<= 512px`, applies gentle high-poly caps (`140k` vehicles, `90k` bikes, `60k` props, `55k` animals), exports Draco+WebP GLBs (`14.77 MB` across 11 models), and renders 3/4 EEVEE verification thumbnails with a forward arrow indicator.
+- Supports single-asset re-runs via `ONLY_KEYS=dog_shepherd ASSET_VERIFY_DIR=... blender --background --python scripts/optimize_bremen_3d_assets.py`.
+
+### 3b. Photorealistic Rigged 2026 Bremen NPCs (`assets/models/npcs/npc_*.glb`)
+- **Generator script**: `scripts/generate_bremen_npcs.py` — Derives 5 distinct rigged & animated Bremen locals (`npc_maren.glb`, `npc_hannes.glb`, `npc_lina.glb`, `npc_tarek.glb`, `npc_svenja.glb`, `4.28 MB` total) directly from `assets/models/character/visitor.blend`.
+- Preserves MakeHuman/MPFB2 PBR face/skin/eye/cloth textures and 4 skeletal NLA animation clips (`Idle`, `Walk`, `Run`, `LookAround`).
+- Splits `Visitor_Body.male_casualsuit05` by polygon vertical coordinate (`z <= 0.955`) into independent Jacket and Trousers material slots so wardrobe re-tinting and waterproof vs. matte PBR roughness have zero color bleed, replaces non-Werder scarves with a clean woven wool rib texture, and adds skinned bob hairstyles, commuter cycling helmet, golf cap, and roll-top backpacks.
+- Run via `NPC_VERIFY_DIR=/tmp/npc_verify blender --background --python scripts/generate_bremen_npcs.py`.
+
+---
+
+## 4. Bremen Geodata, Architecture & Botanical Assets
 
 | Script | Purpose | Output |
 | --- | --- | --- |
@@ -58,7 +75,7 @@ BEANIE_VERIFY_DIR=/tmp/visitor_beanie_verify \
 
 ---
 
-## 4. Verification Checklist After Asset Changes
+## 5. Verification Checklist After Asset Changes
 
 1. Run `npm run build` and verify updated `.glb` timestamps in `dist/assets/models/` (confirm no `.blend` files are copied to `dist/`).
 2. Start `npm run preview` (`http://localhost:4173/`) and inspect in Chromium:
