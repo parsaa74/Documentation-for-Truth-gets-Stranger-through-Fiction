@@ -198,6 +198,8 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
       }
       aimDirty = true;
       emitState();
+    } else {
+      visuals.updateVisuals({ delta: 0, nowSec: 0, isGolfMode: false });
     }
   }
 
@@ -594,6 +596,23 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
     };
   }
 
+  function prevHole() {
+    startHole((holeIndex - 1 + GOLF_HOLES.length) % GOLF_HOLES.length);
+  }
+
+  function nextHole() {
+    startHole((holeIndex + 1) % GOLF_HOLES.length);
+  }
+
+  function setPlayMode(mode) {
+    if (mode === 'range') startDrivingRange();
+    else startHole(holeIndex);
+  }
+
+  function selectHole(idx) {
+    startHole(idx);
+  }
+
   return {
     get active() {
       return active;
@@ -602,7 +621,13 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
       return phase;
     },
     setActive,
+    activate: () => setActive(true),
+    deactivate: () => setActive(false),
     startHole,
+    selectHole,
+    prevHole,
+    nextHole,
+    setPlayMode,
     startDrivingRange,
     resetRound,
     selectClub,

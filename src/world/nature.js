@@ -150,6 +150,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   const uWetness = uniform(0.25);
   const uSunDir = uniform(new THREE.Vector3(0.3, 0.4, -0.8));
   const uDaylight = uniform(0.2);
+  const uGoldenHour = uniform(0.0);
   const uPlayerPos = uniform(new THREE.Vector3(9999, 0, 9999));
   const uBallPos = uniform(new THREE.Vector3(9999, 99, 9999));
   const uBallVelXZ = uniform(new THREE.Vector2(0, 0));
@@ -435,8 +436,10 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     // Warm golden-green forward-scattered sun translucency when looking toward the sun (zero chalky wash!)
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.5);
-    const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.024).add(backSun.mul(0.18)));
-    return col.add(vec3(0.24, 0.30, 0.06).mul(sss));
+    const sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    const rimBoost = float(1.0).add(uGoldenHour.mul(0.55));
+    const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.024).add(backSun.mul(0.18))).mul(rimBoost);
+    return col.add(sssTint.mul(sss));
   })();
 
   grassMat.roughnessNode = Fn(() => mix(float(0.95), float(0.46), uWetness.mul(0.76)))();
@@ -504,6 +507,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   let lastHeroCellZ = 99999;
   let lastMidCellX = 99999;
   let lastMidCellZ = 99999;
+  let lastAnchorX = TOWER_POSITION.x + 18;
+  let lastAnchorZ = TOWER_POSITION.z - 34;
+
+  const QUALITY_GRASS_SCALE = { balanced: 0.55, high: 1.0, ultra: 1.25 };
+  let qualityTier = 'high';
+  let activeHeroCount = heroCount;
+  let activeMidCount = midRingCount;
 
   function rebuildStreamingRing(mesh, count, rMin, rMax, snapStep, anchorX, anchorZ, lastX, lastZ, force) {
     const cx = Math.round(anchorX / snapStep) * snapStep;
@@ -547,11 +557,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   }
 
   function updateStreamingGrass(anchorX, anchorZ, force = false) {
+    lastAnchorX = anchorX;
+    lastAnchorZ = anchorZ;
     [lastHeroCellX, lastHeroCellZ] = rebuildStreamingRing(
-      heroGrass, heroCount, 0, 12.8, 2.0, anchorX, anchorZ, lastHeroCellX, lastHeroCellZ, force
+      heroGrass, activeHeroCount, 0, 12.8, 2.0, anchorX, anchorZ, lastHeroCellX, lastHeroCellZ, force
     );
     [lastMidCellX, lastMidCellZ] = rebuildStreamingRing(
-      midGrass, midRingCount, 6.5, 50.0, 5.5, anchorX, anchorZ, lastMidCellX, lastMidCellZ, force
+      midGrass, activeMidCount, 6.5, 50.0, 5.5, anchorX, anchorZ, lastMidCellX, lastMidCellZ, force
     );
   }
 
@@ -573,7 +585,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   for (let i = 0; i < baseTrackCount; i++) {
     let lx;
     let lz;
-    if (i < baseTrackCount * 0.55) {
+    if (i % 20 < 11) {
       const s = seededRandom(i, 21);
       const u = (s + seededRandom(i, 26)) * 0.5;
       lx = THREE.MathUtils.lerp(-110, 225, u);
@@ -699,8 +711,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   }
 
   let placedReeds = 0;
+  let reedMesh = null;
   if (reedPositions.length > 0) {
-    const reedMesh = new THREE.InstancedMesh(reedClumpGeo, grassMat, reedPositions.length);
+    reedMesh = new THREE.InstancedMesh(reedClumpGeo, grassMat, reedPositions.length);
     reedMesh.name = 'Pond shoreline reeds & rail-post unmowed tufts';
     reedMesh.receiveShadow = true;
     reedPositions.forEach(([wx, wz, scaleMul], i) => {
@@ -757,6 +770,120 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
         radius: Math.max(0.28, height * 0.03),
       });
     }
+  }
+
+  // Precompute ~45 distributed woodland edge anchors and pond rim/centroid anchors for spatial audio
+  const woodlandAudioAnchors = [];
+  if (treeRecords.length > 0) {
+    const targetAnchors = Math.min(45, treeRecords.length);
+    const used = new Uint8Array(treeRecords.length);
+    const trySelectWithSpacing = (minDistSq) => {
+      for (let i = 0; i < treeRecords.length && woodlandAudioAnchors.length < targetAnchors; i++) {
+        if (used[i]) continue;
+        const [wx, wz, h] = treeRecords[i];
+        let ok = true;
+        for (let j = 0; j < woodlandAudioAnchors.length; j++) {
+          const a = woodlandAudioAnchors[j];
+          const dx = wx - a.x;
+          const dz = wz - a.z;
+          if (dx * dx + dz * dz < minDistSq) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          used[i] = 1;
+          woodlandAudioAnchors.push({
+            x: wx,
+            y: sampleTerrainHeight(wx, wz) + THREE.MathUtils.clamp((h || 12) * 0.52, 4.0, 10.5),
+            z: wz,
+          });
+        }
+      }
+    };
+    trySelectWithSpacing(34 * 34);
+    trySelectWithSpacing(20 * 20);
+    if (woodlandAudioAnchors.length < targetAnchors) {
+      const step = Math.max(1, Math.floor(treeRecords.length / targetAnchors));
+      for (let i = 0; i < treeRecords.length && woodlandAudioAnchors.length < targetAnchors; i += step) {
+        if (used[i]) continue;
+        const [wx, wz, h] = treeRecords[i];
+        used[i] = 1;
+        woodlandAudioAnchors.push({
+          x: wx,
+          y: sampleTerrainHeight(wx, wz) + THREE.MathUtils.clamp((h || 12) * 0.52, 4.0, 10.5),
+          z: wz,
+        });
+      }
+    }
+  }
+
+  const pondAudioAnchors = [];
+  if (natureData?.water?.length) {
+    for (const pond of natureData.water) {
+      const pts = pond.points;
+      if (!pts || pts.length < 3) continue;
+      let cx = 0;
+      let cz = 0;
+      for (let i = 0; i < pts.length; i++) {
+        cx += pts[i][0];
+        cz += pts[i][1];
+      }
+      cx /= pts.length;
+      cz /= pts.length;
+      pondAudioAnchors.push({ x: cx, y: sampleTerrainHeight(cx, cz) + 0.35, z: cz });
+
+      const rimStep = Math.max(1, Math.floor(pts.length / 10));
+      for (let i = 0; i < pts.length; i += rimStep) {
+        const [rx, rz] = pts[i];
+        pondAudioAnchors.push({ x: rx, y: sampleTerrainHeight(rx, rz) + 0.35, z: rz });
+      }
+    }
+  }
+
+  function getAudioSnapshot(listenerPos) {
+    const hasPos =
+      listenerPos != null && Number.isFinite(listenerPos.x) && Number.isFinite(listenerPos.z);
+    const lx = hasPos ? listenerPos.x : TOWER_POSITION.x;
+    const ly = hasPos && Number.isFinite(listenerPos.y) ? listenerPos.y : 2.0;
+    const lz = hasPos ? listenerPos.z : TOWER_POSITION.z;
+
+    let nearestWoodland = null;
+    let bestWoodSq = Infinity;
+    for (let i = 0; i < woodlandAudioAnchors.length; i++) {
+      const a = woodlandAudioAnchors[i];
+      const dx = a.x - lx;
+      const dy = a.y - ly;
+      const dz = a.z - lz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestWoodSq) {
+        bestWoodSq = d2;
+        nearestWoodland = a;
+      }
+    }
+
+    let nearestPond = null;
+    let bestPondSq = Infinity;
+    for (let i = 0; i < pondAudioAnchors.length; i++) {
+      const a = pondAudioAnchors[i];
+      const dx = a.x - lx;
+      const dy = a.y - ly;
+      const dz = a.z - lz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestPondSq) {
+        bestPondSq = d2;
+        nearestPond = a;
+      }
+    }
+
+    return {
+      nearestWoodland: nearestWoodland
+        ? { x: nearestWoodland.x, y: nearestWoodland.y, z: nearestWoodland.z, dist: Math.sqrt(bestWoodSq) }
+        : null,
+      nearestPond: nearestPond
+        ? { x: nearestPond.x, y: nearestPond.y, z: nearestPond.z, dist: Math.sqrt(bestPondSq) }
+        : null,
+    };
   }
 
   const bySpecies = [[], [], []];
@@ -824,7 +951,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
 
       const viewDir = normalize(cameraPosition.sub(positionWorld));
       const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 2.8);
-      const rimGlow = vec3(0.18, 0.24, 0.07).mul(backSun.mul(uDaylight).mul(0.28));
+      const rimTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+      const rimBoost = float(1.0).add(uGoldenHour.mul(0.55));
+      const rimGlow = rimTint.mul(backSun.mul(uDaylight).mul(0.26).mul(rimBoost));
       return col.add(rimGlow);
     })();
 
@@ -870,6 +999,8 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   const forestGroup = new THREE.Group();
   forestGroup.name = 'Multi-species Bremen Galopprennbahn woodland';
   scene.add(forestGroup);
+  const treeFoliageMeshes = [];
+  const scrubFoliageMeshes = [];
 
   function extractWoodAndFoliage(gltfScene) {
     let woodGeo = null;
@@ -899,8 +1030,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
         foliageInst.name = `${cfg.name} (canopies)`;
         woodInst.castShadow = true;
         woodInst.receiveShadow = true;
-        foliageInst.castShadow = true;
+        foliageInst.castShadow = qualityTier !== 'balanced';
         foliageInst.receiveShadow = true;
+        treeFoliageMeshes.push(foliageInst);
 
         cfg.records.forEach(([wx, wz, height, crownRad], i) => {
           const y = sampleTerrainHeight(wx, wz) - 0.08;
@@ -940,8 +1072,9 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
         const swInst = new THREE.InstancedMesh(woodGeo, oakBarkMat, count);
         const sfInst = new THREE.InstancedMesh(foliageGeo, scrubFoliageMat, count);
         sfInst.name = 'Hawthorn & paddock scrub undergrowth';
-        sfInst.castShadow = true;
+        sfInst.castShadow = qualityTier === 'ultra';
         sfInst.receiveShadow = true;
+        scrubFoliageMeshes.push(sfInst);
 
         scrubRecords.forEach(([wx, wz, h, rad], i) => {
           dummy.position.set(wx, sampleTerrainHeight(wx, wz) - 0.06, wz);
@@ -1046,6 +1179,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     uWetness.value = state.wetness;
     uSunDir.value.copy(state.sunDirection);
     uDaylight.value = state.daylight;
+    uGoldenHour.value = THREE.MathUtils.clamp((state.goldenHour ?? 0) * (1 - (state.cloud ?? 0) * 0.65), 0, 1);
 
     rainMat.opacity = THREE.MathUtils.clamp(state.rainStrength * 0.42, 0, 0.46);
     rainLines.visible = state.rainStrength > 0.04;
@@ -1169,11 +1303,32 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     }
   }
 
+  function setQualityTier(tier) {
+    const scale = QUALITY_GRASS_SCALE[tier];
+    if (scale == null) return;
+    qualityTier = tier;
+    activeHeroCount = Math.min(heroCount, Math.max(1, Math.round(heroCount * scale)));
+    activeMidCount = Math.min(midRingCount, Math.max(1, Math.round(midRingCount * scale)));
+    trackGrass.count = Math.min(placedTrack, Math.round(placedTrack * scale));
+    lawnGrass.count = Math.min(placedLawn, Math.round(placedLawn * scale));
+    if (reedMesh) reedMesh.count = Math.min(placedReeds, Math.round(placedReeds * scale));
+    lastHeroCellX = 99999;
+    lastMidCellX = 99999;
+    updateStreamingGrass(lastAnchorX, lastAnchorZ, true);
+
+    const treeFoliageShadow = tier !== 'balanced';
+    for (const m of treeFoliageMeshes) m.castShadow = treeFoliageShadow;
+    const scrubShadow = tier === 'ultra';
+    for (const m of scrubFoliageMeshes) m.castShadow = scrubShadow;
+  }
+
   return {
     treeCount: treeRecords.length,
     scrubCount: scrubRecords.length,
     grassCount: heroCount + midRingCount + placedTrack + placedLawn + placedReeds,
     treeColliders,
+    getAudioSnapshot,
+    setQualityTier,
     updateFromWeather,
     update,
   };

@@ -35,12 +35,12 @@ blender --background --python scripts/generate_bremen_npcs.py
 - **Opening Tableau**: Opens on a calm, gently breathing glossy-black thoroughbred (`assets/models/sleeping-horse.glb`) resting in the open sunlit infield meadow grass, paired with a bold keyboard- and mouse-navigable left menu (`Start`, `Options`, `Exit`).
 - **Playable Character**: Rigged Blender visitor (`assets/models/character/visitor.glb`) wearing a ribbed knit Bremen beanie and an SV Werder Bremen fan scarf (Fanschal), featuring speed-locked locomotion (`Idle`/`Walk`/`Run`/`Jump`), automatic & manual anatomical gestures (`CheckWatch`, `LookAround`), third/first-person camera switching, and a volumetric night flashlight.
 - **Georeferenced Bremen Site**: Covers `8.885 to 8.902° E` and `53.069 to 53.078° N` on Bremen's 1 m LiDAR DGM1 elevation grid (`assets/geodata/dgm1-terrain.bin`, tower base at `5.190 m` DHHN2016) and 2025 DOP10 orthophoto (`3200x2808`), surrounded by a seamless lowland horizon skirt.
-- **2026 Modern Bremen World & Traffic**: Real textured Draco-compressed 3D GLB vehicles (`Mercedes-Benz EQS`, `Audi e-tron GT`, `Audi RS Q3 Sportback`, `BMW M4 Competition`, `Tesla Model X`) fitted with Bremen `HB · ...E` EU plates, live traffic and an animated BSAG crimson-red eCitaro G electric bus (Line 25) along Ludwig-Roselius-Allee, real 3D EV hyperchargers, digital BSAG departure display, real 3D city bicycles, e-bikes, wooden-bed cargo bikes (*Lastenräder*), motor scooters, DHL Packstation, and procedural TSL window/Klinker/solar facades across 630 surrounding Vahr & Neue Vahr buildings.
-- **Living Bremen NPCs & Exploration Gameplay**: Five named interactive locals (`Maren`, `Hannes`, `Lina`, `Dr. Tarek`, `Svenja`) powered by photorealistic rigged MakeHuman/MPFB2 Draco GLBs with real skeletal `Idle`/`Walk`/`Run`/`LookAround` animations, player head-tracking, and weather-aware dialogues — plus cloned photorealistic joggers/strollers, a dog-walker with a real textured German Shepherd, cyclists riding real 3D bikes on the red-brick cycleways, 6 discoverable Bremen landmarks, a 35mm Field Camera (`C`), and a persistent Field Journal (`J`) with live minimap pins.
-- **Architecture & Landmarks**: Commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings from Bremen's March 2026 LoD2 CityGML dataset, 630 outer Vahr OSM buildings, walkable exterior/spiral stairs and operable rear doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, twin-octagon Tote pavilion, rebuilt Bremen roads/red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Führring, and stables.
-- **Rear-Projection Installation**: Three projection floors run Eadweard Muybridge's 1887 galloping horse sequence (public domain) through rear-projection diffusion film modeled on a provisional Acer H6517ST profile (`3000 ANSI lm`, `1920x1080`, `0.50:1` throw). Motion on the grounds drives and desynchronizes the three floor timelines; 15 white stationary GLB horses (`assets/models/Untitled.glb`) stand inside the 1.8 km turf oval.
-- **Live Weather, Nature & Physics**: Exhibition timeline (18–24 Sep 2026, ECMWF EC46 outlook) or live Bremen weather via Open-Meteo (DWD ICON-D2 / Bright Sky fallback), 12 carved OSM ponds, 372 botanical GLB trees, 232 scrub bushes, and RVT-matched 3D grass clusters with a 128×128 GPU wake field responding to footsteps, the sleeping horse, and rolling golf balls.
-- **Rendering & 3DGS**: Three.js `0.187.0` `WebGPURenderer` (automatic WebGL2 fallback), quality tiers (`Balanced`, `High`, `Ultra`), Rapier3D WASM physics, opt-in procedural WebAudio, lower-right georeferenced minimap, and drag-and-drop `.spz`/`.ply`/`.ksplat`/`.splat` Gaussian splat loading.
+- **2026 Modern Bremen World & Streetscape**: Real textured Draco-compressed 3D GLB vehicles (`Mercedes-Benz EQS`, `Audi e-tron GT`, `Audi RS Q3 Sportback`, `BMW M4 Competition`, `Tesla Model X`) fitted with Bremen `HB · ...E` EU plates, live traffic and a real textured Draco GLB BSAG crimson-red eCitaro G electric bus (`bus_bsag.glb` with animated wheels, Line 25) along Ludwig-Roselius-Allee, DHL Packstation 142 (`dhl_packstation.glb`), 16 park benches (`park_bench.glb`), 9 street trash bins (`trash_bin.glb`), real 3D EV hyperchargers, digital BSAG departure display, real 3D city bicycles, e-bikes, wooden-bed cargo bikes (*Lastenräder*), motor scooters, and procedural TSL window/Klinker/solar facades across 630 surrounding Vahr & Neue Vahr buildings.
+- **Living Bremen NPCs, Quest & Rideable E-Bike**: Five named interactive locals (`Maren`, `Hannes`, `Lina`, `Dr. Tarek`, `Svenja`) powered by photorealistic rigged MakeHuman/MPFB2 Draco GLBs with real skeletal `Idle`/`Walk`/`Run`/`LookAround` animations, distance-based animation throttling, player head-tracking, and weather- and stage-reactive dialogues — plus cloned joggers/strollers, a dog-walker with a real textured German Shepherd, cyclists along the red-brick cycleways, the multi-stage `"Spuren der Rennbahn"` exploration quest, 6 discoverable Bremen landmarks, a rideable Bremen e-bike (`B` mount/dismount, `Shift` boost, `K` brass bell, rotating axle wheels), a 35mm Field Camera (`C`), and a persistent Field Journal (`J`) with quest tracker and live minimap pins.
+- **Architecture & Landmarks**: Commentator tower (`DEHB01ALp0000SXw`, UTM `492676.423 E / 5880339.965 N`) and 51 surrounding buildings from Bremen's March 2026 LoD2 CityGML dataset, 630 outer Vahr OSM buildings, walkable exterior/spiral stairs, operable rear doors, 3 backlit exhibition wall placards, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, twin-octagon Tote pavilion, rebuilt Bremen roads with wet-road TSL puddles and rain ripples, red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Führring, and stables.
+- **Rear-Projection Installation**: Three projection floors run Eadweard Muybridge's 1887 galloping horse sequence (public domain) through rear-projection diffusion film modeled on a provisional Acer H6517ST profile (`3000 ANSI lm`, `1920x1080`, `0.50:1` throw), accompanied by volumetric TSL interior projector beams with floating dust motes and an interactive 3-floor Projector Control Desk (`P` or `E` inside the tower: `1`/`2`/`3` floor toggles, reactive/synced/freeze modes, speed/desync/scrub). Motion on the grounds drives and desynchronizes the three floor timelines; 15 Draco-optimized white stationary GLB horses (`assets/models/oval-horse.glb`, 94% smaller than `Untitled.glb`) stand inside the 1.8 km turf oval.
+- **Live Weather, Atmosphere & Nature**: Exhibition timeline (18–24 Sep 2026, ECMWF EC46 outlook) or live Bremen weather via Open-Meteo (DWD ICON-D2 / Bright Sky fallback), golden-hour horizon and rim lighting, wet-road puddles and rain ripples, 12 carved OSM ponds, 372 botanical GLB trees, 232 scrub bushes, and RVT-matched 3D grass clusters with a 128×128 GPU wake field responding to footsteps, the sleeping horse, and rolling golf balls.
+- **Spatialized 3D Audio, Performance & Mobile Touch**: Camera-anchored 3D HRTF WebAudio (`AudioListener`) with Ludwig-Roselius-Allee Doppler traffic pass-bys, Bus 25 electric traction motor / pneumatic brake hiss / departure chime, tower projector fan & Muybridge shutter clicks, birdsong, pond water, NPC footsteps/cyclist passes, and camera shutter / discovery / bell SFX (with Master/Ambience/SFX sliders in Options). Three.js `0.187.0` `WebGPURenderer` (automatic WebGL2 fallback) ships with deferred background hydration of non-title GLBs & Rapier3D WASM, lazy-loaded `golf-course` and `splats-3dgs` Vite chunks, tiered vehicle/shadow LOD (`Balanced` / `High` / `Ultra`), responsive mobile/tablet HUD with auto-detected touch controls, lower-right georeferenced minimap with bike and quest pins, and drag-and-drop `.spz`/`.ply`/`.ksplat`/`.splat` Gaussian splat loading.
 
 ## Controls
 
@@ -50,17 +50,22 @@ blender --background --python scripts/generate_bremen_npcs.py
 - `Esc`: Open/close pause menu or dismiss `Options`
 
 ### Exploration (`pov`)
-- `W/A/S/D` or Arrow keys: Move (`Shift` to sprint, `Space` to jump)
+- `W/A/S/D` or Arrow keys: Move (`Shift` to sprint or e-bike boost, `Space` to jump)
 - Click-drag (or double-click / right-click for Pointer Lock): Look / orbit camera
-- `E`: Talk to nearby Bremen NPCs, inspect landmarks, or open/close rear tower doors
+- `E`: Talk to nearby Bremen NPCs, read tower placards, inspect landmarks, operate the Projector Control Desk, or open/close rear tower doors
+- `P`: Open/close the 3-floor Muybridge Projector Control Desk inside the tower (`1`/`2`/`3` toggle floors F1–F3; switch reactive/synced/freeze modes and adjust speed/desync/scrub)
+- `B`: Mount or dismount the Bremen e-bike (`K` rings the brass bell while riding)
 - `C`: Capture a 35mm field photo into the Field Journal (auto-logs nearby landmarks)
-- `J`: Toggle the Bremen Field Journal (landmarks, locals met, contact sheet)
+- `J`: Toggle the Bremen Field Journal (`"Spuren der Rennbahn"` quest tracker, landmarks, locals met, contact sheet)
 - `V`: Toggle Third-Person / First-Person camera
 - `F`: Toggle handheld volumetric night flashlight
 - `H`: Trigger idle gesture (`CheckWatch` / `LookAround`)
 - `N`: Quick toggle between Bremen afternoon daylight and night
 - `M`: Cycle minimap zoom
 - `G`: Switch between Exploration and 9-Hole Golf
+
+### Touch Devices (Mobile & Tablet)
+- Touch controls auto-activate on touch-capable displays (and can be overridden in `Options`): drag the left virtual thumbstick (push to the outer ring to sprint), drag the right side of the screen to look around, and use the right-hand action cluster for interact, jump, photo, journal, flashlight, and bike controls.
 
 ### 9-Hole Infield Golf (`golf`)
 - `A` / `D` or drag scene: Aim shot
@@ -69,7 +74,7 @@ blender --background --python scripts/generate_bremen_npcs.py
 - `Tab`: Toggle overhead scout view
 - `Space` (or Swing button): 3-click swing meter
 
-Use `Options` (from the opening or pause menu) to switch views (`Explore grounds`, `9-Hole golf & range`, `Inside commentator tower`, `Aerial overview`), toggle ambient audio, scrub the September 2026 exhibition timeline or live Bremen weather, change render quality tiers, or load a custom 3DGS capture.
+Use `Options` (from the opening or pause menu) to switch views (`Explore grounds`, `9-Hole golf & range`, `Inside commentator tower`, `Aerial overview`), tune Master / Ambience / SFX spatial audio levels, toggle Touch Controls, scrub the September 2026 exhibition timeline or live Bremen weather, change render quality & LOD tiers, or load a custom 3DGS capture.
 
 ## Site data and credits
 

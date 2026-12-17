@@ -8,15 +8,15 @@ Technical reference for the Galopprennbahn Bremen interactive 3D open-world and 
 
 `index.html` mounts a full-viewport `<canvas id="scene">` and loads `src/main.js` as the sole ES module entry point. During `bootstrap()`, systems initialize in dependency order:
 
-1. **Renderer** (`src/engine/renderer.js`) — Three.js `0.187.0` `WebGPURenderer` with automatic WebGL2 fallback, quality tiers (`balanced` / `high` / `ultra`), ACES filmic tone mapping, and shadow maps.
-2. **Weather & Sky** (`src/data/weather.js`, `src/world/atmosphere.js`) — Exhibition timeline (18–24 Sep 2026) or live Bremen DWD ICON-D2 / Bright Sky weather, driving sun elevation, stars, clouds, fog, rain, and wind vectors.
+1. **Renderer** (`src/engine/renderer.js`) — Three.js `0.187.0` `WebGPURenderer` with automatic WebGL2 fallback, quality tiers (`balanced` / `high` / `ultra`) with tiered vehicle/shadow LOD, ACES filmic tone mapping, and shadow maps.
+2. **Weather & Sky** (`src/data/weather.js`, `src/world/atmosphere.js`) — Exhibition timeline (18–24 Sep 2026) or live Bremen DWD ICON-D2 / Bright Sky weather, driving sun elevation, golden-hour horizon/rim lighting, stars, clouds, fog, rain, and wind vectors.
 3. **Terrain** (`src/world/terrain.js`) — 1 m LiDAR DGM1 elevation raster (`assets/geodata/dgm1-terrain.bin`), 2025 DOP10 orthophoto, surface mask, and lowland horizon skirt. Exposes `sampleTerrainHeight(x, z)`.
-4. **Roads & Places** (`src/world/roadsAndPlaces.js`) — Rebuilt Bremen roads, red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Bus 25, Führring, and stables.
+4. **Roads & Places** (`src/world/roadsAndPlaces.js`) — Rebuilt Bremen roads with wet-road TSL puddles and rain ripples, red-brick cycleways, Ludwig-Roselius-Allee streetlamps, Bus 25 corridor, Führring, and stables.
 5. **Nature** (`src/world/nature.js`) — 372 instanced botanical GLB trees, 232 scrub bushes, 12 carved OSM ponds, ambient birds, and GPU-animated RVT-matched 3D grass with a 128×128 wake field reactive to player footsteps, the sleeping horse, and rolling golf balls.
-6. **Architecture & Projection** (`src/world/architecture.js`, `src/world/projection.js`) — March 2026 LoD2 CityGML commentator tower (`DEHB01ALp0000SXw`), 51 context buildings, 630 distant Vahr OSM footprints, operable rear tower doors, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, Tote pavilion, 15 white track horses, and 3-floor Muybridge rear-projection system.
-7. **Gaussian Splats** (`src/world/splats.js`) — Optional drag-and-drop `.spz` / `.ply` / `.ksplat` / `.splat` photogrammetry overlay.
-8. **Playable Character & Sleeping Horse** (`src/world/character.js`, `src/world/sleepingHorse.js`) — Rigged Blender visitor (`visitor.glb`) with procedural gait/gestures/flashlight, plus the calm sleeping thoroughbred (`sleeping-horse.glb`) in the infield meadow.
-9. **Physics, Audio, Golf & Minimap** (`src/physics/worldPhysics.js`, `src/audio/soundscape.js`, `src/golf/golfGame.js`, `src/ui/minimap.js`) — Rapier3D WASM kinematic character controller, opt-in WebAudio wind/footstep synthesizer, 9-hole Par 34 golf & driving range, and lower-right georeferenced minimap.
+6. **Architecture & Projection** (`src/world/architecture.js`, `src/world/projection.js`) — March 2026 LoD2 CityGML commentator tower (`DEHB01ALp0000SXw`), 51 context buildings, 630 distant Vahr OSM footprints, operable rear tower doors, 3 backlit exhibition wall placards, 1907 arched wooden grandstand, ATLANTIC Hotel terrace, Tote pavilion, 15 Draco-optimized white track horses (`oval-horse.glb`), and the interactive 3-floor Muybridge rear-projection system with volumetric TSL projector beams and floating dust motes.
+7. **Deferred Hydration & Lazy Chunks** (`src/main.js`, `src/world/splats.js`, `src/golf/golfGame.js`) — Opening title renders immediately with the sleeping horse and core meadow; non-title GLBs and Rapier3D WASM hydrate in the background after initial paint, while `golf-course` and `splats-3dgs` (`.spz` / `.ply` / `.ksplat` / `.splat`) load lazily on demand as separate Vite chunks.
+8. **Playable Character, E-Bike & Sleeping Horse** (`src/world/character.js`, `src/world/bicycle.js`, `src/world/sleepingHorse.js`) — Rigged Blender visitor (`visitor.glb`) with procedural gait/gestures/flashlight, rideable Bremen e-bike (`bike_ebike.glb`) with rotating axle wheels, boost, and brass bell, plus the calm sleeping thoroughbred (`sleeping-horse.glb`) in the infield meadow.
+9. **Physics, Spatial Audio, Quest, Touch Controls & Minimap** (`src/physics/worldPhysics.js`, `src/audio/soundscape.js`, `src/game/gameplay.js`, `src/ui/touchControls.js`, `src/ui/minimap.js`) — Rapier3D WASM kinematic character controller, 3D HRTF WebAudio soundscape, `"Spuren der Rennbahn"` multi-stage quest & projector desk loop, responsive mobile/tablet HUD with auto-detected touch controls, and lower-right georeferenced minimap with bike and quest pins.
 
 ---
 
@@ -24,31 +24,34 @@ Technical reference for the Galopprennbahn Bremen interactive 3D open-world and 
 
 | Path | Responsibility |
 | --- | --- |
-| `src/main.js` | Bootstrap orchestration, app state machine, camera choreography, keyboard/mouse routing, HUD wiring, and `window.__galoppWorld` telemetry handle. |
+| `src/main.js` | Bootstrap orchestration, deferred post-title GLB & Rapier WASM hydration, lazy `golf-course` / `splats-3dgs` chunk loading, app state machine, camera choreography, keyboard/mouse/touch routing, HUD wiring, and `window.__galoppWorld` telemetry handle. |
 | `src/config/site.js` | Geographic projection (`geoToWorld`, `worldToGeo`), tower/track transforms (`towerLocalToWorld`, `TOWER_POSITION`, `TOWER_ROTATION`), `OVAL_SPEC`, and camera presets. |
-| `src/engine/renderer.js` | `WebGPURenderer` setup, WebGL2 fallback, DPR/shadow scaling across quality tiers (`balanced`, `high`, `ultra`). |
+| `src/engine/renderer.js` | `WebGPURenderer` setup, WebGL2 fallback, DPR and tiered shadow/vehicle LOD scaling across `balanced`, `high`, and `ultra`. |
 | `src/data/weather.js` | Exhibition minute scrubber (Sep 18–24 2026 ECMWF EC46 outlook), live Bremen weather fetch (Open-Meteo / Bright Sky), manual weather presets, and solar math. |
-| `src/world/atmosphere.js` | Sky dome, directional sun/moon lighting, night starfield, dynamic fog/mist, and rain particles. |
+| `src/world/atmosphere.js` | Sky dome, directional sun/moon lighting, golden-hour horizon and rim lighting, night starfield, dynamic fog/mist, and rain particles. |
 | `src/world/terrain.js` | DGM1 binary elevation loader, bilinear `sampleTerrainHeight(x, z)`, DOP10 orthophoto + detail PBR blending, and outer horizon skirt. |
-| `src/world/roadsAndPlaces.js` | OSM road/path rebuilding, cycleways, streetlamps, signage, stables, and Bus 25. |
+| `src/world/roadsAndPlaces.js` | OSM road/path rebuilding, wet-road TSL puddles and rain ripples, cycleways, streetlamps, signage, stables, and Bus 25 corridor. |
 | `src/world/nature.js` | Trees, scrub, carved ponds, animated 3D grass clusters, GPU footstep/ball wake simulation, and birds. |
-| `src/world/architecture.js` | Commentator tower interior/stairs/operable doors, 1907 grandstand, ATLANTIC Hotel, Tote pavilion, track rails, white oval horses, and procedural TSL 2026 facades (windows, Klinker brick, rooftop solar PV, dusk glow) for 630 surrounding Vahr / Neue Vahr buildings. |
+| `src/world/architecture.js` | Commentator tower interior/stairs/operable doors, 3 backlit exhibition wall placards, 1907 grandstand, ATLANTIC Hotel, Tote pavilion, track rails, 15 Draco-optimized white oval horses (`assets/models/oval-horse.glb`, 94% smaller than `Untitled.glb`), and procedural TSL 2026 facades (windows, Klinker brick, rooftop solar PV, dusk glow) for 630 surrounding Vahr / Neue Vahr buildings. |
 | `src/world/gltfAssets.js` | Shared offline Draco-enabled (`./vendor/draco/`) `GLTFLoader` asset cache, PBR material polish, static cloning, and `SkeletonUtils.clone` skinned character cloning. |
-| `src/world/bremen2026.js` | Real textured Draco GLB 2026 Bremen vehicles (`car_mercedes_eqs`, `car_audi_etron_gt`, `car_audi_q3`, `car_bmw_m4`, `car_tesla_x`) fitted with Bremen `HB · ...E` EU plates, live Ludwig-Roselius-Allee traffic, animated BSAG eCitaro G Bus 25, real GLB EV hyperchargers (`ev_charger`), bicycles (`bike_city`, `bike_ebike`), cargo bikes (`bike_cargo`), scooters (`escooter`), digital BSAG DFI board, and DHL Packstation. |
-| `src/world/npcs.js` | Five named interactive 2026 Bremen locals (`npc_maren`, `npc_hannes`, `npc_lina`, `npc_tarek`, `npc_svenja`) with real skeletal `AnimationMixer` (`Idle`/`Walk`/`Run`/`LookAround`) and world-space head-tracking, plus cloned photorealistic joggers/strollers, a dog-walker with a real German Shepherd (`dog_shepherd.glb`), and cyclists riding real `bike_city`/`bike_ebike` GLBs along the red-brick cycleways. |
-| `src/game/gameplay.js` | Exploration gameplay loop: 6 discoverable Bremen landmarks with subtle brass survey posts, weather-reactive NPC dialogue engine, 35mm Field Camera photo capture (`C`), Field Journal (`J`) persisted to `localStorage`, and minimap marker feed. |
-| `src/world/projection.js` | Three-floor Muybridge galloping horse rear-projection shaders driven by player/pointer motion (`window.trackMotion`). |
-| `src/world/splats.js` | Runtime drag-and-drop 3D Gaussian Splat loader and transform controls. |
+| `src/world/bremen2026.js` | Real textured Draco GLB 2026 Bremen vehicles (`car_mercedes_eqs`, `car_audi_etron_gt`, `car_audi_q3`, `car_bmw_m4`, `car_tesla_x`) with Bremen `HB · ...E` EU plates, live Ludwig-Roselius-Allee traffic with distance/tier vehicle & shadow LOD, real textured Draco GLB BSAG eCitaro G Bus 25 (`bus_bsag.glb` with animated wheels), DHL Packstation 142 (`dhl_packstation.glb`), 16 park benches (`park_bench.glb`), 9 street trash bins (`trash_bin.glb`), real GLB EV hyperchargers (`ev_charger`), bicycles (`bike_city`, `bike_ebike`), cargo bikes (`bike_cargo`), scooters (`escooter`), and digital BSAG DFI board. |
+| `src/world/bicycle.js` | Rideable Bremen e-bike (`bike_ebike.glb`) with `B` mount/dismount, `Shift` electric boost, `K` brass bell, rotating front/rear axle wheel pivots, parked kickstand tilt, and minimap pin coordinates. |
+| `src/world/npcs.js` | Five named interactive 2026 Bremen locals (`npc_maren`, `npc_hannes`, `npc_lina`, `npc_tarek`, `npc_svenja`) with real skeletal `AnimationMixer` (`Idle`/`Walk`/`Run`/`LookAround`), distance-based animation throttling, and world-space head-tracking, plus cloned photorealistic joggers/strollers, a dog-walker with a real German Shepherd (`dog_shepherd.glb`), and cyclists riding real `bike_city`/`bike_ebike` GLBs along the red-brick cycleways. |
+| `src/game/questData.js` | Multi-stage `"Spuren der Rennbahn"` exploration quest definitions, stage-reactive NPC follow-up dialogues, archival placard copy, and Field Journal objective checks. |
+| `src/game/gameplay.js` | Exploration gameplay loop: `"Spuren der Rennbahn"` quest state progression, 6 discoverable Bremen landmarks with subtle brass survey posts, weather- and stage-reactive NPC dialogue engine, backlit tower placard reader, 35mm Field Camera photo capture (`C`), Field Journal (`J`) with quest tracker persisted to `localStorage`, and minimap quest/landmark marker feed. |
+| `src/world/projection.js` | Three-floor Muybridge galloping horse rear-projection shaders driven by player/pointer motion (`window.trackMotion`), volumetric TSL interior projector beams with floating dust motes, and interactive Projector Control Desk (`P` / `E` inside tower: F1–F3 toggles `1`/`2`/`3`, reactive/synced/freeze modes, speed/desync/scrub controls). |
+| `src/world/splats.js` | Lazily loaded (`splats-3dgs` chunk) runtime drag-and-drop 3D Gaussian Splat loader and transform controls. |
 | `src/world/character.js` | Loads `assets/models/character/visitor.glb`, runs locomotion/gesture `AnimationMixer`, procedural spine/head/hand layering, 3rd/1st-person chase camera, and volumetric night flashlight. |
 | `src/world/sleepingHorse.js` | Loads `assets/models/sleeping-horse.glb`, conforms to DGM1 slope, drives REM breathing / ear twitch / tail sway morph targets, and provides the opening camera frame. |
-| `src/physics/worldPhysics.js` | Rapier3D WASM world, trimesh/heightfield terrain & stairs colliders, kinematic player capsule with 4.5 cm ground-hysteresis floor snap, and rear door proximity detection. |
+| `src/physics/worldPhysics.js` | Deferred Rapier3D WASM world, trimesh/heightfield terrain & stairs colliders, kinematic player capsule with 4.5 cm ground-hysteresis floor snap, and rear door proximity detection. |
 | `src/golf/courseData.js` | 9-hole Par 34 layout (tees, pins, par, hazards, driving range) across the 30 ha infield. |
-| `src/golf/ballPhysics.js` | Dimpled aerodynamic drag, Magnus spin, wind shear, turf/green rolling physics, bunker damping, and water hazard checks. |
-| `src/golf/courseVisuals.js` | Tee markers, fairways, greens, flags, aiming arc, and ball trail rendering. |
-| `src/golf/golfGame.js` | Golf state machine, 11-club bag, 3-click swing meter, scout camera, and scorecard tracking. |
-| `src/audio/soundscape.js` | Procedural WebAudio wind-through-grass ambience and surface-aware footsteps (turf, sand, gravel, asphalt, wood, metal). |
-| `src/ui/minimap.js` | Lower-right live DOP10 orthophoto minimap with player heading cone, zoom toggle (`M`), and Bremen landmark labels. |
-| `src/styles.css` | Styling for the fade-in curtain, keyboard-navigable left menu, options sheet, exit screen, minimap, and golf HUD. |
+| `src/golf/ballPhysics.js` | Dimpled aerodynamic drag, Magnus spin, wind shear, turf/green rolling physics, bunker damping, and water hazard checks (bundled in lazy `golf-course` chunk). |
+| `src/golf/courseVisuals.js` | Tee markers, fairways, greens, flags, aiming arc, and ball trail rendering (bundled in lazy `golf-course` chunk). |
+| `src/golf/golfGame.js` | Lazily loaded (`golf-course` chunk) golf state machine, 11-club bag, 3-click swing meter, scout camera, and scorecard tracking. |
+| `src/audio/soundscape.js` | Spatialized 3D HRTF WebAudio engine anchored to a camera `AudioListener`: wind-through-grass ambience, surface-aware footsteps, Ludwig-Roselius-Allee traffic with Doppler pass-by, BSAG Bus 25 electric traction motor / pneumatic brake hiss / departure chime, tower projector fan & Muybridge shutter clicks, birdsong, pond water, NPC footsteps & cyclist passes, camera shutter / discovery / bicycle bell SFX, and Master/Ambience/SFX gain buses. |
+| `src/ui/touchControls.js` | Auto-detected touch controls (overrideable in Options) featuring a left virtual thumbstick with outer-ring sprint, multi-touch right-side look drag, and an ergonomic right-hand action cluster for mobile and tablet play. |
+| `src/ui/minimap.js` | Lower-right live DOP10 orthophoto minimap with player heading cone, zoom toggle (`M`), Bremen landmark labels, active quest objective pins, and e-bike location marker. |
+| `src/styles.css` | Styling for the fade-in curtain, keyboard-navigable left menu, options sheet (including audio sliders & touch-control toggle), projector desk panel, exit screen, responsive mobile/tablet HUD, minimap, and golf HUD. |
 
 ---
 
@@ -103,15 +106,18 @@ Exposed in `src/main.js` for scripted inspection and Chromium visual verificatio
 - Navigation & states: `start()`, `setAppState(state)`, `setView(view, instant)`
 - Camera & character: `setCameraMode('third'|'first')`, `teleportPlayer(wx, wz, yaw)`, `setFlashlight(bool)`, `toggleFlashlight()`, `triggerGesture('CheckWatch'|'LookAround')`
 - Time & weather: `jumpToMinute(min)`, `setExhibitionMinute(min)`, `setMode('exhibition'|'live')`, `setWeatherPreset(preset)`
-- Gameplay & NPCs: `interact()`, `capturePhoto()`, `setJournalOpen(bool)`, `gameplay`, `npcs`, `bremen2026`
-- Telemetry: `getTelemetry()` returns renderer backend, Rapier/DGM/model load flags, `characterVisible`, `sleepingHorseLoaded`, `selectedMenuItem`, `optionsOpen`, `journalOpen`, `dialogueOpen`, `parkedCarCount`, `trafficCount`, `npcCount`, `journal`, `activeGesture`, `grounded`, `appState`, `view`, entity counts, and camera/player world coordinates.
+- Gameplay, Projector & Bicycle: `interact()`, `capturePhoto()`, `setJournalOpen(bool)`, `gameplay`, `npcs`, `bremen2026`, `projection`, `bicycle`
+- Telemetry: `getTelemetry()` returns renderer backend, Rapier/DGM/model load flags, `characterVisible`, `sleepingHorseLoaded`, `selectedMenuItem`, `optionsOpen`, `journalOpen`, `dialogueOpen`, `parkedCarCount`, `trafficCount`, `npcCount`, `journal`, `activeGesture`, `grounded`, `appState`, `view`, entity counts, camera/player world coordinates, plus performance/LOD metrics (tier, NPC animation throttling, vehicle/shadow LOD), `"Spuren der Rennbahn"` quest state, Muybridge projector desk state (floor toggles, mode, speed/desync/scrub), and e-bike ride/position state.
 
 ---
 
-## 7. Build & Deployment Invariants
+## 7. Build, Performance & Deployment Invariants
 
-`vite.config.js` bundles `src/` into `dist/bundle/` with manual chunks for `three-webgpu` and `rapier-physics`, then runs `copyStaticSubsitesPlugin()` on `closeBundle`:
+`vite.config.js` bundles `src/` into `dist/bundle/` with manual chunks for `three-webgpu`, `three-addons`, `rapier-physics`, and on-demand lazy chunks for `golf-course` and `splats-3dgs`:
 
-- Copies `assets/` into `dist/assets/` while **excluding `*.blend` and `*.blend1`** source files (also gitignored in `.gitignore`).
-- Copies `vendor/`, `map-sketches/`, and `topology/` while **excluding protected 1951–2019 historical aerials** (`PROTECTED_TOPOLOGY_FILES`).
-- Writes `dist/.nojekyll` for GitHub Pages static deployment.
+- **Deferred startup hydration**: Non-title GLB props/NPCs/vehicles and Rapier3D WASM hydrate in the background after the initial title-screen paint so the opening tableau appears without blocking on secondary assets.
+- **Tiered LOD & animation throttling**: `balanced` / `high` / `ultra` tiers scale shadow-map resolution and vehicle/shadow LOD distances while `src/world/npcs.js` applies distance-based skeletal animation update throttling.
+- **Static bundle assembly** (`copyStaticSubsitesPlugin()` on `closeBundle`):
+  - Copies `assets/` into `dist/assets/` while **excluding `*.blend` and `*.blend1`** source files (also gitignored in `.gitignore`).
+  - Copies `vendor/`, `map-sketches/`, and `topology/` while **excluding protected 1951–2019 historical aerials** (`PROTECTED_TOPOLOGY_FILES`).
+  - Writes `dist/.nojekyll` for GitHub Pages static deployment.

@@ -47,6 +47,7 @@ export function createAtmosphere(scene, renderer, lights) {
   const uOvercastColor = uniform(new THREE.Color(0x6e787b));
   const uNightOpacity = uniform(0.0);
   const uOvercastMix = uniform(0.0);
+  const uGoldenHour = uniform(0.0);
   const uSunDir = uniform(new THREE.Vector3(0, 0.3, -1));
   const uWindOffset = uniform(new THREE.Vector2(0, 0));
 
@@ -74,10 +75,15 @@ export function createAtmosphere(scene, renderer, lights) {
     const h = smoothstep(-0.08, 0.52, dir.y);
     const baseSky = mix(uNightHorizon, uNightTop, h);
 
-    // Subtle residual twilight glow on the horizon towards the set sun
+    // Subtle residual twilight glow & warm golden-hour amber scatter on the horizon
     const sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    const horizonGlow = pow(sunDot, 5.0).mul(smoothstep(0.32, -0.05, dir.y)).mul(0.45);
+    const horizonBand = smoothstep(0.34, -0.05, dir.y);
+    const horizonGlow = pow(sunDot, 5.0).mul(horizonBand).mul(0.45);
     const twilightTint = vec3(0.42, 0.25, 0.16).mul(horizonGlow);
+    const goldenScatter = vec3(0.95, 0.48, 0.16)
+      .mul(float(0.24).add(pow(sunDot, 3.2).mul(0.72)))
+      .mul(horizonBand)
+      .mul(uGoldenHour);
 
     // Drifting low north-German cloud veil at night / heavy overcast
     const planeUv = dir.xz.div(max(dir.y, 0.12).add(0.18)).mul(1.85).add(uWindOffset);
@@ -88,10 +94,19 @@ export function createAtmosphere(scene, renderer, lights) {
     const cloudLayer = smoothstep(0.35, 0.78, cloudFbm).mul(smoothstep(0.01, 0.24, dir.y));
 
     const skyWithClouds = mix(baseSky.add(twilightTint), uOvercastColor, cloudLayer.mul(uOvercastMix));
-    return skyWithClouds;
+    const goldenHorizonCol = vec3(0.96, 0.52, 0.20).mul(float(0.68).add(pow(sunDot, 3.5).mul(0.52)));
+    const lowNightGolden = uGoldenHour.mul(horizonBand).mul(float(1.0).sub(uNightOpacity)).mul(0.75);
+    return mix(skyWithClouds.add(goldenScatter.mul(0.55)), goldenHorizonCol, lowNightGolden);
   })();
 
-  nightMat.opacityNode = uNightOpacity;
+  nightMat.opacityNode = Fn(() => {
+    const dir = normalize(positionWorld.sub(cameraPosition));
+    const sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+    const goldenHorizonAlpha = smoothstep(0.34, -0.04, dir.y)
+      .mul(float(0.14).add(pow(sunDot, 3.2).mul(0.26)))
+      .mul(uGoldenHour);
+    return max(uNightOpacity, goldenHorizonAlpha);
+  })();
   const nightDome = new THREE.Mesh(new THREE.SphereGeometry(2800, 32, 20), nightMat);
   nightDome.name = 'Twilight and overcast cloud veil';
   nightDome.renderOrder = -2;
@@ -219,6 +234,7 @@ export function createAtmosphere(scene, renderer, lights) {
 
     // Night & overcast sky veil smoothly takes over below civil twilight and during thick Bremen overcast
     uSunDir.value.copy(sunDirection);
+    uGoldenHour.value = goldenHour * (1 - cloud * 0.65);
     const nightFade = 1 - THREE.MathUtils.smoothstep(solar.altitude, -5.5, 4.5);
     const heavyOvercastDay = THREE.MathUtils.smoothstep(cloud, 0.68, 0.98) * daylight * 0.48;
     uNightOpacity.value = THREE.MathUtils.clamp(Math.max(nightFade * 0.96, heavyOvercastDay), 0, 0.97);
@@ -247,9 +263,11 @@ export function createAtmosphere(scene, renderer, lights) {
 
     const sunDirectIntensity = directSun * 2.65 * (1 - cloud * 0.68);
     lights.sunLight.intensity = sunDirectIntensity;
+    const lowSunWarm = (1 - THREE.MathUtils.smoothstep(solar.altitude, -1, 10)) * (1 - cloud * 0.55);
     lights.sunLight.color
       .setHex(0xffa463)
       .lerp(new THREE.Color(0xfff3dd), THREE.MathUtils.smoothstep(solar.altitude, 2, 22))
+      .lerp(new THREE.Color(0xff984f), lowSunWarm * 0.72)
       .lerp(new THREE.Color(0xcbd5db), cloud * 0.42);
 
     // Cool north-German blue-hour key angled toward the track facade so tower masonry & arch read at dusk
@@ -279,7 +297,7 @@ export function createAtmosphere(scene, renderer, lights) {
     scene.fog.color
       .setHex(0x162230)
       .lerp(new THREE.Color(0xb6bec0), daylight * 0.85)
-      .lerp(new THREE.Color(0xd8a27c), goldenHour * 0.42)
+      .lerp(new THREE.Color(0xdfa072), goldenHour * (1 - cloud * 0.45) * 0.54)
       .lerp(new THREE.Color(0x788082), cloud * 0.48 + rainStrength * 0.22);
 
     // Calibrated ACES exposure: ~1.04 at twilight, ~0.56 at golden hour (preserves amber sunrise), ~0.48 at midday
@@ -288,9 +306,10 @@ export function createAtmosphere(scene, renderer, lights) {
       THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.04, 0.56, daylight), 0.48, highSun) *
       (1 + cloud * 0.14 * daylight);
 
-    if (lights.bloomNode) {
-      // Restrained optical halo only at twilight/night; effectively zero on bright sunlit skies
-      lights.bloomNode.strength.value = THREE.MathUtils.lerp(0.22, 0.015, daylight);
+    if (lights?.bloomNode?.strength) {
+      // Restrained optical halo at twilight/night + subtle golden-hour warmth
+      lights.bloomNode.strength.value =
+        THREE.MathUtils.lerp(0.22, 0.015, daylight) + goldenHour * 0.045;
     }
 
     refreshEnvironment(state);

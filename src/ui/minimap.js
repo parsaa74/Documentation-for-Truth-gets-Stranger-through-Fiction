@@ -213,7 +213,27 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     return best;
   }
 
-  function update(wx, wz, lookYawRad, markers = null) {
+  function update(arg0, arg1, arg2, arg3 = null, arg4 = null) {
+    let wx;
+    let wz;
+    let lookYawRad;
+    let markers;
+    let options;
+    if (arg0 && typeof arg0 === 'object') {
+      wx = arg0.x ?? 0;
+      wz = arg0.z ?? 0;
+      lookYawRad = arg1 ?? 0;
+      markers = Array.isArray(arg2) ? arg2 : [];
+      options = arg3 && typeof arg3 === 'object' ? arg3 : {};
+    } else {
+      wx = arg0 ?? 0;
+      wz = arg1 ?? 0;
+      lookYawRad = arg2 ?? 0;
+      markers = Array.isArray(arg3) ? arg3 : [];
+      options = arg4 && typeof arg4 === 'object' ? arg4 : {};
+    }
+    const isBikeMode = options.playerMode === 'bike';
+
     const W = canvas.width;
     const H = canvas.height;
     const cx = W * 0.5;
@@ -245,10 +265,21 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
 
-    // Draw subtle live pins for Bremen NPCs (emerald) & Field Archive landmarks (gold)
+    // Draw subtle live pins for Bremen NPCs (emerald), bikes (cyan-teal),
+    // Field Archive landmarks (gold), and active quest beacon (pulsing warm-gold halo)
     if (markers && markers.length) {
       const pxPerM = W / spanMeters;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const pulsePhase = (nowMs * 0.0016) % 1;
+      const questMarkers = [];
+
       for (const mk of markers) {
+        if (!mk) continue;
+        if (mk.kind === 'quest') {
+          questMarkers.push(mk);
+          continue;
+        }
+        if (mk.kind === 'bike' && mk.active) continue;
         const dx = (mk.x - wx) * pxPerM;
         const dy = (mk.z - wz) * pxPerM;
         if (Math.abs(dx) > cx - 8 * dpr || Math.abs(dy) > cy - 8 * dpr) continue;
@@ -258,6 +289,10 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
         if (mk.kind === 'npc') {
           ctx.fillStyle = mk.done ? 'rgba(92, 204, 142, 0.55)' : '#25c46e';
           ctx.arc(px, py, (mk.done ? 2.6 : 3.4) * dpr, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (mk.kind === 'bike') {
+          ctx.fillStyle = '#4fd1c5';
+          ctx.arc(px, py, 3.2 * dpr, 0, Math.PI * 2);
           ctx.fill();
         } else {
           ctx.fillStyle = mk.done ? 'rgba(217, 190, 120, 0.42)' : '#e6c56c';
@@ -273,6 +308,46 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
         ctx.lineWidth = 1.1 * dpr;
         ctx.stroke();
       }
+
+      // Render active quest marker(s) on top with pulsing warm-gold halo rings
+      const maxEdge = cx - 10 * dpr;
+      for (const mk of questMarkers) {
+        let dx = (mk.x - wx) * pxPerM;
+        let dy = (mk.z - wz) * pxPerM;
+        const maxComp = Math.max(Math.abs(dx), Math.abs(dy));
+        if (maxComp > maxEdge && maxComp > 0.001) {
+          const scale = maxEdge / maxComp;
+          dx *= scale;
+          dy *= scale;
+        }
+        const px = cx + dx;
+        const py = cy + dy;
+
+        // Expanding outer warm-gold pulse halo
+        const outerR = (5.0 + pulsePhase * 9.0) * dpr;
+        const outerAlpha = (1 - pulsePhase) * 0.72;
+        ctx.beginPath();
+        ctx.arc(px, py, outerR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(217, 190, 120, ${outerAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.stroke();
+
+        // Steady inner warm-gold beacon ring
+        const innerR = (4.8 + Math.sin(nowMs * 0.005) * 0.8) * dpr;
+        ctx.beginPath();
+        ctx.arc(px, py, innerR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(217, 190, 120, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(217, 190, 120, 0.92)';
+        ctx.lineWidth = 1.4 * dpr;
+        ctx.stroke();
+
+        // Crisp warm-gold core dot
+        ctx.beginPath();
+        ctx.arc(px, py, 2.1 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = '#f3d88b';
+        ctx.fill();
+      }
     }
 
     // Forward direction on north-up map:
@@ -281,13 +356,18 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     const dirY = -Math.cos(lookYawRad);
     const headingAngle = Math.atan2(dirY, dirX);
 
-    // Translucent sunlit-gold FOV viewing wedge
+    // Translucent sunlit-gold (foot) or cyan-teal (bike) FOV viewing wedge
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(headingAngle);
     const fovGrad = ctx.createRadialGradient(0, 0, 2 * dpr, 0, 0, 38 * dpr);
-    fovGrad.addColorStop(0, 'rgba(228, 200, 126, 0.44)');
-    fovGrad.addColorStop(1, 'rgba(228, 200, 126, 0.0)');
+    if (isBikeMode) {
+      fovGrad.addColorStop(0, 'rgba(79, 209, 197, 0.44)');
+      fovGrad.addColorStop(1, 'rgba(79, 209, 197, 0.0)');
+    } else {
+      fovGrad.addColorStop(0, 'rgba(228, 200, 126, 0.44)');
+      fovGrad.addColorStop(1, 'rgba(228, 200, 126, 0.0)');
+    }
     ctx.fillStyle = fovGrad;
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -295,8 +375,8 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     ctx.closePath();
     ctx.fill();
 
-    // Crisp directional player chevron
-    ctx.fillStyle = '#f6f3ea';
+    // Crisp directional player chevron (cyan-teal on bike, warm white on foot)
+    ctx.fillStyle = isBikeMode ? '#4fd1c5' : '#f6f3ea';
     ctx.strokeStyle = 'rgba(10, 14, 12, 0.85)';
     ctx.lineWidth = 1.6 * dpr;
     ctx.beginPath();

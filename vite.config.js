@@ -27,8 +27,8 @@ function copyStaticSubsitesPlugin() {
         cpSync(src, resolve(dist, rel), { recursive: true, filter });
       };
 
-      // Copy runtime assets (excluding heavy .blend source files), vendor, and study subsites
-      copyDir('assets', (srcPath) => !/\.blend\d?$/i.test(srcPath));
+      // Copy runtime assets (excluding heavy .blend source files and superseded Untitled.glb), vendor, and study subsites
+      copyDir('assets', (srcPath) => !/\.blend\d?$/i.test(srcPath) && !/[/\\]Untitled\.glb$/i.test(srcPath));
       copyDir('vendor');
       copyDir('map-sketches');
       // Copy topology/ while respecting topology/.gitignore (protected 1951-2019 aerials)
@@ -63,8 +63,10 @@ export default defineConfig({
       input: resolve(process.cwd(), 'index.html'),
       output: {
         manualChunks(id) {
-          if (id.includes('@dimforge/rapier3d-compat')) return 'rapier-physics';
-          if (id.includes('/node_modules/three/')) return 'three-webgpu';
+          const normId = id.replace(/\\/g, '/');
+          if (normId.includes('@dimforge/rapier3d-compat')) return 'rapier-physics';
+          if (normId.includes('/node_modules/three/examples/jsm/')) return 'three-addons';
+          if (normId.includes('/node_modules/three/')) return 'three-webgpu';
         },
       },
     },

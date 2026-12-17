@@ -13,6 +13,11 @@ export const QUALITY_TIERS = {
     useGTAO: false,
     useBloom: true,
     grassScale: 0.55,
+    npcCullDist: 105,
+    vehicleCullDist: 145,
+    shadowNpcDist: 35,
+    shadowVehicleDist: 55,
+    scrubCastShadow: false,
   },
   high: {
     label: 'High',
@@ -22,6 +27,11 @@ export const QUALITY_TIERS = {
     useGTAO: true,
     useBloom: true,
     grassScale: 1.0,
+    npcCullDist: 165,
+    vehicleCullDist: 230,
+    shadowNpcDist: 65,
+    shadowVehicleDist: 95,
+    scrubCastShadow: true,
   },
   ultra: {
     label: 'Ultra',
@@ -31,11 +41,41 @@ export const QUALITY_TIERS = {
     useGTAO: true,
     useBloom: true,
     grassScale: 1.4,
+    npcCullDist: 240,
+    vehicleCullDist: 320,
+    shadowNpcDist: 105,
+    shadowVehicleDist: 145,
+    scrubCastShadow: true,
   },
 };
 
-export async function createWorldRenderer(canvas, scene, camera, initialTier = 'high') {
-  const tierConfig = QUALITY_TIERS[initialTier] || QUALITY_TIERS.high;
+export function detectDefaultQualityTier() {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const paramTier = (params.get('quality') || params.get('tier') || '').toLowerCase();
+      if (paramTier && QUALITY_TIERS[paramTier]) return paramTier;
+    } catch {
+      // ignore URL parsing errors in restricted environments
+    }
+    try {
+      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+        return 'balanced';
+      }
+    } catch {
+      // ignore matchMedia errors
+    }
+  }
+  if (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 0) {
+    return 'balanced';
+  }
+  return 'high';
+}
+
+export async function createWorldRenderer(canvas, scene, camera, initialTier) {
+  const resolvedInitialTier =
+    initialTier && QUALITY_TIERS[initialTier] ? initialTier : detectDefaultQualityTier();
+  const tierConfig = QUALITY_TIERS[resolvedInitialTier] || QUALITY_TIERS.high;
 
   const renderer = new THREE.WebGPURenderer({
     canvas,
@@ -97,13 +137,39 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
 
   // Build TSL post-processing RenderPipeline (GTAO + restrained physical Bloom)
   let renderPipeline = null;
-  let currentTier = initialTier;
+  let currentTier = resolvedInitialTier;
   let bloomNode = null;
   let pipelineFailed = false;
 
-  function buildPipeline(tierKey) {
-    const cfg = QUALITY_TIERS[tierKey] || QUALITY_TIERS.high;
-    currentTier = tierKey;
+  function updateSunShadowMapSize(targetSize) {
+    const curW = sunLight.shadow.mapSize.x;
+    const curH = sunLight.shadow.mapSize.y;
+    if (curW === targetSize && curH === targetSize) return;
+    sunLight.shadow.mapSize.set(targetSize, targetSize);
+    if (sunLight.shadow.map) {
+      try {
+        sunLight.shadow.map.dispose?.();
+      } catch {
+        // ignore dispose errors across WebGPU/WebGL2 backends
+      }
+      sunLight.shadow.map = null;
+    }
+    if (sunLight.shadow.mapPass) {
+      try {
+        sunLight.shadow.mapPass.dispose?.();
+      } catch {
+        // ignore dispose errors
+      }
+      sunLight.shadow.mapPass = null;
+    }
+    sunLight.shadow.needsUpdate = true;
+  }
+
+  function setTier(tierKey) {
+    const resolvedKey = QUALITY_TIERS[tierKey] ? tierKey : 'high';
+    const cfg = QUALITY_TIERS[resolvedKey];
+    currentTier = resolvedKey;
+
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap));
     renderer.setSize(
       canvas.clientWidth || window.innerWidth,
@@ -111,10 +177,22 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
       false
     );
 
+    updateSunShadowMapSize(cfg.shadowMapSize);
+
+    if (renderPipeline) {
+      try {
+        renderPipeline.dispose?.();
+      } catch {
+        // ignore pipeline dispose if unsupported
+      }
+      renderPipeline = null;
+      bloomNode = null;
+    }
+
     if (pipelineFailed || (!cfg.useGTAO && !cfg.useBloom)) {
       renderPipeline = null;
       bloomNode = null;
-      return;
+      return cfg;
     }
 
     try {
@@ -127,7 +205,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
         const preNormal = prePass.getTextureNode();
         const preDepth = prePass.getTextureNode('depth');
         const aoPass = ao(preDepth, preNormal, camera);
-        aoPass.resolutionScale = tierKey === 'ultra' ? 0.75 : 0.5;
+        aoPass.resolutionScale = resolvedKey === 'ultra' ? 0.75 : 0.5;
         aoPass.radius.value = 0.65;
         aoPass.scale.value = 1.1;
         aoPass.distanceExponent.value = 1.4;
@@ -151,9 +229,11 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
       bloomNode = null;
       pipelineFailed = true;
     }
+
+    return cfg;
   }
 
-  buildPipeline(initialTier);
+  setTier(resolvedInitialTier);
 
   function resize() {
     const w = canvas.clientWidth || window.innerWidth;
@@ -193,7 +273,11 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier = '
     get tier() {
       return currentTier;
     },
-    setTier: buildPipeline,
+    get tierConfig() {
+      return QUALITY_TIERS[currentTier] || QUALITY_TIERS.high;
+    },
+    setTier,
+    applyQualityTier: setTier,
     resize,
     render,
   };

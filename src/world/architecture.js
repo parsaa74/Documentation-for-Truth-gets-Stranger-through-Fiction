@@ -51,6 +51,7 @@ import {
   TOWER_WIDTH,
   WINDOW_ROWS,
   seededRandom,
+  towerLocalToWorld,
 } from '../config/site.js';
 
 /** Generate matched 512x512 procedural albedo + bump + roughness maps for weathered Bremen concrete/masonry. */
@@ -474,6 +475,298 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     interior.add(pt);
     roomLights.push(pt);
   });
+
+  // -------------------------------------------------------------------------
+  // 2b. Physical Muybridge Projector Control Consoles (F1 / F2 / F3)
+  // -------------------------------------------------------------------------
+  const consoleChassisMat = makeMat(0x21282a, { roughness: 0.34, metalness: 0.72 });
+  const consoleBevelMat = makeMat(0x161b1d, { roughness: 0.42, metalness: 0.65 });
+  const consoleBrassMat = makeMat(0xd4ae64, { roughness: 0.26, metalness: 0.88 });
+  const consoleSpecs = [
+    { id: 'tower-console-f1', floorIndex: 0, floorY: 4.34, floorLabel: 'F1', pos: [0.0, 5.15, -0.28] },
+    { id: 'tower-console-f2', floorIndex: 1, floorY: 7.22, floorLabel: 'F2', pos: [0.0, 8.03, -0.28] },
+    { id: 'tower-console-f3', floorIndex: 2, floorY: 10.16, floorLabel: 'F3', pos: [-1.4, 10.97, -0.28] },
+  ];
+
+  const interiorConsoles = [];
+  const consoleRigRefs = [];
+
+  for (const cs of consoleSpecs) {
+    const cg = new THREE.Group();
+    cg.name = `Muybridge Projector Console (${cs.floorLabel})`;
+    cg.position.set(...cs.pos);
+    interior.add(cg);
+
+    // Anodized dark-slate angled desk console body (0.68 x 0.14 x 0.36 m)
+    addBox(cg, [0.68, 0.08, 0.36], [0, -0.025, 0], consoleChassisMat);
+    const fascia = new THREE.Group();
+    fascia.position.set(0, 0.025, 0.0);
+    fascia.rotation.x = 0.26; // angled up toward the operator standing at +Z
+    cg.add(fascia);
+    addBox(fascia, [0.66, 0.05, 0.33], [0, 0, 0], consoleBevelMat);
+
+    // 3 floor status LEDs (F1 / F2 / F3) on left half of console fascia
+    const ledMats = [];
+    for (let li = 0; li < 3; li++) {
+      const lx = -0.23 + li * 0.075;
+      addBox(fascia, [0.042, 0.012, 0.042], [lx, 0.028, 0.04], consoleChassisMat);
+      const ledMat = new THREE.MeshStandardNodeMaterial({
+        color: li === cs.floorIndex ? 0xffe49c : 0x5d8d7b,
+        emissive: li === cs.floorIndex ? 0xffc65c : 0x45c496,
+        emissiveIntensity: li === cs.floorIndex ? 1.85 : 0.9,
+        roughness: 0.2,
+        metalness: 0.1,
+      });
+      const ledMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.014, 10), ledMat);
+      ledMesh.position.set(lx, 0.036, 0.04);
+      fascia.add(ledMesh);
+      ledMats.push(ledMat);
+    }
+
+    // Backlit mode status strip along upper fascia lip
+    const modeStripMat = new THREE.MeshStandardNodeMaterial({
+      color: 0xd9f2e7,
+      emissive: 0x67d8b0,
+      emissiveIntensity: 1.35,
+      roughness: 0.24,
+      metalness: 0.05,
+    });
+    const modeStrip = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.012, 0.032), modeStripMat);
+    modeStrip.position.set(-0.08, 0.031, -0.095);
+    fascia.add(modeStrip);
+
+    // Knurled brushed-brass rotary speed dial on right side of fascia
+    const dialGroup = new THREE.Group();
+    dialGroup.position.set(0.21, 0.032, 0.015);
+    const dialBase = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.012, 18), consoleChassisMat);
+    const dialKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.034, 20), consoleBrassMat);
+    dialKnob.position.y = 0.02;
+    const dialTick = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.026), consoleBevelMat);
+    dialTick.position.set(0, 0.038, -0.014);
+    dialGroup.add(dialBase, dialKnob, dialTick);
+    fascia.add(dialGroup);
+
+    const localPos = new THREE.Vector3(...cs.pos);
+    const worldPos = towerLocalToWorld(localPos.x, localPos.y, localPos.z);
+    interiorConsoles.push({
+      id: cs.id,
+      floorIndex: cs.floorIndex,
+      floorY: cs.floorY,
+      floorLabel: cs.floorLabel,
+      localPos,
+      worldPos,
+    });
+    consoleRigRefs.push({
+      floorIndex: cs.floorIndex,
+      ledMats,
+      modeStripMat,
+      dialGroup,
+    });
+  }
+
+  function updateConsoleLeds(projectorState = null) {
+    if (!projectorState) return;
+    const paused = Boolean(projectorState.paused);
+    const mode = String(projectorState.mode || projectorState.syncMode || 'reactive').toLowerCase();
+    const soloFloor = typeof projectorState.soloFloor === 'number' ? projectorState.soloFloor : -1;
+    const floorEnabled = Array.isArray(projectorState.floorEnabled)
+      ? projectorState.floorEnabled
+      : Array.isArray(projectorState.floors)
+        ? projectorState.floors.map((f) => (typeof f === 'boolean' ? f : f?.enabled !== false))
+        : null;
+    const speedVal = Number(projectorState.speed ?? projectorState.speedMultiplier ?? projectorState.playbackRate ?? 1);
+    const dialAngle = THREE.MathUtils.clamp((speedVal - 1) * 0.9, -2.1, 2.1);
+
+    const isManual = mode.includes('manual') || mode.includes('override') || mode.includes('lock');
+    const isSync = mode.includes('sync') && !mode.includes('desync');
+    const stripHex = paused ? 0xff7a5c : isManual ? 0xffc864 : isSync ? 0x7bc7ff : 0x67d8b0;
+
+    for (const rig of consoleRigRefs) {
+      rig.modeStripMat.emissive.setHex(stripHex);
+      rig.modeStripMat.emissiveIntensity = paused ? 0.65 : 1.45;
+      rig.dialGroup.rotation.y = -dialAngle;
+
+      for (let i = 0; i < 3; i++) {
+        const enabled = floorEnabled
+          ? Boolean(floorEnabled[i])
+          : soloFloor >= 0
+            ? soloFloor === i
+            : true;
+        const isCurrentFloor = i === rig.floorIndex;
+        const mat = rig.ledMats[i];
+        if (!enabled || paused) {
+          mat.emissive.setHex(paused && enabled ? 0xd98a3c : 0x351a18);
+          mat.emissiveIntensity = paused && enabled ? 0.55 : 0.15;
+        } else if (isCurrentFloor) {
+          mat.emissive.setHex(0xffcb66);
+          mat.emissiveIntensity = 2.1;
+        } else {
+          mat.emissive.setHex(0x47d19f);
+          mat.emissiveIntensity = 1.25;
+        }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 2c. Backlit Exhibition Wall Placards (Left Interior Wall, localX = -2.86, facing +X)
+  // -------------------------------------------------------------------------
+  function makePlacardTexture(meta) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+
+    // Warm archival parchment-dark museum panel with subtle vignette
+    const bg = ctx.createLinearGradient(0, 0, 0, 512);
+    bg.addColorStop(0, '#181c1a');
+    bg.addColorStop(1, '#101311');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 768, 512);
+
+    // Fine brass hairline border & corner accents
+    ctx.strokeStyle = 'rgba(218, 184, 112, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(22, 22, 724, 468);
+    ctx.strokeStyle = 'rgba(218, 184, 112, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(32, 32, 704, 448);
+
+    // Header tag
+    ctx.fillStyle = '#d9b56c';
+    ctx.font = '600 18px "Inter", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText(meta.kicker, 56, 78);
+
+    // Main title
+    ctx.fillStyle = '#f4efe2';
+    ctx.font = '700 32px Georgia, "Times New Roman", serif';
+    ctx.fillText(meta.heading, 56, 128);
+
+    // Divider rule
+    ctx.fillStyle = 'rgba(217, 181, 108, 0.6)';
+    ctx.fillRect(56, 148, 656, 2);
+
+    // Body lines
+    ctx.fillStyle = '#d8d5ca';
+    ctx.font = '400 22px "Inter", "Helvetica Neue", Arial, sans-serif';
+    meta.lines.forEach((line, i) => {
+      ctx.fillText(line, 56, 198 + i * 36);
+    });
+
+    // Footer technical colophon
+    ctx.fillStyle = 'rgba(217, 181, 108, 0.35)';
+    ctx.fillRect(56, 412, 656, 1.5);
+    ctx.fillStyle = '#a7b5aa';
+    ctx.font = '500 16px ui-monospace, "SFMono-Regular", Menlo, monospace';
+    ctx.fillText(meta.footer, 56, 448);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    return tex;
+  }
+
+  const placardDefs = [
+    {
+      id: 'tower-placard-f1',
+      floorIndex: 0,
+      floorY: 4.34,
+      pos: [-2.86, 5.82, 0.25],
+      title: 'Floor 1 · Plate 626 — Gallop Mechanics',
+      kicker: 'HFK BREMEN · EXHIBITION LEVEL I · 18–24 SEP 2026',
+      heading: 'Plate 626: The Suspended Stride',
+      lines: [
+        'Eadweard Muybridge photographed "Annie G." in 1887 using',
+        'twenty-four tripwire shutters along a measured track.',
+        'Here, rear-projected across the lower window band, each',
+        'stride advances in lockstep with visitors walking outside',
+        'along the Zielgerade turf straightaway.',
+      ],
+      footer: 'OPTICS: ACER H6517ST · THROW 0.50:1 · WINDOW 5.97 × 1.14 M',
+    },
+    {
+      id: 'tower-placard-f2',
+      floorIndex: 1,
+      floorY: 7.22,
+      pos: [-2.86, 8.70, 0.25],
+      title: 'Floor 2 · Perceptual Drift & Desynchronization',
+      kicker: 'HFK BREMEN · EXHIBITION LEVEL II · 18–24 SEP 2026',
+      heading: 'Truth Gets Stranger Through Fiction',
+      lines: [
+        'Standing still holds all three chronophotographic bands in',
+        'an uneasy freeze. Accelerate across the grass and each',
+        'story drifts subtly out of phase — turning nineteenth-',
+        'century scientific measurement into an architectural',
+        'zoetrope that refuses a single authoritative tempo.',
+      ],
+      footer: 'PROJECTION BAND II · ELEVATION +7.22 M · REAR FILM GAIN 0.90',
+    },
+    {
+      id: 'tower-placard-f3',
+      floorIndex: 2,
+      floorY: 10.16,
+      pos: [-2.86, 11.64, 0.25],
+      title: 'Floor 3 · Galopprennbahn Bremen (1907–2026)',
+      kicker: 'HFK BREMEN · OBSERVATION DECK III · 18–24 SEP 2026',
+      heading: 'The Commentator Tower in Vahr',
+      lines: [
+        'Built beside the 1907 timber grandstand of Bremer',
+        'Rennverein, this concrete tower hosted race callers and',
+        'photo-finish judges until thoroughbred racing ended in',
+        '2018. Today its three stacked booths face the open oval',
+        'as an evening cinema instrument for the public park.',
+      ],
+      footer: 'GALOPPRENNBAHN BREMEN · 53.0725° N, 8.8907° E · LEVEL +10.16 M',
+    },
+  ];
+
+  const interiorPlacards = [];
+  const placardFrameMat = makeMat(0xc9a55d, { roughness: 0.28, metalness: 0.86 });
+
+  for (const pd of placardDefs) {
+    const pg = new THREE.Group();
+    pg.name = `Exhibition Wall Placard (${pd.id})`;
+    pg.position.set(...pd.pos);
+    interior.add(pg);
+
+    // Brushed brass outer frame (0.96 m wide along Z × 0.64 m tall along Y, mounted on left wall facing +X)
+    const w = 0.96;
+    const h = 0.64;
+    const border = 0.028;
+    const depth = 0.032;
+    addBox(pg, [depth, border, w + border], [0, h * 0.5, 0], placardFrameMat);
+    addBox(pg, [depth, border, w + border], [0, -h * 0.5, 0], placardFrameMat);
+    addBox(pg, [depth, h, border], [0, 0, w * 0.5], placardFrameMat);
+    addBox(pg, [depth, h, border], [0, 0, -w * 0.5], placardFrameMat);
+    addBox(pg, [0.012, h - 0.01, w - 0.01], [-0.008, 0, 0], consoleBevelMat);
+
+    // Crisp archival backlit canvas plane facing +X
+    const tex = makePlacardTexture(pd);
+    const faceMat = new THREE.MeshStandardNodeMaterial({
+      map: tex,
+      emissiveMap: tex,
+      emissive: new THREE.Color(0xfff4df),
+      emissiveIntensity: 0.72,
+      roughness: 0.42,
+      metalness: 0.05,
+    });
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.02, h - 0.02), faceMat);
+    face.position.set(0.014, 0, 0);
+    face.rotation.y = Math.PI / 2;
+    pg.add(face);
+
+    const localPos = new THREE.Vector3(...pd.pos);
+    const worldPos = towerLocalToWorld(localPos.x, localPos.y, localPos.z);
+    interiorPlacards.push({
+      id: pd.id,
+      floorIndex: pd.floorIndex,
+      floorY: pd.floorY,
+      title: pd.title,
+      localPos,
+      worldPos,
+    });
+  }
+
   tower.add(interior);
 
   // -------------------------------------------------------------------------
@@ -1239,6 +1532,9 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     rearStair,
     sideStair,
     rearDoors,
+    interiorConsoles,
+    interiorPlacards,
+    updateConsoleLeds,
     updateFromWeather,
     setViewMode,
     setShellVisible,

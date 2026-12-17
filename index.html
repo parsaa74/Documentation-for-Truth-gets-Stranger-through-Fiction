@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="description" content="Georeferenced WebGPU open-world of Galopprennbahn Bremen with realistic playable character, rebuilt roads and landmarks, live Bremen weather, and 9-hole infield golf.">
   <title>Galopprennbahn Bremen</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090c0a'/%3E%3Crect x='7' y='5' width='18' height='5' fill='%23d9be78'/%3E%3Crect x='7' y='13' width='18' height='5' fill='%23d9be78' opacity='.8'/%3E%3Crect x='7' y='21' width='18' height='6' fill='none' stroke='%23f2efe7' stroke-width='2'/%3E%3C/svg%3E">
@@ -66,9 +66,38 @@
             <label for="audioToggle">Ambient wind &amp; footsteps</label>
             <button class="opt-toggle" id="audioToggle" type="button" aria-pressed="false">Off</button>
           </div>
+          <div class="opt-slider-wrap opt-audio-slider">
+            <div class="opt-slider-head">
+              <label for="audioMaster">Master volume</label>
+              <output id="audioMasterOut" for="audioMaster">75%</output>
+            </div>
+            <input id="audioMaster" type="range" min="0" max="100" step="1" value="75" aria-label="Master volume">
+          </div>
+          <div class="opt-slider-wrap opt-audio-slider">
+            <div class="opt-slider-head">
+              <label for="audioAmbience">Ambience</label>
+              <output id="audioAmbienceOut" for="audioAmbience">85%</output>
+            </div>
+            <input id="audioAmbience" type="range" min="0" max="100" step="1" value="85" aria-label="Ambience volume">
+          </div>
+          <div class="opt-slider-wrap opt-audio-slider">
+            <div class="opt-slider-head">
+              <label for="audioSfx">Effects</label>
+              <output id="audioSfxOut" for="audioSfx">90%</output>
+            </div>
+            <input id="audioSfx" type="range" min="0" max="100" step="1" value="90" aria-label="Effects volume">
+          </div>
           <div class="opt-row">
             <label for="flashlightToggle">Flashlight (F)</label>
             <button class="opt-toggle" id="flashlightToggle" type="button" aria-pressed="false">Off</button>
+          </div>
+          <div class="opt-row">
+            <label for="optTouchControls">Touch controls</label>
+            <select id="optTouchControls">
+              <option value="auto" selected>Auto</option>
+              <option value="on">Always on</option>
+              <option value="off">Off</option>
+            </select>
           </div>
         </section>
 
@@ -138,6 +167,9 @@
             <div><dt>Gesture</dt><dd>H</dd></div>
             <div><dt>Day / Night</dt><dd>N</dd></div>
             <div><dt>Map zoom / Golf</dt><dd>M / G</dd></div>
+            <div><dt>Bicycle</dt><dd>B</dd></div>
+            <div><dt>Bike bell</dt><dd>K</dd></div>
+            <div><dt>Projector desk</dt><dd>P</dd></div>
             <div><dt>Menu</dt><dd>Esc</dd></div>
           </dl>
         </section>
@@ -187,10 +219,26 @@
     <aside class="journal-sheet" id="journalSheet" aria-label="Bremen Field Journal" aria-hidden="true">
       <div class="options-head">
         <h2>Bremen Field Journal</h2>
-        <button class="options-close" id="btnCloseJournal" type="button">Close</button>
+        <div class="journal-head-actions">
+          <kbd class="journal-kbd-hint" aria-hidden="true">J</kbd>
+          <button class="options-close" id="btnCloseJournal" type="button">Close</button>
+        </div>
       </div>
       <div class="journal-summary" id="journalSummary">0 / 6 Landmarks · 0 / 5 Locals</div>
+      <div class="journal-progress-bar" aria-hidden="true">
+        <div class="journal-progress-fill" id="journalProgressFill"></div>
+      </div>
       <div class="options-body journal-body">
+        <section class="opt-group journal-quest-section">
+          <div class="journal-quest-card">
+            <div class="journal-quest-head">
+              <span class="journal-quest-badge" id="journalQuestBadge">Quest</span>
+              <span class="journal-quest-stage" id="journalQuestStage">0 / 4</span>
+            </div>
+            <h3 class="journal-quest-title" id="journalQuestTitle">Opening Night in Vahr</h3>
+            <ul id="journalQuestSteps" class="journal-quest-steps"></ul>
+          </div>
+        </section>
         <section class="opt-group">
           <h3>Site Landmarks</h3>
           <ul class="journal-list" id="journalLandmarks"></ul>
@@ -210,6 +258,86 @@
         </div>
       </div>
     </aside>
+
+    <!-- Muybridge Projector Desk (P) -->
+    <button id="projectorDeckBtn" class="projector-deck-btn" type="button" hidden>Projector Desk <kbd>P</kbd></button>
+    <aside id="projectorPanel" class="projector-panel" hidden aria-label="Muybridge Projector Desk">
+      <div class="proj-head">
+        <div class="proj-title-wrap">
+          <h2>Muybridge Projector Desk</h2>
+          <span class="proj-sub">Commentator Tower · 3-Floor Array</span>
+        </div>
+        <button class="options-close" id="btnCloseProjector" type="button" aria-label="Close projector desk">Close</button>
+      </div>
+      <div class="proj-body">
+        <div class="proj-section">
+          <span class="proj-label">Active Floors</span>
+          <div class="proj-floors" role="group" aria-label="Projector floors">
+            <button class="proj-floor-btn active" id="projFloor0" type="button" aria-pressed="true">
+              <span class="proj-led" aria-hidden="true"></span>
+              <span>F1 · Lower</span>
+            </button>
+            <button class="proj-floor-btn active" id="projFloor1" type="button" aria-pressed="true">
+              <span class="proj-led" aria-hidden="true"></span>
+              <span>F2 · Middle</span>
+            </button>
+            <button class="proj-floor-btn active" id="projFloor2" type="button" aria-pressed="true">
+              <span class="proj-led" aria-hidden="true"></span>
+              <span>F3 · Top</span>
+            </button>
+          </div>
+        </div>
+        <div class="proj-section">
+          <span class="proj-label">Playback Mode</span>
+          <div class="proj-modes" role="group" aria-label="Projection mode">
+            <button class="proj-mode-btn active" id="projModeReactive" data-mode="reactive" type="button">Reactive</button>
+            <button class="proj-mode-btn" id="projModeSynced" data-mode="synced" type="button">Synced</button>
+            <button class="proj-mode-btn" id="projModeFreeze" data-mode="freeze" type="button">Freeze</button>
+          </div>
+        </div>
+        <div class="proj-sliders">
+          <div class="opt-slider-wrap">
+            <div class="opt-slider-head">
+              <label for="projSpeed">Reel speed</label>
+              <output id="projSpeedOut" for="projSpeed">1.00×</output>
+            </div>
+            <input id="projSpeed" type="range" min="0.25" max="2.5" step="0.05" value="1" aria-label="Reel speed">
+          </div>
+          <div class="opt-slider-wrap">
+            <div class="opt-slider-head">
+              <label for="projDesync">Floor desync</label>
+              <output id="projDesyncOut" for="projDesync">65%</output>
+            </div>
+            <input id="projDesync" type="range" min="0" max="1" step="0.05" value="0.65" aria-label="Floor desync">
+          </div>
+          <div class="opt-slider-wrap">
+            <div class="opt-slider-head">
+              <label for="projScrub">Phase scrub</label>
+              <output id="projScrubOut" for="projScrub">0%</output>
+            </div>
+            <input id="projScrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Phase scrub">
+          </div>
+        </div>
+      </div>
+      <div class="proj-footer">
+        <label class="proj-grid-check"><input id="projGridToggle" type="checkbox" /> Calibration grid</label>
+        <button id="projResetBtn" class="proj-reset-btn" type="button">Reset</button>
+      </div>
+    </aside>
+
+    <!-- Exhibition Wall Placard Reader -->
+    <aside id="placardModal" class="placard-modal" hidden aria-label="Exhibition Wall Placard">
+      <div class="placard-head">
+        <span class="placard-floor" id="placardFloor">Floor 1 · Archive</span>
+        <button class="options-close" id="btnClosePlacard" type="button" aria-label="Close placard">Close</button>
+      </div>
+      <h2 class="placard-title" id="placardTitle"></h2>
+      <p class="placard-subtitle" id="placardSubtitle"></p>
+      <div class="placard-body" id="placardBody"></div>
+    </aside>
+
+    <!-- Bicycle Speed Pill -->
+    <div id="bikeHud" class="bike-hud" hidden><span id="bikeSpeedVal">0.0</span><span class="bike-hud-unit">km/h</span><span class="bike-hud-hint">Shift boost · K bell · B dismount</span></div>
 
     <!-- Lower-Right Live Georeferenced Minimap (ONLY persistent gameplay HUD element!) -->
     <aside class="minimap-dock" id="minimapDock" aria-label="Site location map">

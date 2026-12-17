@@ -23,7 +23,9 @@ os.makedirs(OUT_DIR, exist_ok=True)
 os.makedirs(VERIFY_DIR, exist_ok=True)
 
 # Convention: Blender -Y == Three.js +Z (forward). Camera in preview sits at (+X, -Y, +Z).
-YAW_OVERRIDES_DEG = {}
+YAW_OVERRIDES_DEG = {
+    "park_bench": 180.0,
+}
 ONLY_KEYS = {k.strip() for k in os.environ.get("ONLY_KEYS", "").split(",") if k.strip()}
 
 # Gentle upper poly cap ONLY for ultra-dense meshes (never tears low/mid-poly cars or props!)
@@ -129,6 +131,96 @@ def world_bbox(meshes):
     return mins, maxs
 
 
+def simplify_blend_pbr_materials_for_gltf(key):
+    """Ensure .blend materials using Blender-only ColorRamp/Mix/Math chains export cleanly to glTF PBR."""
+    if key != "park_bench":
+        return
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or not mat.node_tree:
+            continue
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        if not bsdf or not out:
+            continue
+
+        # Capture existing Mapping / Texture Coordinate and images before rebuilding clean glTF-native links
+        imgs = {}
+        mapping_scale = (1.0, 1.0, 1.0)
+        for n in nt.nodes:
+            if n.type == "MAPPING":
+                mapping_scale = tuple(n.inputs["Scale"].default_value)
+            elif n.type == "TEX_IMAGE" and n.image:
+                iname = n.image.name.lower()
+                if "base" in iname or "color" in iname or "albedo" in iname:
+                    imgs["base"] = n.image
+                elif "nrm" in iname or "norm" in iname:
+                    imgs["normal"] = n.image
+                elif "rgh" in iname or "rough" in iname:
+                    imgs["rough"] = n.image
+
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = mapping_scale
+        nt.links.new(tc.outputs["UV"], mp.inputs["Vector"])
+
+        mname = mat.name.lower()
+        if "wood" in mname:
+            bsdf.inputs["Metallic"].default_value = 0.0
+            bsdf.inputs["Roughness"].default_value = 0.72
+            if "base" in imgs:
+                tex = nt.nodes.new("ShaderNodeTexImage")
+                tex.image = imgs["base"]
+                nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
+                nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            else:
+                bsdf.inputs["Base Color"].default_value = (0.24, 0.14, 0.08, 1.0)
+            if "rough" in imgs:
+                rtex = nt.nodes.new("ShaderNodeTexImage")
+                rtex.image = imgs["rough"]
+                imgs["rough"].colorspace_settings.name = "Non-Color"
+                nt.links.new(mp.outputs["Vector"], rtex.inputs["Vector"])
+                nt.links.new(rtex.outputs["Color"], bsdf.inputs["Roughness"])
+            if "normal" in imgs:
+                ntex = nt.nodes.new("ShaderNodeTexImage")
+                ntex.image = imgs["normal"]
+                imgs["normal"].colorspace_settings.name = "Non-Color"
+                nmap = nt.nodes.new("ShaderNodeNormalMap")
+                nmap.inputs["Strength"].default_value = 0.7
+                nt.links.new(mp.outputs["Vector"], ntex.inputs["Vector"])
+                nt.links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+                nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+        elif "brass" in mname:
+            bsdf.inputs["Base Color"].default_value = (0.42, 0.31, 0.14, 1.0)
+            bsdf.inputs["Metallic"].default_value = 0.85
+            bsdf.inputs["Roughness"].default_value = 0.36
+        else:
+            # Cast-iron bench side frames (dark anthracite weathered iron)
+            bsdf.inputs["Base Color"].default_value = (0.048, 0.056, 0.052, 1.0)
+            bsdf.inputs["Metallic"].default_value = 0.78
+            bsdf.inputs["Roughness"].default_value = 0.44
+            if "rough" in imgs:
+                rtex = nt.nodes.new("ShaderNodeTexImage")
+                rtex.image = imgs["rough"]
+                imgs["rough"].colorspace_settings.name = "Non-Color"
+                nt.links.new(mp.outputs["Vector"], rtex.inputs["Vector"])
+                nt.links.new(rtex.outputs["Color"], bsdf.inputs["Roughness"])
+            if "normal" in imgs:
+                ntex = nt.nodes.new("ShaderNodeTexImage")
+                ntex.image = imgs["normal"]
+                imgs["normal"].colorspace_settings.name = "Non-Color"
+                nmap = nt.nodes.new("ShaderNodeNormalMap")
+                nmap.inputs["Strength"].default_value = 0.55
+                nt.links.new(mp.outputs["Vector"], ntex.inputs["Vector"])
+                nt.links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+                nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+
 def process_asset(entry):
     key = entry["key"]
     raw_path = entry["rawPath"]
@@ -141,7 +233,11 @@ def process_asset(entry):
         return None
 
     try:
-        bpy.ops.import_scene.gltf(filepath=raw_path)
+        if raw_path.lower().endswith(".blend"):
+            bpy.ops.wm.open_mainfile(filepath=raw_path)
+            simplify_blend_pbr_materials_for_gltf(key)
+        else:
+            bpy.ops.import_scene.gltf(filepath=raw_path)
     except Exception as e:
         print(f"[ERR] import {key}: {e}")
         return None
@@ -197,9 +293,12 @@ def process_asset(entry):
     mins, maxs = world_bbox(meshes)
     size = maxs - mins
 
-    # Orient long horizontal axis along Blender Y (== Three.js Z forward!) for vehicles, bikes & animals
+    # Orient long horizontal axis along Blender Y (== Three.js Z forward!) for vehicles, bikes & animals;
+    # for benches keep seat width along Blender X (== Three.js X) so seat faces forward (+Z / -Y).
     yaw_deg = YAW_OVERRIDES_DEG.get(key, 0.0)
     if cat in ("vehicle", "bike", "animal") and size.x > size.y * 1.15:
+        yaw_deg += 90.0
+    elif key == "park_bench" and size.y > size.x * 1.15:
         yaw_deg += 90.0
 
     root.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
@@ -208,9 +307,11 @@ def process_asset(entry):
     mins, maxs = world_bbox(meshes)
     size = maxs - mins
 
-    # Scale cleanly to real-world metric dimension (length along Y for vehicles/bikes/dog, height along Z for charger/scooter)
-    if key in ("ev_charger",):
+    # Scale cleanly to real-world metric dimension (length along Y for vehicles/bikes/dog, height along Z for upright props, width along X for bench)
+    if key in ("ev_charger", "trash_bin"):
         cur_dim = max(size.z, 1e-4)
+    elif key == "park_bench":
+        cur_dim = max(size.x, 1e-4)
     else:
         cur_dim = max(size.y, size.x, 1e-4)
     scale_f = target_dim / cur_dim
@@ -225,7 +326,7 @@ def process_asset(entry):
 
     # Decimate heavy meshes proportionally to keep total triangle budget fast for WebGPU/WebGL2!
     total_polys = sum(len(m.data.polygons) for m in meshes)
-    budget = TARGET_FACES.get(cat, 14000)
+    budget = 18000 if key == "park_bench" else TARGET_FACES.get(cat, 14000)
     if total_polys > budget * 1.15:
         ratio = max(0.06, min(0.95, budget / total_polys))
         for m in meshes:

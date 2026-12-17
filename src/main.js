@@ -3,28 +3,28 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   TOWER_POSITION,
   TOWER_ROTATION,
+  TOWER_STORY_FLOORS,
   buildCameraPresets,
   towerLocalToWorld,
 } from './config/site.js';
 import { WeatherController } from './data/weather.js';
-import { createWorldRenderer } from './engine/renderer.js';
+import { createWorldRenderer, detectDefaultQualityTier } from './engine/renderer.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
 import { createNatureSystem } from './world/nature.js';
 import { createRoadsAndPlacesSystem } from './world/roadsAndPlaces.js';
 import { createArchitectureSystem } from './world/architecture.js';
 import { createProjectionSystem } from './world/projection.js';
-import { createSplatSystem } from './world/splats.js';
 import { createCharacterSystem } from './world/character.js';
 import { createSleepingHorseSystem } from './world/sleepingHorse.js';
 import { createBremen2026System } from './world/bremen2026.js';
 import { createNpcSystem } from './world/npcs.js';
+import { createBicycleSystem } from './world/bicycle.js';
 import { createGameplaySystem } from './game/gameplay.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
-import { createGolfGame, formatScoreToPar } from './golf/golfGame.js';
-import { GOLF_HOLES, holeDistanceMeters } from './golf/courseData.js';
 import { createMinimap } from './ui/minimap.js';
+import { createTouchControls } from './ui/touchControls.js';
 
 const dom = {
   canvas: document.querySelector('#scene'),
@@ -39,7 +39,14 @@ const dom = {
   btnCloseOptions: document.querySelector('#btnCloseOptions'),
   optCameraMode: document.querySelector('#optCameraMode'),
   optActivity: document.querySelector('#optActivity'),
+  optTouchControls: document.querySelector('#optTouchControls'),
   audioToggle: document.querySelector('#audioToggle'),
+  audioMaster: document.querySelector('#audioMaster'),
+  audioMasterOut: document.querySelector('#audioMasterOut'),
+  audioAmbience: document.querySelector('#audioAmbience'),
+  audioAmbienceOut: document.querySelector('#audioAmbienceOut'),
+  audioSfx: document.querySelector('#audioSfx'),
+  audioSfxOut: document.querySelector('#audioSfxOut'),
   flashlightToggle: document.querySelector('#flashlightToggle'),
   presetDay: document.querySelector('#presetDay'),
   presetDusk: document.querySelector('#presetDusk'),
@@ -67,10 +74,40 @@ const dom = {
   journalSheet: document.querySelector('#journalSheet'),
   btnCloseJournal: document.querySelector('#btnCloseJournal'),
   journalSummary: document.querySelector('#journalSummary'),
+  journalProgressFill: document.querySelector('#journalProgressFill'),
+  journalQuestBadge: document.querySelector('#journalQuestBadge'),
+  journalQuestTitle: document.querySelector('#journalQuestTitle'),
+  journalQuestStage: document.querySelector('#journalQuestStage'),
+  journalQuestSteps: document.querySelector('#journalQuestSteps'),
   journalLandmarks: document.querySelector('#journalLandmarks'),
   journalNpcs: document.querySelector('#journalNpcs'),
   journalPhotos: document.querySelector('#journalPhotos'),
   btnResetJournal: document.querySelector('#btnResetJournal'),
+  projectorDeckBtn: document.querySelector('#projectorDeckBtn'),
+  projectorPanel: document.querySelector('#projectorPanel'),
+  projFloor0: document.querySelector('#projFloor0'),
+  projFloor1: document.querySelector('#projFloor1'),
+  projFloor2: document.querySelector('#projFloor2'),
+  projModeReactive: document.querySelector('#projModeReactive'),
+  projModeSynced: document.querySelector('#projModeSynced'),
+  projModeFreeze: document.querySelector('#projModeFreeze'),
+  projSpeed: document.querySelector('#projSpeed'),
+  projSpeedOut: document.querySelector('#projSpeedOut'),
+  projDesync: document.querySelector('#projDesync'),
+  projDesyncOut: document.querySelector('#projDesyncOut'),
+  projScrub: document.querySelector('#projScrub'),
+  projScrubOut: document.querySelector('#projScrubOut'),
+  projGridToggle: document.querySelector('#projGridToggle'),
+  projResetBtn: document.querySelector('#projResetBtn'),
+  btnCloseProjector: document.querySelector('#btnCloseProjector'),
+  placardModal: document.querySelector('#placardModal'),
+  placardFloor: document.querySelector('#placardFloor'),
+  placardTitle: document.querySelector('#placardTitle'),
+  placardSubtitle: document.querySelector('#placardSubtitle'),
+  placardBody: document.querySelector('#placardBody'),
+  btnClosePlacard: document.querySelector('#btnClosePlacard'),
+  bikeHud: document.querySelector('#bikeHud'),
+  bikeSpeedVal: document.querySelector('#bikeSpeedVal'),
   dropOverlay: document.querySelector('#dropOverlay'),
   minimapBtn: document.querySelector('#minimapBtn'),
   minimapCanvas: document.querySelector('#minimapCanvas'),
@@ -118,12 +155,27 @@ function ease(t) {
   return t * t * (3 - 2 * t);
 }
 
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 async function bootstrap() {
+  const bootStartMs = performance.now();
   const params = new URLSearchParams(window.location.search);
-  const initialTier = params.get('quality') || 'high';
+  const initialTier = detectDefaultQualityTier();
   if (dom.qualityTier && ['balanced', 'high', 'ultra'].includes(initialTier)) {
     dom.qualityTier.value = initialTier;
   }
+
+  const requestedView = params.get('view');
+  const isDirectLaunch = Boolean(
+    requestedView && ['pov', 'golf', 'projector', 'aerial', 'audience'].includes(requestedView)
+  );
+  const isTitleInitial = !isDirectLaunch;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x090f0c);
@@ -159,7 +211,7 @@ async function bootstrap() {
   const terrain = await createTerrainSystem(scene, engine.renderer, null);
 
   // 4. Rebuilt Photo-Grounded Roads, Bremen Red-Brick Cycleways, Bus 25, Führring, Stables & Places
-  const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain);
+  const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain, { deferAssets: isTitleInitial });
 
   // 5. Georeferenced Biome Nature (372 trees, 232 scrub, ultra-fast RVT-matched 3D grass, wind, birds)
   const grassScale = initialTier === 'ultra' ? 1.25 : initialTier === 'balanced' ? 0.65 : 1.0;
@@ -171,121 +223,77 @@ async function bootstrap() {
   // 7. Three-Floor Muybridge Rear-Projection Installation + 15 White Sculpted Horses
   const projection = createProjectionSystem(scene, architecture.tower, terrain);
 
-  // 8. 3D Gaussian Splatting (3DGS) Hybrid Layer
-  const splats = createSplatSystem(architecture.tower, architecture);
-  splats.loadManifest().catch(() => {});
+  // 8. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`) + Volumetric Night Flashlight
+  const character = createCharacterSystem(scene, terrain, engine.renderer, { deferModel: isTitleInitial });
 
-  // 9. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`) + Volumetric Night Flashlight
-  const character = createCharacterSystem(scene, terrain, engine.renderer);
-
-  // 9B. Calm Sleeping Black Thoroughbred (`sleeping-horse.glb`, Running Thunder opening tableau!)
+  // 8B. Calm Sleeping Black Thoroughbred (`sleeping-horse.glb`, Running Thunder opening tableau!)
   const sleepingHorse = createSleepingHorseSystem(scene, terrain, engine.renderer);
 
-  // 9C. Modern 2026 Bremen Vehicles, Live Ludwig-Roselius-Allee Traffic, BSAG eCitaro Bus 25 & Streetscape
-  const bremen2026 = createBremen2026System(scene, terrain, terrain.natureData);
+  // 8C. Modern 2026 Bremen Vehicles, Live Ludwig-Roselius-Allee Traffic, BSAG eCitaro Bus 25 & Streetscape
+  const bremen2026 = createBremen2026System(scene, terrain, terrain.natureData, { deferAssets: isTitleInitial });
 
-  // 9D. Living 2026 Bremen NPCs (5 named interactive locals, joggers, dog walker, red-brick cycleway cyclists)
-  const npcs = createNpcSystem(scene, terrain, terrain.natureData);
+  // 8D. Living 2026 Bremen NPCs (5 named interactive locals, joggers, dog walker, red-brick cycleway cyclists)
+  const npcs = createNpcSystem(scene, terrain, terrain.natureData, { deferAssets: isTitleInitial });
 
-  // 9E. Exploration Gameplay (NPC dialogue, 6 Bremen landmarks, 35mm Field Camera, Field Journal)
-  let toastTimer = null;
-  let journalOpen = false;
-  function showToast(msg) {
-    if (!dom.fieldToast) return;
-    dom.fieldToast.textContent = msg;
-    dom.fieldToast.classList.add('active');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => dom.fieldToast?.classList.remove('active'), 3600);
+  // 8E. Rideable Bremen E-Bicycles (3 stations + kickstand + dusk StVZO lighting)
+  const bicycle = createBicycleSystem(scene, terrain, { deferAssets: isTitleInitial });
+
+  // 9. Rapier3D WASM Physics Engine (deferred on title screen for instant reveal)
+  if (!isTitleInitial && dom.loadingText) {
+    dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
   }
-  function renderDialogue(dlg) {
-    if (!dom.dialogueBox) return;
-    const isOpen = Boolean(dlg?.open);
-    dom.dialogueBox.classList.toggle('open', isOpen);
-    dom.dialogueBox.setAttribute('aria-hidden', String(!isOpen));
-    if (!isOpen) return;
-    if (dom.dialogueSpeaker) dom.dialogueSpeaker.textContent = dlg.speaker;
-    if (dom.dialogueRole) dom.dialogueRole.textContent = dlg.role;
-    if (dom.dialogueText) dom.dialogueText.textContent = dlg.text;
-    if (dom.dialoguePage) dom.dialoguePage.textContent = `${dlg.page} / ${dlg.total}`;
-  }
-  function renderJournal(snap) {
-    if (!dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
-    dom.journalSummary.textContent = `${snap.discoveredCount} / ${snap.totalLandmarks} Landmarks · ${snap.metCount} / ${snap.totalNpcs} Bremen Locals`;
-    dom.journalLandmarks.innerHTML = snap.landmarks
-      .map(
-        (lm) =>
-          `<li class="${lm.discovered ? 'done' : ''}"><strong>${lm.discovered ? '✓ ' : '◇ '}${lm.title}</strong><span>${lm.discovered ? lm.note : lm.subtitle}</span></li>`
-      )
-      .join('');
-    dom.journalNpcs.innerHTML = snap.npcs
-      .map(
-        (n) =>
-          `<li class="${n.met ? 'done' : ''}"><strong>${n.met ? '✓ ' : '○ '}${n.name}</strong><span>${n.role}</span></li>`
-      )
-      .join('');
-    if (!snap.photos.length) {
-      dom.journalPhotos.innerHTML = '<p class="journal-empty">No field photos captured yet.</p>';
-    } else {
-      dom.journalPhotos.innerHTML = snap.photos
-        .filter((p) => p.dataUrl)
-        .map(
-          (p) =>
-            `<figure class="journal-photo-card"><img src="${p.dataUrl}" alt="${p.title}"><figcaption>${p.title}</figcaption></figure>`
-        )
-        .join('');
-    }
-  }
-  const gameplay = createGameplaySystem({
-    scene,
-    terrainSystem: terrain,
-    npcSystem: npcs,
-    sleepingHorse,
-    canvas: dom.canvas,
-    onJournalChange: renderJournal,
-    onToast: showToast,
-    onDialogueChange: renderDialogue,
+  const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors, {
+    deferRapier: isTitleInitial,
   });
-  renderJournal(gameplay.getJournalSnapshot());
 
-  function setJournalOpen(open) {
-    journalOpen = Boolean(open);
-    dom.journalSheet?.classList.toggle('open', journalOpen);
-    dom.journalSheet?.setAttribute('aria-hidden', String(!journalOpen));
-    if (journalOpen) {
-      renderJournal(gameplay.getJournalSnapshot());
-      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
-    }
-  }
-  dom.btnCloseJournal?.addEventListener('click', () => setJournalOpen(false));
-  dom.btnResetJournal?.addEventListener('click', () => gameplay.resetProgress());
-  dom.dialogueBox?.addEventListener('click', () => gameplay.advanceDialogue());
-
-  function triggerFieldPhoto() {
-    if (dom.shutterFlash) {
-      dom.shutterFlash.classList.add('flash');
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => dom.shutterFlash?.classList.remove('flash'));
-      });
-    }
-    return gameplay.captureFieldPhoto(physics.state.worldPos, weatherState);
-  }
-
-  // 10. Rapier3D WASM Physics Engine
-  if (dom.loadingText) dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
-  const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors);
-
-  // 11. Procedural Weather-Coupled Spatial WebAudio (live wind blowing through grass + footsteps)
+  // 10. Procedural Weather-Coupled Spatial WebAudio (HRTF beds, footsteps, bike, tower projectors)
   const soundscape = createSoundscape();
 
-  // 12. Hyper-Real 9-Hole Galopprennbahn Bremen Golf Course & Driving Range
-  const golf = createGolfGame(scene, terrain, nature, soundscape);
-
-  // 13. Live Lower-Right Georeferenced Minimap
+  // 11. Live Lower-Right Georeferenced Minimap
   const minimap = createMinimap(dom.minimapCanvas, dom.minimapLocation, terrain.natureData);
   dom.minimapBtn?.addEventListener('click', () => minimap.toggleZoom());
 
+  // Centralized Render Quality Tier Controller
+  function applyQualityTier(tier) {
+    const resolved = ['balanced', 'high', 'ultra'].includes(tier) ? tier : 'high';
+    engine.setTier(resolved);
+    const activeTier = engine.tier;
+    if (dom.qualityTier && dom.qualityTier.value !== activeTier) {
+      dom.qualityTier.value = activeTier;
+    }
+    nature.setQualityTier(activeTier);
+    npcs.setQualityTier(activeTier);
+    bremen2026.setQualityTier(activeTier);
+    character.setQualityTier(activeTier);
+    return activeTier;
+  }
+  applyQualityTier(initialTier);
+
+  // -------------------------------------------------------------------------
+  // Deferred Hydration & Lazy Modules (Golf & 3DGS Splats)
+  // -------------------------------------------------------------------------
+  let hydrationPromise = null;
+  function triggerDeferredHydration() {
+    if (hydrationPromise) return hydrationPromise;
+    hydrationPromise = Promise.allSettled([
+      physics.initRapier(),
+      character.loadModel(),
+      bremen2026.hydrateAssets(),
+      npcs.hydrateAssets(),
+      roadsAndPlaces.hydrateAssets(),
+      bicycle.hydrateAssets(),
+    ]);
+    return hydrationPromise;
+  }
+
+  let golf = null;
+  let golfFormatScoreToPar = (diff) => (diff === 0 ? 'E' : diff > 0 ? `+${diff}` : String(diff));
+  let golfHoles = null;
+  let golfHoleDistanceMeters = null;
+  let golfLoadPromise = null;
+
   function renderGolfHud(snap) {
-    if (!dom.golfHud) return;
+    if (!dom.golfHud || !snap) return;
     if (snap.playMode === 'range') {
       dom.golfHoleLabel.textContent = 'Covered Driving Range';
       dom.golfHoleMeta.textContent = `Shot #${snap.strokeCount} · Targets 50–200 m`;
@@ -293,7 +301,7 @@ async function bootstrap() {
       dom.golfHoleLabel.textContent = `Hole ${snap.hole.number} · ${snap.hole.name}`;
       dom.golfHoleMeta.textContent = `Par ${snap.hole.par} · ${snap.holeDistanceM} m · Stroke ${snap.strokeCount}`;
     }
-    dom.golfRoundScore.textContent = formatScoreToPar(snap.scoreToPar);
+    dom.golfRoundScore.textContent = golfFormatScoreToPar(snap.scoreToPar);
     dom.golfModeCourse.classList.toggle('active', snap.playMode === 'course');
     dom.golfModeRange.classList.toggle('active', snap.playMode === 'range');
     dom.golfScoutBtn.classList.toggle('active', snap.scoutMode);
@@ -334,17 +342,486 @@ async function bootstrap() {
     else if (snap.phase === 'flight') dom.golfSwingBtn.textContent = 'Fast-Fwd';
     else if (snap.phase === 'holeOut') dom.golfSwingBtn.textContent = 'Next Hole';
 
-    dom.golfScoreRows.innerHTML = snap.scorecard
-      .map((row, idx) => {
-        const dist = holeDistanceMeters(GOLF_HOLES[idx]);
-        const cur = snap.playMode === 'course' && idx === snap.holeIndex ? ' class="current"' : '';
-        return `<tr data-hole="${idx}"${cur}><td>${row.hole}</td><td>${row.name}</td><td>${row.par}</td><td>${dist} m</td><td>${row.strokes ?? '—'}</td></tr>`;
-      })
-      .join('');
+    if (dom.golfScoreRows && golfHoles && golfHoleDistanceMeters) {
+      dom.golfScoreRows.innerHTML = snap.scorecard
+        .map((row, idx) => {
+          const dist = golfHoleDistanceMeters(golfHoles[idx]);
+          const cur = snap.playMode === 'course' && idx === snap.holeIndex ? ' class="current"' : '';
+          return `<tr data-hole="${idx}"${cur}><td>${row.hole}</td><td>${row.name}</td><td>${row.par}</td><td>${dist} m</td><td>${row.strokes ?? '—'}</td></tr>`;
+        })
+        .join('');
+    }
   }
-  golf.onChange(renderGolfHud);
 
-  // 14. Dual-Mode Weather & Bremen Solar Ephemeris (defaults to breezy golden 16:15 September wind!)
+  async function ensureGolfLoaded() {
+    if (golf) return golf;
+    if (golfLoadPromise) return golfLoadPromise;
+    golfLoadPromise = Promise.all([import('./golf/golfGame.js'), import('./golf/courseData.js')])
+      .then(([gameMod, dataMod]) => {
+        golfFormatScoreToPar = gameMod.formatScoreToPar;
+        golfHoles = dataMod.GOLF_HOLES;
+        golfHoleDistanceMeters = dataMod.holeDistanceMeters;
+        golf = gameMod.createGolfGame(scene, terrain, nature, soundscape);
+        golf.onChange(renderGolfHud);
+        return golf;
+      })
+      .catch((err) => {
+        console.warn('Could not load golf module:', err);
+        golfLoadPromise = null;
+        return null;
+      });
+    return golfLoadPromise;
+  }
+
+  let splats = null;
+  let splatsLoadPromise = null;
+
+  async function ensureSplatsLoaded() {
+    if (splats) return splats;
+    if (splatsLoadPromise) return splatsLoadPromise;
+    splatsLoadPromise = import('./world/splats.js')
+      .then(({ createSplatSystem }) => {
+        splats = createSplatSystem(architecture.tower, architecture);
+        splats.onChange((status) => {
+          if (!dom.splatStatus) return;
+          dom.splatStatus.textContent = status.loaded
+            ? `3DGS active: ${status.meta?.name || status.meta?.label || 'custom capture'}`
+            : '';
+        });
+        return splats;
+      })
+      .catch((err) => {
+        console.warn('Could not load 3DGS splat module:', err);
+        splatsLoadPromise = null;
+        return null;
+      });
+    return splatsLoadPromise;
+  }
+
+  async function checkSplatManifestLazy() {
+    try {
+      const res = await fetch('./assets/splats/manifest.json');
+      if (!res.ok) return;
+      const manifest = await res.json();
+      if (manifest?.enabled && manifest?.url) {
+        const s = await ensureSplatsLoaded();
+        if (s) await s.loadManifest();
+      }
+    } catch {
+      // Manifest absent or disabled; keep 3DGS loaders unloaded
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Exploration Gameplay, Quest Journal, Projector Desk, Placards & Bicycle
+  // -------------------------------------------------------------------------
+  let toastTimer = null;
+  let journalOpen = false;
+  let projectorDeskOpen = false;
+  let activePlacard = null;
+  let bellCount = 0;
+
+  function showToast(msg, kind = 'info') {
+    if (!dom.fieldToast) return;
+    dom.fieldToast.textContent = msg;
+    dom.fieldToast.dataset.kind = kind || 'info';
+    dom.fieldToast.classList.add('active');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => dom.fieldToast?.classList.remove('active'), 3600);
+  }
+
+  function renderDialogue(dlg) {
+    if (!dom.dialogueBox) return;
+    const isOpen = Boolean(dlg?.open);
+    dom.dialogueBox.classList.toggle('open', isOpen);
+    dom.dialogueBox.setAttribute('aria-hidden', String(!isOpen));
+    if (!isOpen) return;
+    if (dom.dialogueSpeaker) dom.dialogueSpeaker.textContent = dlg.speaker;
+    if (dom.dialogueRole) dom.dialogueRole.textContent = dlg.role;
+    if (dom.dialogueText) dom.dialogueText.textContent = dlg.text;
+    if (dom.dialoguePage) dom.dialoguePage.textContent = `${dlg.page} / ${dlg.total}`;
+  }
+
+  function renderJournal(snap) {
+    if (!dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
+    dom.journalSummary.textContent = `${snap.discoveredCount} / ${snap.totalLandmarks} Landmarks · ${snap.metCount} / ${snap.totalNpcs} Bremen Locals`;
+
+    const q = snap.quest;
+    if (dom.journalProgressFill) {
+      const totalItems =
+        snap.totalLandmarks + snap.totalNpcs + (q?.totalStages || 0);
+      const doneItems =
+        snap.discoveredCount + snap.metCount + (q?.completedStages?.length || 0);
+      const pct = totalItems > 0 ? Math.min(100, (doneItems / totalItems) * 100) : 0;
+      dom.journalProgressFill.style.width = `${pct.toFixed(1)}%`;
+    }
+
+    if (q) {
+      if (dom.journalQuestBadge) {
+        dom.journalQuestBadge.textContent = q.completed ? 'Archive Complete' : q.title;
+      }
+      if (dom.journalQuestTitle) {
+        dom.journalQuestTitle.textContent = q.completed
+          ? q.completionTitle
+          : q.activeStage?.title || q.title;
+      }
+      if (dom.journalQuestStage) {
+        dom.journalQuestStage.textContent = q.completed
+          ? `${q.totalStages} / ${q.totalStages}`
+          : `Stage ${q.stageIndex + 1} / ${q.totalStages}`;
+      }
+      if (dom.journalQuestSteps) {
+        const stepsHtml = q.completed
+          ? q.stages
+              .map(
+                (st) =>
+                  `<li class="done"><strong>✓ ${escapeHtml(st.title)}</strong></li>`
+              )
+              .join('')
+          : (q.activeStage?.objectives || [])
+              .map(
+                (obj) =>
+                  `<li class="${obj.done ? 'done' : ''}"><span>${obj.done ? '✓ ' : '◇ '}${escapeHtml(obj.label)}</span></li>`
+              )
+              .join('');
+        dom.journalQuestSteps.innerHTML = stepsHtml;
+      }
+    }
+
+    dom.journalLandmarks.innerHTML = snap.landmarks
+      .map(
+        (lm) =>
+          `<li class="${lm.discovered ? 'done' : ''}"><strong>${lm.discovered ? '✓ ' : '◇ '}${escapeHtml(lm.title)}</strong><span>${escapeHtml(lm.discovered ? lm.note : lm.subtitle)}</span></li>`
+      )
+      .join('');
+    dom.journalNpcs.innerHTML = snap.npcs
+      .map(
+        (n) =>
+          `<li class="${n.met ? 'done' : ''}"><strong>${n.met ? '✓ ' : '○ '}${escapeHtml(n.name)}</strong><span>${escapeHtml(n.role)}</span></li>`
+      )
+      .join('');
+    if (!snap.photos.length) {
+      dom.journalPhotos.innerHTML = '<p class="journal-empty">No field photos captured yet.</p>';
+    } else {
+      dom.journalPhotos.innerHTML = snap.photos
+        .filter((p) => p.dataUrl)
+        .map(
+          (p) =>
+            `<figure class="journal-photo-card"><img src="${p.dataUrl}" alt="${escapeHtml(p.title)}"><figcaption>${escapeHtml(p.title)}</figcaption></figure>`
+        )
+        .join('');
+    }
+  }
+
+  function syncProjectorPanelUi(cs) {
+    if (!cs) return;
+    const floorBtns = [dom.projFloor0, dom.projFloor1, dom.projFloor2];
+    floorBtns.forEach((btn, idx) => {
+      if (!btn) return;
+      const on = Boolean(cs.floorsEnabled[idx]);
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    });
+
+    const modeMap = [
+      [dom.projModeReactive, 'reactive'],
+      [dom.projModeSynced, 'synced'],
+      [dom.projModeFreeze, 'freeze'],
+    ];
+    modeMap.forEach(([btn, mode]) => {
+      if (!btn) return;
+      const active = cs.mode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    if (dom.projSpeed) dom.projSpeed.value = String(cs.speedScale);
+    if (dom.projSpeedOut) dom.projSpeedOut.textContent = `${cs.speedScale.toFixed(2)}×`;
+    if (dom.projDesync) dom.projDesync.value = String(cs.desyncAmount);
+    if (dom.projDesyncOut) dom.projDesyncOut.textContent = `${Math.round(cs.desyncAmount * 100)}%`;
+    if (dom.projScrub) dom.projScrub.value = String(cs.scrubPhase);
+    if (dom.projScrubOut) dom.projScrubOut.textContent = `${Math.round(cs.scrubPhase * 100)}%`;
+
+    architecture.updateConsoleLeds({
+      ...cs,
+      paused: cs.mode === 'freeze',
+      floorEnabled: cs.floorsEnabled,
+      speed: cs.speedScale,
+    });
+  }
+
+  function setCalibrationGridState(enabled) {
+    const on = Boolean(enabled);
+    if (dom.gridToggle) dom.gridToggle.checked = on;
+    if (dom.projGridToggle) dom.projGridToggle.checked = on;
+    projection.setCalibrationGrid(on);
+  }
+
+  function setProjectorPanelOpen(open) {
+    projectorDeskOpen = Boolean(open);
+    if (dom.projectorPanel) {
+      dom.projectorPanel.hidden = !projectorDeskOpen;
+      dom.projectorPanel.classList.toggle('open', projectorDeskOpen);
+      dom.projectorPanel.setAttribute('aria-hidden', String(!projectorDeskOpen));
+    }
+    if (dom.projectorDeckBtn) {
+      dom.projectorDeckBtn.classList.toggle('open', projectorDeskOpen);
+      dom.projectorDeckBtn.setAttribute('aria-expanded', String(projectorDeskOpen));
+    }
+    if (projectorDeskOpen) {
+      syncProjectorPanelUi(projection.getConsoleState());
+      gameplay.recordProjectorUsed();
+      movementKeys.clear();
+      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+    }
+  }
+
+  function closePlacard() {
+    if (!activePlacard && (!dom.placardModal || dom.placardModal.hidden)) return;
+    activePlacard = null;
+    if (dom.placardModal) {
+      dom.placardModal.hidden = true;
+      dom.placardModal.classList.remove('open');
+      dom.placardModal.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  function openPlacard(placardOrId) {
+    const placard =
+      typeof placardOrId === 'string'
+        ? gameplay.getPlacardById(placardOrId)
+        : placardOrId?.id && !placardOrId.body
+          ? gameplay.getPlacardById(placardOrId.id) || placardOrId
+          : placardOrId;
+    if (!placard) {
+      closePlacard();
+      return null;
+    }
+    activePlacard = placard;
+    if (dom.placardFloor) dom.placardFloor.textContent = placard.floorLabel || 'Commentator Tower Archive';
+    if (dom.placardTitle) dom.placardTitle.textContent = placard.title || 'Archival Placard';
+    if (dom.placardSubtitle) dom.placardSubtitle.textContent = placard.subtitle || '';
+    if (dom.placardBody) {
+      const paragraphs = Array.isArray(placard.body)
+        ? placard.body
+        : placard.body
+          ? [String(placard.body)]
+          : [];
+      dom.placardBody.innerHTML = paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('');
+    }
+    if (dom.placardModal) {
+      dom.placardModal.hidden = false;
+      dom.placardModal.classList.add('open');
+      dom.placardModal.setAttribute('aria-hidden', 'false');
+    }
+    movementKeys.clear();
+    if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+    if (placard.id) gameplay.recordPlacardRead(placard.id);
+    return placard;
+  }
+
+  function syncBikeHudVisibility(visible) {
+    if (!dom.bikeHud) return;
+    dom.bikeHud.hidden = !visible;
+    dom.bikeHud.classList.toggle('active', Boolean(visible));
+    dom.bikeHud.setAttribute('aria-hidden', String(!visible));
+  }
+
+  function mountBike(stationIndexOrTarget = null) {
+    if (physics.isInsideTowerOrStairs(physics.state.worldPos)) {
+      showToast('Step outside the tower and stairs to mount a bicycle.', 'warn');
+      return false;
+    }
+    triggerDeferredHydration();
+
+    let mounted = null;
+    if (typeof stationIndexOrTarget === 'number' && Number.isFinite(stationIndexOrTarget)) {
+      mounted = bicycle.mount(stationIndexOrTarget);
+    } else if (
+      stationIndexOrTarget &&
+      typeof stationIndexOrTarget === 'object' &&
+      typeof stationIndexOrTarget.index === 'number'
+    ) {
+      mounted = bicycle.mount(stationIndexOrTarget.index);
+    } else {
+      const nearest = bicycle.getNearestMountableBike(physics.state.worldPos, 8.0);
+      if (nearest) {
+        mounted = bicycle.mount(nearest.index);
+      } else {
+        const summonYaw = physics.state.viewYaw + Math.PI;
+        mounted = bicycle.mount(physics.state.worldPos, summonYaw);
+      }
+    }
+
+    if (!mounted) return false;
+
+    const gy = terrain.sampleTerrainHeight(mounted.position.x, mounted.position.z);
+    const eye = new THREE.Vector3(mounted.position.x, gy + 1.72, mounted.position.z);
+    const fwdX = Math.sin(mounted.yaw);
+    const fwdZ = Math.cos(mounted.yaw);
+    const look = new THREE.Vector3(mounted.position.x + fwdX * 12, gy + 1.62, mounted.position.z + fwdZ * 12);
+    physics.teleportEye(eye, look);
+    physics.setLocomotionMode('bike', mounted.yaw);
+    character.setRidingBike(true, {
+      bikeHeading: mounted.yaw,
+      bikeSpeed: 0,
+      bikeLean: 0,
+      bikeSteer: 0,
+    });
+    character.resetCameraSmooth();
+    syncBikeHudVisibility(true);
+    if (dom.bikeSpeedVal) dom.bikeSpeedVal.textContent = '0.0';
+    gameplay.recordBikeRidden();
+    showToast(`Mounted Bremen E-Bike · ${mounted.label}`, 'bike');
+    return true;
+  }
+
+  function dismountBike(silent = false) {
+    if (!bicycle.isRiding()) return false;
+    const heading = physics.state.bikeHeading;
+    const stepOff = bicycle.dismount(physics.state.worldPos, heading);
+    physics.setLocomotionMode('foot');
+    character.setRidingBike(false, null);
+
+    const gy = terrain.sampleTerrainHeight(stepOff.x, stepOff.z);
+    const eye = new THREE.Vector3(stepOff.x, gy + 1.72, stepOff.z);
+    const lookX = stepOff.x - Math.sin(physics.state.viewYaw) * 10;
+    const lookZ = stepOff.z - Math.cos(physics.state.viewYaw) * 10;
+    physics.teleportEye(eye, new THREE.Vector3(lookX, gy + 1.62, lookZ));
+    character.setPoseAt(stepOff.x, stepOff.z, heading, gy);
+    character.resetCameraSmooth();
+    syncBikeHudVisibility(false);
+    if (!silent) {
+      showToast('Parked Bremen E-Bike on kickstand', 'bike');
+    }
+    return true;
+  }
+
+  function ringBikeBell() {
+    bellCount++;
+    soundscape.playBell();
+    return bellCount;
+  }
+
+  function teleportToTowerFloor(floorIndex = 0) {
+    triggerDeferredHydration();
+    if (bicycle.isRiding()) dismountBike(true);
+    const idx = THREE.MathUtils.clamp(Math.round(Number(floorIndex) || 0), 0, TOWER_STORY_FLOORS.length - 1);
+    const floorY = TOWER_STORY_FLOORS[idx];
+    const localX = idx === 2 ? -1.1 : 0.0;
+    const targetX = idx === 2 ? -1.4 : 0.0;
+    const eye = towerLocalToWorld(localX, floorY + 1.72, 1.12);
+    const look = towerLocalToWorld(targetX, floorY + 1.48, -1.8);
+    physics.teleportEye(eye, look);
+    const faceYaw = Math.atan2(look.x - eye.x, look.z - eye.z);
+    character.setPoseAt(eye.x, eye.z, faceYaw, floorY);
+    character.resetCameraSmooth();
+    if (currentView !== 'pov') setView('pov', true);
+    return { floorIndex: idx, floorY, position: eye.toArray() };
+  }
+
+  const gameplay = createGameplaySystem({
+    scene,
+    terrainSystem: terrain,
+    npcSystem: npcs,
+    sleepingHorse,
+    canvas: dom.canvas,
+    architecture,
+    bicycle,
+    onJournalChange: renderJournal,
+    onToast: (msg) => showToast(msg, 'discovery'),
+    onDialogueChange: renderDialogue,
+    onDiscovery: (kind) => {
+      soundscape.playDiscovery(kind === 'quest' ? 'secret' : kind);
+    },
+    onOpenProjectorDesk: () => setProjectorPanelOpen(true),
+    onOpenPlacard: (p) => (p ? openPlacard(p) : closePlacard()),
+    onMountBike: (target) => mountBike(target),
+  });
+  renderJournal(gameplay.getJournalSnapshot());
+
+  // Sync projector UI + tower LEDs immediately and on every console state change
+  projection.onConsoleChange(syncProjectorPanelUi);
+  syncProjectorPanelUi(projection.getConsoleState());
+
+  function setJournalOpen(open) {
+    journalOpen = Boolean(open);
+    dom.journalSheet?.classList.toggle('open', journalOpen);
+    dom.journalSheet?.setAttribute('aria-hidden', String(!journalOpen));
+    if (journalOpen) {
+      renderJournal(gameplay.getJournalSnapshot());
+      movementKeys.clear();
+      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+    }
+  }
+  dom.btnCloseJournal?.addEventListener('click', () => setJournalOpen(false));
+  dom.btnResetJournal?.addEventListener('click', () => gameplay.resetProgress());
+  dom.dialogueBox?.addEventListener('click', () => gameplay.advanceDialogue());
+  dom.btnClosePlacard?.addEventListener('click', () => closePlacard());
+
+  // Projector Desk Controls Wiring
+  dom.projectorDeckBtn?.addEventListener('click', () => setProjectorPanelOpen(!projectorDeskOpen));
+  dom.btnCloseProjector?.addEventListener('click', () => setProjectorPanelOpen(false));
+  [dom.projFloor0, dom.projFloor1, dom.projFloor2].forEach((btn, idx) => {
+    btn?.addEventListener('click', () => {
+      projection.toggleFloor(idx);
+      gameplay.recordProjectorUsed();
+    });
+  });
+  [
+    [dom.projModeReactive, 'reactive'],
+    [dom.projModeSynced, 'synced'],
+    [dom.projModeFreeze, 'freeze'],
+  ].forEach(([btn, mode]) => {
+    btn?.addEventListener('click', () => {
+      projection.setConsoleState({ mode });
+      gameplay.recordProjectorUsed();
+    });
+  });
+  dom.projSpeed?.addEventListener('input', () => {
+    projection.setConsoleState({ speedScale: Number(dom.projSpeed.value) });
+    gameplay.recordProjectorUsed();
+  });
+  dom.projDesync?.addEventListener('input', () => {
+    projection.setConsoleState({ desyncAmount: Number(dom.projDesync.value) });
+    gameplay.recordProjectorUsed();
+  });
+  dom.projScrub?.addEventListener('input', () => {
+    projection.setConsoleState({ scrubPhase: Number(dom.projScrub.value) });
+    gameplay.recordProjectorUsed();
+  });
+  dom.projGridToggle?.addEventListener('change', () => {
+    setCalibrationGridState(dom.projGridToggle.checked);
+  });
+  dom.projResetBtn?.addEventListener('click', () => {
+    projection.resetConsole();
+    setCalibrationGridState(false);
+  });
+
+  function triggerFieldPhoto() {
+    soundscape.playShutter();
+    if (dom.shutterFlash) {
+      dom.shutterFlash.classList.add('flash');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => dom.shutterFlash?.classList.remove('flash'));
+      });
+    }
+    return gameplay.captureFieldPhoto(physics.state.worldPos, weatherState);
+  }
+
+  function triggerPrimaryInteract() {
+    const nearDoor = physics.nearestRearDoor();
+    const extra = {
+      placardOpen: Boolean(activePlacard),
+      ridingBike: bicycle.isRiding(),
+      playerFootY: physics.state.worldPos.y - 0.90,
+    };
+    return gameplay.triggerInteract(physics.state.worldPos, nearDoor, weatherState, extra);
+  }
+
+  // -------------------------------------------------------------------------
+  // Dual-Mode Weather & Bremen Solar Ephemeris
+  // -------------------------------------------------------------------------
   const weatherCtrl = new WeatherController();
   let weatherState = weatherCtrl.getState();
 
@@ -391,7 +868,6 @@ async function bootstrap() {
   const spawnLook = TOWER_POSITION.clone().add(new THREE.Vector3(6.0, 4.2, 0));
 
   physics.teleportEye(spawnEye, spawnLook);
-  // Character faces smoothly toward the Tower & Grandstand
   const spawnFacingYaw = Math.atan2(spawnLook.x - spawnGround.x, spawnLook.z - spawnGround.z);
   character.setPoseAt(spawnGround.x, spawnGround.z, spawnFacingYaw, spawnY);
 
@@ -446,9 +922,14 @@ async function bootstrap() {
     }
     if (next !== 'playing') {
       movementKeys.clear();
+      document.body.classList.remove('has-door-prompt');
+      dom.doorPrompt?.classList.remove('active');
+      syncBikeHudVisibility(false);
       if (document.pointerLockElement === dom.canvas) {
         document.exitPointerLock?.();
       }
+    } else if (currentView === 'pov' && bicycle.isRiding()) {
+      syncBikeHudVisibility(true);
     }
     if (next === 'title' || next === 'paused') {
       setMenuSelection(0, true);
@@ -490,10 +971,27 @@ async function bootstrap() {
       dom.optActivity.value = name;
     }
 
+    if (name !== 'pov' && bicycle.isRiding()) {
+      dismountBike(true);
+    }
+    if (name !== 'projector' && name !== 'pov' && projectorDeskOpen) {
+      setProjectorPanelOpen(false);
+    }
+    if (name !== 'pov' && activePlacard) {
+      closePlacard();
+    }
+
+    architecture.setViewMode(name);
+    projection.setViewMode(name);
+
     const isGolf = name === 'golf';
     document.body.classList.toggle('golf-mode', isGolf);
     dom.golfHud?.classList.toggle('active', isGolf && appState === 'playing');
-    if (dom.doorPrompt && name !== 'pov') dom.doorPrompt.classList.remove('active');
+    if (name !== 'pov') {
+      dom.doorPrompt?.classList.remove('active');
+      document.body.classList.remove('has-door-prompt');
+      syncBikeHudVisibility(false);
+    }
 
     if (isGolf) {
       controls.enabled = false;
@@ -501,13 +999,24 @@ async function bootstrap() {
       character.setVisible(false);
       gameplay.closeDialogue();
       setJournalOpen(false);
+      setProjectorPanelOpen(false);
+      closePlacard();
       gameplay.markGolfPlayed();
       if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
-      golf.activate(camera);
-      renderGolfHud(golf.getSnapshot());
+      if (golf) {
+        golf.activate(camera);
+        renderGolfHud(golf.getSnapshot());
+      } else {
+        ensureGolfLoaded().then((g) => {
+          if (g && currentView === 'golf') {
+            g.activate(camera);
+            renderGolfHud(g.getSnapshot());
+          }
+        });
+      }
       return;
     } else if (prev === 'golf') {
-      golf.deactivate();
+      golf?.deactivate();
       dom.golfScorecard?.classList.remove('open');
     }
 
@@ -516,8 +1025,10 @@ async function bootstrap() {
       character.resetCameraSmooth();
       camera.fov = character.getCameraMode() === 'third' ? 50 : 62;
       camera.updateProjectionMatrix();
+      if (appState === 'playing' && bicycle.isRiding()) {
+        syncBikeHudVisibility(true);
+      }
       if (!instant && appState === 'playing') {
-        // Compute destination 3rd-person chase camera pose for seamless cinematic glide-in!
         const wp = physics.state.worldPos;
         const footY = wp.y - 0.90;
         const yaw = physics.state.viewYaw;
@@ -548,17 +1059,18 @@ async function bootstrap() {
     controls.enabled = true;
     character.setVisible(true);
     const preset = cameraPresets[name] || cameraPresets.aerial;
-    camera.fov = preset.fov;
+    const presetPos = preset.position || preset.pos;
+    camera.fov = preset.fov ?? 46;
     camera.updateProjectionMatrix();
     if (instant || reduceMotion) {
-      camera.position.copy(preset.pos);
+      camera.position.copy(presetPos);
       controls.target.copy(preset.target);
       controls.update();
       cameraTween = null;
     } else {
       cameraTween = {
         fromP: camera.position.clone(),
-        toP: preset.pos.clone(),
+        toP: presetPos.clone(),
         fromT: controls.target.clone(),
         toT: preset.target.clone(),
         start: performance.now(),
@@ -568,10 +1080,10 @@ async function bootstrap() {
   }
 
   function startExperience(instant = false) {
+    triggerDeferredHydration();
     setOptionsOpen(false);
     const wasTitle = appState === 'title';
     setBodyState('playing');
-    // Automatically enable gentle wind-through-grass ambient audio on explicit user click
     if (!instant && !soundscape.enabled) {
       soundscape.setEnabled(true).then((ok) => {
         if (dom.audioToggle) {
@@ -591,14 +1103,20 @@ async function bootstrap() {
   dom.btnCloseOptions?.addEventListener('click', () => setOptionsOpen(false));
   dom.btnExit?.addEventListener('click', () => {
     setOptionsOpen(false);
+    setProjectorPanelOpen(false);
+    closePlacard();
+    setJournalOpen(false);
+    gameplay.closeDialogue();
     if (appState === 'paused') {
-      // Return smoothly to the wind-swept opening title vista
+      if (bicycle.isRiding()) dismountBike(true);
       if (currentView === 'golf') {
-        golf.deactivate();
+        golf?.deactivate();
         document.body.classList.remove('golf-mode');
         dom.golfHud?.classList.remove('active');
         currentView = 'pov';
       }
+      architecture.setViewMode('pov');
+      projection.setViewMode('pov');
       setBodyState('title');
       camera.fov = 38;
       camera.updateProjectionMatrix();
@@ -607,12 +1125,44 @@ async function bootstrap() {
       if (dom.audioToggle) {
         dom.audioToggle.classList.remove('active');
         dom.audioToggle.textContent = 'Off';
+        dom.audioToggle.setAttribute('aria-pressed', 'false');
       }
       setBodyState('exited');
     }
   });
   dom.btnReturnField?.addEventListener('click', () => {
     setBodyState('title');
+  });
+
+  // Audio Mixer Sliders
+  function syncAudioSlidersUi() {
+    const vols = soundscape.getVolumes();
+    const mPct = Math.round(vols.master * 100);
+    const aPct = Math.round(vols.ambience * 100);
+    const sPct = Math.round(vols.sfx * 100);
+    if (dom.audioMaster) dom.audioMaster.value = String(mPct);
+    if (dom.audioMasterOut) dom.audioMasterOut.textContent = `${mPct}%`;
+    if (dom.audioAmbience) dom.audioAmbience.value = String(aPct);
+    if (dom.audioAmbienceOut) dom.audioAmbienceOut.textContent = `${aPct}%`;
+    if (dom.audioSfx) dom.audioSfx.value = String(sPct);
+    if (dom.audioSfxOut) dom.audioSfxOut.textContent = `${sPct}%`;
+  }
+  syncAudioSlidersUi();
+
+  dom.audioMaster?.addEventListener('input', () => {
+    const v = Number(dom.audioMaster.value);
+    soundscape.setVolumes({ master: v / 100 });
+    if (dom.audioMasterOut) dom.audioMasterOut.textContent = `${Math.round(v)}%`;
+  });
+  dom.audioAmbience?.addEventListener('input', () => {
+    const v = Number(dom.audioAmbience.value);
+    soundscape.setVolumes({ ambience: v / 100 });
+    if (dom.audioAmbienceOut) dom.audioAmbienceOut.textContent = `${Math.round(v)}%`;
+  });
+  dom.audioSfx?.addEventListener('input', () => {
+    const v = Number(dom.audioSfx.value);
+    soundscape.setVolumes({ sfx: v / 100 });
+    if (dom.audioSfxOut) dom.audioSfxOut.textContent = `${Math.round(v)}%`;
   });
 
   // Options Controls Wiring
@@ -644,6 +1194,7 @@ async function bootstrap() {
       dom.audioToggle.setAttribute('aria-pressed', String(ok));
     }
   });
+
   function syncFlashlightUi(on) {
     if (!dom.flashlightToggle) return;
     dom.flashlightToggle.classList.toggle('active', on);
@@ -705,28 +1256,33 @@ async function bootstrap() {
     weatherCtrl.setWeatherPreset(dom.weatherPreset.value);
   });
   dom.qualityTier?.addEventListener('change', () => {
-    engine.applyQualityTier(dom.qualityTier.value);
+    applyQualityTier(dom.qualityTier.value);
   });
   dom.gridToggle?.addEventListener('change', () => {
-    projection.setGridVisible(dom.gridToggle.checked);
+    setCalibrationGridState(dom.gridToggle.checked);
   });
 
-  // Golf HUD buttons
-  dom.golfPrevHole?.addEventListener('click', () => golf.prevHole());
-  dom.golfNextHole?.addEventListener('click', () => golf.nextHole());
-  dom.golfModeCourse?.addEventListener('click', () => golf.setPlayMode('course'));
-  dom.golfModeRange?.addEventListener('click', () => golf.setPlayMode('range'));
-  dom.golfScoutBtn?.addEventListener('click', () => golf.toggleScout());
+  // Golf HUD buttons (guarded for lazy-loaded golf system)
+  dom.golfPrevHole?.addEventListener('click', () => golf?.prevHole());
+  dom.golfNextHole?.addEventListener('click', () => golf?.nextHole());
+  dom.golfModeCourse?.addEventListener('click', () => golf?.setPlayMode('course'));
+  dom.golfModeRange?.addEventListener('click', () => golf?.setPlayMode('range'));
+  dom.golfScoutBtn?.addEventListener('click', () => golf?.toggleScout());
   dom.golfCardBtn?.addEventListener('click', () => dom.golfScorecard?.classList.toggle('open'));
   dom.golfExitBtn?.addEventListener('click', () => setView('pov', false));
   dom.golfCloseCard?.addEventListener('click', () => dom.golfScorecard?.classList.remove('open'));
-  dom.golfResetRound?.addEventListener('click', () => golf.resetRound());
-  dom.golfSwingBtn?.addEventListener('click', () => golf.triggerSwingAction());
-  dom.golfClubPrev?.addEventListener('click', () => golf.selectClub(-1));
-  dom.golfClubNext?.addEventListener('click', () => golf.selectClub(1));
-  dom.golfShapeButtons.forEach((b) => b.addEventListener('click', () => golf.setShotShape(Number(b.dataset.shape))));
-  dom.golfLoftButtons.forEach((b) => b.addEventListener('click', () => golf.setLoftBias(Number(b.dataset.loft))));
+  dom.golfResetRound?.addEventListener('click', () => golf?.resetRound());
+  dom.golfSwingBtn?.addEventListener('click', () => golf?.triggerSwingAction());
+  dom.golfClubPrev?.addEventListener('click', () => golf?.selectClub(-1));
+  dom.golfClubNext?.addEventListener('click', () => golf?.selectClub(1));
+  dom.golfShapeButtons.forEach((b) =>
+    b.addEventListener('click', () => golf?.setShotShape(Number(b.dataset.shape)))
+  );
+  dom.golfLoftButtons.forEach((b) =>
+    b.addEventListener('click', () => golf?.setLoftBias(Number(b.dataset.loft)))
+  );
   dom.golfScoreRows?.addEventListener('click', (e) => {
+    if (!golf) return;
     const tr = e.target.closest('tr[data-hole]');
     if (!tr) return;
     golf.setPlayMode('course');
@@ -734,18 +1290,14 @@ async function bootstrap() {
     dom.golfScorecard?.classList.remove('open');
   });
 
-  // 3DGS File Loader & Drag-and-Drop
-  splats.onChange((status) => {
-    if (!dom.splatStatus) return;
-    dom.splatStatus.textContent = status.loaded
-      ? `3DGS active: ${status.meta?.label || 'custom capture'}`
-      : '';
-  });
+  // 3DGS File Loader & Drag-and-Drop (lazy-loaded on demand)
   async function handleSplatFile(file) {
     if (!file) return;
     if (dom.splatStatus) dom.splatStatus.textContent = `Loading ${file.name}…`;
     try {
-      await splats.loadFromFile(file);
+      const s = await ensureSplatsLoaded();
+      if (!s) throw new Error('3DGS module unavailable');
+      await s.loadFromFile(file);
     } catch (err) {
       if (dom.splatStatus) dom.splatStatus.textContent = `Could not load ${file.name}: ${err.message}`;
     }
@@ -774,7 +1326,62 @@ async function bootstrap() {
     if (file) handleSplatFile(file);
   });
 
-  // Mouse Look (supports BOTH effortless click-drag orbit AND Pointer Lock!)
+  // -------------------------------------------------------------------------
+  // Mobile / Tablet Touch Controls
+  // -------------------------------------------------------------------------
+  const touchControls = createTouchControls({
+    container: document.body,
+    canvas: dom.canvas,
+    onLookDelta: (dx, dy) => {
+      if (appState !== 'playing' || currentView !== 'pov') return;
+      physics.state.yaw -= dx * 0.0046;
+      physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0038, -0.68, 0.56);
+    },
+    onGolfAimDelta: (dx) => {
+      if (appState !== 'playing' || currentView !== 'golf' || !golf) return;
+      golf.adjustAim(dx * 0.0036);
+    },
+    onInteract: () => {
+      if (appState !== 'playing' || currentView !== 'pov') return;
+      triggerPrimaryInteract();
+    },
+    onPhoto: () => {
+      if (appState !== 'playing' || currentView !== 'pov' || journalOpen) return;
+      triggerFieldPhoto();
+    },
+    onJournal: () => {
+      if (appState !== 'playing') return;
+      setJournalOpen(!journalOpen);
+    },
+    onBike: () => {
+      if (appState !== 'playing' || currentView !== 'pov') return;
+      if (bicycle.isRiding()) dismountBike();
+      else mountBike();
+    },
+    onJump: () => {
+      if (appState !== 'playing' || currentView !== 'pov') return;
+      physics.jump();
+    },
+    onPause: () => {
+      if (appState === 'playing') {
+        setBodyState('paused');
+        dom.golfHud?.classList.remove('active');
+      }
+    },
+    onFlashlight: () => {
+      if (appState !== 'playing' || currentView !== 'pov') return;
+      toggleFlashlightAction();
+    },
+  });
+
+  if (dom.optTouchControls) {
+    dom.optTouchControls.value = touchControls.getMode();
+    dom.optTouchControls.addEventListener('change', () => {
+      touchControls.setMode(dom.optTouchControls.value);
+    });
+  }
+
+  // Desktop Mouse Look (supports BOTH effortless click-drag orbit AND Pointer Lock; ignores touch pointers)
   let draggingLook = false;
   let lastDragX = 0;
   let lastDragY = 0;
@@ -782,12 +1389,12 @@ async function bootstrap() {
   let golfDragLastX = 0;
 
   dom.canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
     if (appState !== 'playing') return;
     if (currentView === 'pov') {
       draggingLook = true;
       lastDragX = e.clientX;
       lastDragY = e.clientY;
-      // Double-click or right-click / center click locks pointer cleanly; single drag orbits immediately!
       if (e.button === 2 || e.detail === 2) {
         requestPointerLock();
       }
@@ -799,11 +1406,13 @@ async function bootstrap() {
   dom.canvas.addEventListener('contextmenu', (e) => {
     if (appState === 'playing' && currentView === 'pov') e.preventDefault();
   });
-  window.addEventListener('pointerup', () => {
+  window.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') return;
     draggingLook = false;
     golfDragging = false;
   });
   window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
     if (appState !== 'playing') return;
     if (currentView === 'pov' && draggingLook && document.pointerLockElement !== dom.canvas) {
       const dx = e.clientX - lastDragX;
@@ -812,7 +1421,7 @@ async function bootstrap() {
       lastDragY = e.clientY;
       physics.state.yaw -= dx * 0.0042;
       physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0036, -0.68, 0.56);
-    } else if (currentView === 'golf' && golfDragging) {
+    } else if (currentView === 'golf' && golfDragging && golf) {
       const dx = e.clientX - golfDragLastX;
       golfDragLastX = e.clientX;
       golf.adjustAim(dx * 0.0032);
@@ -826,6 +1435,12 @@ async function bootstrap() {
     physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0021, -0.68, 0.56);
   });
 
+  function isPlayerNearOrInsideTower() {
+    const wp = physics.state.worldPos;
+    const dist = Math.hypot(wp.x - TOWER_POSITION.x, wp.z - TOWER_POSITION.z);
+    return physics.state.surfaceType === 'concrete_interior' || dist < 7;
+  }
+
   // Keyboard Controls
   const moveCodes = new Set([
     'KeyW', 'KeyA', 'KeyS', 'KeyD',
@@ -836,6 +1451,16 @@ async function bootstrap() {
     if (e.code === 'Escape' && !e.repeat) {
       if (optionsOpen) {
         setOptionsOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (projectorDeskOpen) {
+        setProjectorPanelOpen(false);
+        e.preventDefault();
+        return;
+      }
+      if (activePlacard) {
+        closePlacard();
         e.preventDefault();
         return;
       }
@@ -871,7 +1496,6 @@ async function bootstrap() {
     if (optionsOpen) {
       if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
         const active = document.activeElement;
-        // Let native <select> handle up/down only when user explicitly opened it; otherwise cycle controls cleanly
         if (active?.tagName !== 'SELECT') {
           const items = getFocusableOptions();
           if (items.length) {
@@ -886,7 +1510,7 @@ async function bootstrap() {
       return;
     }
 
-    // Keyboard navigation for Opening & Pause menus (ArrowUp/Down, W/S, Home/End, Enter/Space)
+    // Keyboard navigation for Opening & Pause menus
     if (appState === 'title' || appState === 'paused') {
       if (e.code === 'ArrowDown' || e.code === 'KeyS') {
         setMenuSelection(selectedMenuIdx + 1, true);
@@ -927,6 +1551,35 @@ async function bootstrap() {
 
     if (appState !== 'playing') return;
 
+    // Projector Desk toggle (`P`) & Floor hotkeys (`1`, `2`, `3`)
+    if (e.code === 'KeyP' && !e.repeat) {
+      if (projectorDeskOpen || currentView === 'projector' || isPlayerNearOrInsideTower()) {
+        setProjectorPanelOpen(!projectorDeskOpen);
+        e.preventDefault();
+        return;
+      }
+    }
+    if (projectorDeskOpen && !e.repeat) {
+      if (e.code === 'Digit1') {
+        projection.toggleFloor(0);
+        gameplay.recordProjectorUsed();
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Digit2') {
+        projection.toggleFloor(1);
+        gameplay.recordProjectorUsed();
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'Digit3') {
+        projection.toggleFloor(2);
+        gameplay.recordProjectorUsed();
+        e.preventDefault();
+        return;
+      }
+    }
+
     if (e.code === 'KeyM' && !e.repeat) {
       minimap.toggleZoom();
       return;
@@ -947,7 +1600,7 @@ async function bootstrap() {
       toggleFlashlightAction();
       return;
     }
-    if (e.code === 'KeyH' && !e.repeat && currentView === 'pov') {
+    if (e.code === 'KeyH' && !e.repeat && currentView === 'pov' && !bicycle.isRiding()) {
       character.triggerGesture();
       return;
     }
@@ -961,13 +1614,14 @@ async function bootstrap() {
       e.preventDefault();
       return;
     }
-    if (e.code === 'KeyC' && !e.repeat && currentView === 'pov' && !journalOpen) {
+    if (e.code === 'KeyC' && !e.repeat && currentView === 'pov' && !journalOpen && !activePlacard && !projectorDeskOpen) {
       triggerFieldPhoto();
       e.preventDefault();
       return;
     }
 
     if (currentView === 'golf') {
+      if (!golf) return;
       if (e.code === 'Space' && !e.repeat) { golf.triggerSwingAction(); e.preventDefault(); return; }
       if (e.code === 'KeyQ' && !e.repeat) { golf.selectClub(-1); e.preventDefault(); return; }
       if (e.code === 'KeyE' && !e.repeat) { golf.selectClub(1); e.preventDefault(); return; }
@@ -989,9 +1643,23 @@ async function bootstrap() {
     }
 
     if (currentView !== 'pov') return;
+
     if (e.code === 'KeyE' && !e.repeat) {
-      const nearDoor = physics.nearestRearDoor();
-      gameplay.triggerInteract(physics.state.worldPos, nearDoor, weatherState);
+      triggerPrimaryInteract();
+      e.preventDefault();
+      return;
+    }
+    if (activePlacard || projectorDeskOpen || journalOpen) {
+      return;
+    }
+    if (e.code === 'KeyB' && !e.repeat && !gameplay.isDialogueOpen()) {
+      if (bicycle.isRiding()) dismountBike();
+      else mountBike();
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'KeyK' && !e.repeat && bicycle.isRiding()) {
+      ringBikeBell();
       e.preventDefault();
       return;
     }
@@ -1014,16 +1682,34 @@ async function bootstrap() {
   window.addEventListener('blur', () => movementKeys.clear());
   window.addEventListener('resize', () => engine.resize());
 
-  // Check URL direct-launch overrides (?view=... skips title into gameplay cleanly; bare / plays full fade-in opening!)
-  const requestedView = params.get('view');
-  if (requestedView && ['pov', 'golf', 'projector', 'aerial'].includes(requestedView)) {
-    currentView = requestedView;
+  // -------------------------------------------------------------------------
+  // URL Direct-Launch vs Title Screen Reveal + Background Idle Hydration
+  // -------------------------------------------------------------------------
+  const loadMs = Math.round(performance.now() - bootStartMs);
+
+  function scheduleIdleHydration() {
+    const run = () => {
+      triggerDeferredHydration();
+      checkSplatManifestLazy();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 2200 });
+    } else {
+      setTimeout(run, 1500);
+    }
+  }
+
+  if (isDirectLaunch) {
+    currentView = requestedView === 'audience' ? 'pov' : requestedView;
+    triggerDeferredHydration();
+    checkSplatManifestLazy();
     setBodyState('playing');
-    setView(requestedView, true);
+    setView(currentView, true);
     dom.openingCurtain?.classList.add('revealed');
     document.body.classList.add('world-revealed');
   } else {
-    // Contemplative Running Thunder opening: low fixed lens beside the calm sleeping black horse in swaying grass
+    architecture.setViewMode('pov');
+    projection.setViewMode('pov');
     camera.fov = 38;
     camera.updateProjectionMatrix();
     camera.position.copy(openingCamBase);
@@ -1032,6 +1718,7 @@ async function bootstrap() {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         dom.openingCurtain?.classList.add('revealed');
+        scheduleIdleHydration();
         setTimeout(() => {
           document.body.classList.add('world-revealed');
           if (appState === 'title') setMenuSelection(0, true);
@@ -1040,7 +1727,27 @@ async function bootstrap() {
     });
   }
 
-  // Debug & automation handle
+  // Rolling 30-frame performance tracker
+  const FRAME_WINDOW = 30;
+  const frameTimesMs = new Float32Array(FRAME_WINDOW);
+  let frameCursor = 0;
+  let frameSamples = 0;
+
+  function getPerformanceStats() {
+    let sum = 0;
+    for (let i = 0; i < frameSamples; i++) sum += frameTimesMs[i];
+    const avgMs = frameSamples > 0 ? sum / frameSamples : 16.67;
+    const fps = avgMs > 0.001 ? 1000 / avgMs : 60;
+    const renderInfo = engine.renderer.info?.render;
+    return {
+      fps: Math.round(fps * 10) / 10,
+      frameTimeMs: Math.round(avgMs * 100) / 100,
+      drawCalls: renderInfo?.calls ?? 0,
+      triangles: renderInfo?.triangles ?? 0,
+    };
+  }
+
+  // Debug & Automation Handle
   window.__galoppWorld = {
     start: () => startExperience(true),
     setView,
@@ -1054,6 +1761,7 @@ async function bootstrap() {
     triggerGesture: (name) => character.triggerGesture(name),
     jumpToMinute,
     teleportPlayer: (wx, wz, yaw = 0) => {
+      if (bicycle.isRiding()) dismountBike(true);
       const y = terrain.sampleTerrainHeight(wx, wz);
       const eye = new THREE.Vector3(wx, y + 1.72, wz);
       const look = new THREE.Vector3(wx - Math.sin(yaw) * 10, y + 1.6, wz - Math.cos(yaw) * 10);
@@ -1061,6 +1769,7 @@ async function bootstrap() {
       character.setPoseAt(wx, wz, yaw + Math.PI, y);
       character.resetCameraSmooth();
     },
+    teleportToTowerFloor,
     setExhibitionMinute: (m) => {
       if (dom.eveningTime) dom.eveningTime.value = String(m);
       weatherCtrl.setExhibitionMinute(m);
@@ -1070,47 +1779,111 @@ async function bootstrap() {
       if (dom.weatherPreset) dom.weatherPreset.value = p;
       weatherCtrl.setWeatherPreset(p);
     },
-    interact: () => gameplay.triggerInteract(physics.state.worldPos, physics.nearestRearDoor(), weatherState),
+    interact: () => triggerPrimaryInteract(),
     capturePhoto: () => triggerFieldPhoto(),
     setJournalOpen,
+    mountBike,
+    dismountBike,
+    ringBikeBell,
+    setProjectorPanelOpen,
+    setProjectorState: (patch) => {
+      const next = projection.setConsoleState(patch);
+      gameplay.recordProjectorUsed();
+      return next;
+    },
+    openPlacard,
+    closePlacard,
+    ensureGolfLoaded,
+    applyQualityTier,
+    touchControls,
+    bicycle,
+    projection,
     gameplay,
     npcs,
     bremen2026,
-    golf,
-    getTelemetry: () => ({
-      backend: engine.backendLabel,
-      rapierReady: physics.rapierReady,
-      dgmLoaded: Boolean(terrain.dgmGrid),
-      characterLoaded: character.isLoaded(),
-      characterVisible: character.root.visible,
-      sleepingHorseLoaded: sleepingHorse.isLoaded(),
-      selectedMenuItem: menuButtons[selectedMenuIdx]?.id ?? null,
-      optionsOpen,
-      journalOpen,
-      dialogueOpen: gameplay.isDialogueOpen(),
-      parkedCarCount: bremen2026.parkedCarCount,
-      trafficCount: bremen2026.trafficCount,
-      npcCount: npcs.npcCount,
-      journal: {
-        landmarks: gameplay.getJournalSnapshot().discoveredCount,
-        totalLandmarks: gameplay.getJournalSnapshot().totalLandmarks,
-        npcsMet: gameplay.getJournalSnapshot().metCount,
-        totalNpcs: gameplay.getJournalSnapshot().totalNpcs,
-        photos: gameplay.getJournalSnapshot().photos.length,
-      },
-      cameraMode: character.getCameraMode(),
-      flashlightOn: character.isFlashlightOn(),
-      activeGesture: character.getActiveGesture(),
-      grounded: physics.state.grounded,
-      appState,
-      view: currentView,
-      treeCount: nature.treeCount,
-      grassCount: nature.grassCount,
-      roadCount: roadsAndPlaces.roadCount,
-      pathCount: roadsAndPlaces.pathCount,
-      cameraPosition: camera.position.toArray().map((n) => Math.round(n * 10) / 10),
-      playerPosition: physics.state.worldPos.toArray().map((n) => Math.round(n * 10) / 10),
-    }),
+    get golf() {
+      return golf;
+    },
+    get splats() {
+      return splats;
+    },
+    getTelemetry: () => {
+      const jSnap = gameplay.getJournalSnapshot();
+      const projConsole = projection.getConsoleState();
+      const bikeState = bicycle.getState();
+      return {
+        backend: engine.backendLabel,
+        rapierReady: physics.rapierReady,
+        dgmLoaded: Boolean(terrain.dgmGrid),
+        characterLoaded: character.isLoaded(),
+        characterVisible: character.root.visible,
+        sleepingHorseLoaded: sleepingHorse.isLoaded(),
+        selectedMenuItem: menuButtons[selectedMenuIdx]?.id ?? null,
+        optionsOpen,
+        journalOpen,
+        projectorDeskOpen,
+        placardOpen: Boolean(activePlacard),
+        dialogueOpen: gameplay.isDialogueOpen(),
+        parkedCarCount: bremen2026.parkedCarCount,
+        trafficCount: bremen2026.trafficCount,
+        npcCount: npcs.npcCount,
+        journal: {
+          landmarks: jSnap.discoveredCount,
+          totalLandmarks: jSnap.totalLandmarks,
+          npcsMet: jSnap.metCount,
+          totalNpcs: jSnap.totalNpcs,
+          photos: jSnap.photos.length,
+        },
+        quest: jSnap.quest,
+        projector: {
+          ...projConsole,
+          panelOpen: projectorDeskOpen,
+          visibility: Math.round(projection.visibility * 1000) / 1000,
+          gridVisible: Boolean(dom.gridToggle?.checked),
+        },
+        bicycle: {
+          ...bikeState,
+          speedKmh: Math.round(Math.abs(physics.state.bikeSpeed || 0) * 3.6 * 10) / 10,
+          bellCount,
+        },
+        locomotionMode: physics.getLocomotionMode(),
+        qualityTier: engine.tier,
+        performance: getPerformanceStats(),
+        loadMs,
+        lazyModules: {
+          golf: Boolean(golf),
+          splats: Boolean(splats),
+          rapier: physics.rapierReady,
+          hydrated: {
+            character: character.isLoaded(),
+            bremen2026: bremen2026.isHydrated(),
+            npcs: npcs.isHydrated(),
+            bicycle: bikeState.assetsReady,
+          },
+        },
+        lod: {
+          npcs: npcs.getLodStats(),
+          vehicles: bremen2026.getLodStats(),
+        },
+        touchControls: touchControls.getState(),
+        audio: {
+          enabled: soundscape.enabled,
+          volumes: soundscape.getVolumes(),
+        },
+        cameraMode: character.getCameraMode(),
+        flashlightOn: character.isFlashlightOn(),
+        activeGesture: character.getActiveGesture(),
+        grounded: physics.state.grounded,
+        appState,
+        view: currentView,
+        treeCount: nature.treeCount,
+        grassCount: nature.grassCount,
+        roadCount: roadsAndPlaces.roadCount,
+        pathCount: roadsAndPlaces.pathCount,
+        cameraPosition: camera.position.toArray().map((n) => Math.round(n * 10) / 10),
+        playerPosition: physics.state.worldPos.toArray().map((n) => Math.round(n * 10) / 10),
+      };
+    },
   };
 
   // -------------------------------------------------------------------------
@@ -1119,21 +1892,53 @@ async function bootstrap() {
   let lastFrame = performance.now();
   const titleCamPos = new THREE.Vector3();
   const titleCamTgt = new THREE.Vector3();
+  const golfFwdTmp = new THREE.Vector3();
+  const dummyCamObj = {
+    position: new THREE.Vector3(),
+    rotation: new THREE.Euler(),
+    fov: 49,
+    updateProjectionMatrix() {},
+  };
+  let lastPromptKey = '';
+
+  function setDoorPrompt(ctx) {
+    const show = Boolean(ctx) && ctx.type !== 'dialogue' && !projectorDeskOpen && !activePlacard && !journalOpen;
+    document.body.classList.toggle('has-door-prompt', show);
+    if (!dom.doorPrompt) return;
+    dom.doorPrompt.classList.toggle('active', show);
+    if (!show) {
+      lastPromptKey = '';
+      return;
+    }
+    const key = ctx.key || 'E';
+    const label = ctx.label || '';
+    const sig = `${key}|${label}`;
+    if (sig !== lastPromptKey) {
+      lastPromptKey = sig;
+      dom.doorPrompt.innerHTML = `<kbd>${escapeHtml(key)}</kbd><span>${escapeHtml(label)}</span>`;
+    }
+  }
 
   function animate(now) {
-    const rawDelta = Math.min(0.25, (now - lastFrame) / 1000);
+    const rawMs = Math.max(0.1, now - lastFrame);
+    const rawDelta = Math.min(0.25, rawMs / 1000);
     const delta = Math.min(0.08, Math.max(0.001, rawDelta));
     lastFrame = now;
     const nowSec = now * 0.001;
+
+    frameTimesMs[frameCursor] = rawMs;
+    frameCursor = (frameCursor + 1) % FRAME_WINDOW;
+    if (frameSamples < FRAME_WINDOW) frameSamples++;
 
     let playerPos = null;
     let surfaceType = 'turf';
     let mapX = physics.state.worldPos.x;
     let mapZ = physics.state.worldPos.z;
     let mapYaw = physics.state.viewYaw;
+    let physicsStep = null;
+    let activeInteractCtx = null;
 
     if (appState === 'title' || appState === 'exited') {
-      // Quiet, near-stationary 16mm painterly framing of the calm sleeping black horse in wind-blown grass
       const driftX = reduceMotion ? 0 : Math.sin(nowSec * 0.14) * 0.07;
       const driftY = reduceMotion ? 0 : Math.sin(nowSec * 0.22) * 0.025;
       const driftZ = reduceMotion ? 0 : Math.cos(nowSec * 0.11) * 0.04;
@@ -1159,16 +1964,37 @@ async function bootstrap() {
         if (doneCb) doneCb();
       }
     } else if (appState === 'paused') {
-      // Freeze movement while keeping wind & character gentle idle breathing alive
       character.update(delta, null, physics.state, camera, false, weatherState);
       playerPos = physics.state.worldPos;
     } else if (currentView === 'pov') {
-      // Step Rapier physics; in 3rd-person pass dummy camera so character.js drives smooth chase camera!
       const isThird = character.getCameraMode() === 'third';
-      const dummyCam = isThird ? { position: new THREE.Vector3(), rotation: new THREE.Euler(), fov: 49, updateProjectionMatrix() {} } : camera;
-      const pov = physics.step(delta, movementKeys, dummyCam, weatherState, reduceMotion, (surface, runMix) => {
-        soundscape.triggerFootstep(surface, runMix);
-      });
+      const stepCam = isThird ? dummyCamObj : camera;
+      const touchMove = touchControls.getMoveInput();
+      const analogMove =
+        touchMove.active && !activePlacard && !projectorDeskOpen && !journalOpen
+          ? { forward: touchMove.forward, strafe: touchMove.right, sprint: touchMove.sprint }
+          : null;
+
+      const pov = physics.step(
+        delta,
+        movementKeys,
+        stepCam,
+        weatherState,
+        reduceMotion,
+        (surface, runMix) => {
+          soundscape.triggerFootstep(surface, runMix);
+        },
+        analogMove
+      );
+      physicsStep = pov;
+
+      if (bicycle.isRiding()) {
+        character.setRidingBike(true, pov);
+        if (dom.bikeSpeedVal) {
+          dom.bikeSpeedVal.textContent = (Math.abs(pov.bikeSpeed || 0) * 3.6).toFixed(1);
+        }
+      }
+
       character.update(delta, pov, physics.state, camera, false, weatherState);
       maybeShowNightHint();
       playerPos = pov.worldPos;
@@ -1181,61 +2007,107 @@ async function bootstrap() {
         projection.injectMotion(THREE.MathUtils.lerp(0.35, 1, Math.min(1, pov.speed / 6.4)));
       }
       const nearDoor = physics.nearestRearDoor();
-      const ctx = gameplay.getInteractionContext(pov.worldPos, nearDoor);
-      dom.doorPrompt?.classList.toggle('active', Boolean(ctx) && ctx.type !== 'dialogue');
-      if (ctx && ctx.type !== 'dialogue' && dom.doorPrompt) {
-        dom.doorPrompt.textContent = ctx.label;
-      }
+      activeInteractCtx = gameplay.getInteractionContext(pov.worldPos, nearDoor, {
+        placardOpen: Boolean(activePlacard),
+        ridingBike: bicycle.isRiding(),
+        playerFootY: pov.worldPos.y - 0.90,
+      });
+      setDoorPrompt(activeInteractCtx);
     } else if (currentView === 'golf') {
-      golf.update(delta, nowSec, weatherState, camera, movementKeys);
-      const snap = golf.getSnapshot();
-      const cursorPct = THREE.MathUtils.clamp(17.5 + snap.swingCursor * 76, 2, 98);
-      if (dom.golfSwingCursor) dom.golfSwingCursor.style.left = `${cursorPct}%`;
-      const fillAmt =
-        snap.phase === 'power'
-          ? snap.swingCursor
-          : snap.phase === 'accuracy' || snap.phase === 'swingAnim'
-            ? snap.lockedPower
-            : 0;
-      if (dom.golfPowerFill) dom.golfPowerFill.style.width = `${Math.max(0, Math.min(82, fillAmt * 76))}%`;
-      if (snap.phase === 'flight' || snap.phase === 'swingAnim') {
-        dom.golfCarry.textContent = snap.telemetry.carryM > 0 ? `${snap.telemetry.carryM} m` : '—';
-        dom.golfTotal.textContent = `${snap.telemetry.totalM} m`;
-        dom.golfApex.textContent = `${snap.telemetry.apexM.toFixed(1)} m`;
-        dom.golfBallSpeed.textContent = `${snap.telemetry.ballSpeedKmh} km/h`;
-        dom.golfSpin.textContent = `${snap.telemetry.spinRpm}`;
-        dom.golfDistPin.textContent =
-          snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
+      if (golf) {
+        golf.update(delta, nowSec, weatherState, camera, movementKeys);
+        const snap = golf.getSnapshot();
+        const cursorPct = THREE.MathUtils.clamp(17.5 + snap.swingCursor * 76, 2, 98);
+        if (dom.golfSwingCursor) dom.golfSwingCursor.style.left = `${cursorPct}%`;
+        const fillAmt =
+          snap.phase === 'power'
+            ? snap.swingCursor
+            : snap.phase === 'accuracy' || snap.phase === 'swingAnim'
+              ? snap.lockedPower
+              : 0;
+        if (dom.golfPowerFill) dom.golfPowerFill.style.width = `${Math.max(0, Math.min(82, fillAmt * 76))}%`;
+        if (snap.phase === 'flight' || snap.phase === 'swingAnim') {
+          dom.golfCarry.textContent = snap.telemetry.carryM > 0 ? `${snap.telemetry.carryM} m` : '—';
+          dom.golfTotal.textContent = `${snap.telemetry.totalM} m`;
+          dom.golfApex.textContent = `${snap.telemetry.apexM.toFixed(1)} m`;
+          dom.golfBallSpeed.textContent = `${snap.telemetry.ballSpeedKmh} km/h`;
+          dom.golfSpin.textContent = `${snap.telemetry.spinRpm}`;
+          dom.golfDistPin.textContent =
+            snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
+        }
+        const ball = golf.getBallPhysicsState();
+        mapX = ball?.pos?.x ?? camera.position.x;
+        mapZ = ball?.pos?.z ?? camera.position.z;
+      } else {
+        mapX = camera.position.x;
+        mapZ = camera.position.z;
       }
-      const ball = golf.getBallPhysicsState();
-      mapX = ball?.pos?.x ?? camera.position.x;
-      mapZ = ball?.pos?.z ?? camera.position.z;
-      const fwd = new THREE.Vector3();
-      camera.getWorldDirection(fwd);
-      mapYaw = Math.atan2(-fwd.x, -fwd.z);
+      camera.getWorldDirection(golfFwdTmp);
+      mapYaw = Math.atan2(-golfFwdTmp.x, -golfFwdTmp.z);
     } else {
-      golf.update(delta, nowSec, weatherState, camera, null);
+      golf?.update(delta, nowSec, weatherState, camera, null);
       if (controls.enabled) controls.update();
       character.update(delta, null, physics.state, camera, false, weatherState);
       mapX = controls.target.x;
       mapZ = controls.target.z;
-      const fwd = new THREE.Vector3();
-      camera.getWorldDirection(fwd);
-      mapYaw = Math.atan2(-fwd.x, -fwd.z);
+      camera.getWorldDirection(golfFwdTmp);
+      mapYaw = Math.atan2(-golfFwdTmp.x, -golfFwdTmp.z);
+    }
+
+    const distToTower = Math.hypot(
+      physics.state.worldPos.x - TOWER_POSITION.x,
+      physics.state.worldPos.z - TOWER_POSITION.z
+    );
+    const isInsideTower =
+      appState === 'playing' &&
+      (currentView === 'projector' || surfaceType === 'concrete_interior' || distToTower < 7);
+
+    // Show/hide Projector Desk floating pill when in projector view or near/inside tower
+    const showDeckBtn =
+      appState === 'playing' &&
+      (currentView === 'projector' || isInsideTower || projectorDeskOpen) &&
+      currentView !== 'golf';
+    if (dom.projectorDeckBtn) {
+      dom.projectorDeckBtn.hidden = !showDeckBtn;
+      dom.projectorDeckBtn.classList.toggle('active', showDeckBtn);
     }
 
     architecture.updateDoors(delta);
     sleepingHorse.update(nowSec, weatherState);
-    bremen2026.update(delta, weatherState);
-    npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState);
+    bremen2026.update(delta, weatherState, camera.position);
+    npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState, camera.position);
+    bicycle.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, physicsStep, weatherState);
     gameplay.update(nowSec, appState === 'playing' ? physics.state.worldPos : null);
     atmosphere.update(delta, weatherState);
-    nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf.getBallPhysicsState());
-    soundscape.update(nowSec, weatherState, surfaceType);
-    projection.update(delta, now);
+    nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf ? golf.getBallPhysicsState() : null);
+
+    const projRes = projection.update(delta, now, isInsideTower);
+
+    const spatialCtx = {
+      camera,
+      bremen2026Snap: bremen2026.getAudioSnapshot(camera.position),
+      npcSnap: npcs.getAudioSnapshot(camera.position),
+      natureSnap: nature.getAudioSnapshot(camera.position),
+      projectionState: projRes,
+      playerBikeSpeed: bicycle.isRiding() ? Math.abs(physicsStep?.bikeSpeed || 0) : 0,
+    };
+    soundscape.update(nowSec, weatherState, surfaceType, spatialCtx);
+
+    touchControls.setContext({
+      appState,
+      view: currentView,
+      overlayOpen: Boolean(
+        optionsOpen || journalOpen || projectorDeskOpen || activePlacard || gameplay.isDialogueOpen()
+      ),
+      interactContext: activeInteractCtx,
+      bikeActive: bicycle.isRiding(),
+      flashlightOn: character.isFlashlightOn(),
+    });
 
     if (appState === 'playing') {
-      minimap.update(mapX, mapZ, mapYaw, gameplay.getMapMarkers());
+      minimap.update(mapX, mapZ, mapYaw, gameplay.getMapMarkers(), {
+        playerMode: bicycle.isRiding() ? 'bike' : 'foot',
+      });
     }
 
     engine.render();

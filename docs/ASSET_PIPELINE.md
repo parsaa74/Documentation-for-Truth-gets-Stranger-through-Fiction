@@ -50,12 +50,22 @@ BEANIE_VERIFY_DIR=/tmp/visitor_beanie_verify \
 
 All modern Bremen vehicles, mobility props, companion dog, and rigged NPCs are exported as **Draco-compressed (level 6) + WebP (max 512px) GLBs**, decoded offline via the local WASM Draco decoder vendored at `vendor/draco/` and loaded through the shared cache in `src/world/gltfAssets.js`.
 
-### 3a. BlenderKit Vehicles, EV Charger, Bikes & Dog (`assets/models/bremen2026/*.glb`)
+### 3a. BlenderKit Vehicles, EV Charger, Bikes, Street Furniture & Dog (`assets/models/bremen2026/*.glb`)
 - **Fetch script**: `scripts/fetch_bremen_3d_assets.py` — Downloads free CC0 / Royalty-Free `.glb` models from BlenderKit's public search API into `/tmp/bremen_bk_raw/` with full attribution metadata (`manifest.json`).
-- **Optimize & normalize script**: `scripts/optimize_bremen_3d_assets.py` — Removes studio backdrop/helper meshes (including the dog's custom rig `Icosphere`), normalizes orientation so **Blender `-Y` == Three.js `+Z` forward**, scales to exact real-world metric dimensions, grounds flush at `Z = 0`, downscales embedded textures to `<= 512px`, applies gentle high-poly caps (`140k` vehicles, `90k` bikes, `60k` props, `55k` animals), exports Draco+WebP GLBs (`14.77 MB` across 11 models), and renders 3/4 EEVEE verification thumbnails with a forward arrow indicator.
+- **Optimize & normalize script**: `scripts/optimize_bremen_3d_assets.py` — Removes studio backdrop/helper meshes (including the dog's custom rig `Icosphere`), normalizes orientation so **Blender `-Y` == Three.js `+Z` forward**, scales to exact real-world metric dimensions, grounds flush at `Z = 0`, downscales embedded textures to `<= 512px`, applies gentle high-poly caps (`140k` vehicles, `90k` bikes, `60k` props, `55k` animals), exports Draco+WebP GLBs (including `park_bench.glb` at `0.27 MB` and `trash_bin.glb` at `0.14 MB`), and renders 3/4 EEVEE verification thumbnails with a forward arrow indicator.
 - Supports single-asset re-runs via `ONLY_KEYS=dog_shepherd ASSET_VERIFY_DIR=... blender --background --python scripts/optimize_bremen_3d_assets.py`.
 
-### 3b. Photorealistic Rigged 2026 Bremen NPCs (`assets/models/npcs/npc_*.glb`)
+### 3b. First-Party Bremen Hero Props & Optimized Oval Horse (`scripts/build_bremen_hero_props.py`)
+- **Generator & optimizer script**: `scripts/build_bremen_hero_props.py` — Builds and exports Draco+WebP hero props and the optimized oval horse:
+  - `assets/models/bremen2026/bus_bsag.glb` (`0.50 MB`) — BSAG eCitaro G Line 25 articulated bus with named `BusWheel_*` groups for wheel rotation.
+  - `assets/models/bremen2026/dhl_packstation.glb` (`0.22 MB`) — DHL Packstation 142 locker terminal.
+  - `assets/models/oval-horse.glb` (`0.68 MB`) — Draco+WebP optimized oval horse (94% smaller than `Untitled.glb`).
+- **Reproducible command**:
+  ```bash
+  blender --background --python scripts/build_bremen_hero_props.py
+  ```
+
+### 3c. Photorealistic Rigged 2026 Bremen NPCs (`assets/models/npcs/npc_*.glb`)
 - **Generator script**: `scripts/generate_bremen_npcs.py` — Derives 5 distinct rigged & animated Bremen locals (`npc_maren.glb`, `npc_hannes.glb`, `npc_lina.glb`, `npc_tarek.glb`, `npc_svenja.glb`, `4.28 MB` total) directly from `assets/models/character/visitor.blend`.
 - Preserves MakeHuman/MPFB2 PBR face/skin/eye/cloth textures and 4 skeletal NLA animation clips (`Idle`, `Walk`, `Run`, `LookAround`).
 - Splits `Visitor_Body.male_casualsuit05` by polygon vertical coordinate (`z <= 0.955`) into independent Jacket and Trousers material slots so wardrobe re-tinting and waterproof vs. matte PBR roughness have zero color bleed, replaces non-Werder scarves with a clean woven wool rib texture, and adds skinned bob hairstyles, commuter cycling helmet, golf cap, and roll-top backpacks.

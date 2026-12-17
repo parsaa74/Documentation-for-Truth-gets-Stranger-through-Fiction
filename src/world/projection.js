@@ -2,15 +2,18 @@ import * as THREE from 'three/webgpu';
 import {
   Fn,
   positionWorld,
+  positionLocal,
   normalWorld,
   cameraPosition,
   uv,
+  attribute,
   uniform,
   texture,
   mix,
   clamp,
   smoothstep,
   sin,
+  cos,
   dot,
   pow,
   abs,
@@ -27,7 +30,6 @@ import {
   select,
   time,
 } from 'three/tsl';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   FLOOR_SPECS,
   OVAL_SPEC,
@@ -35,9 +37,21 @@ import {
   TOWER_POSITION,
   TRACK_ROTATION,
   seededRandom,
+  towerLocalToWorld,
 } from '../config/site.js';
+import { loadCachedGltf } from './gltfAssets.js';
 
 const HORSE_VIDEO_URL = './assets/video/muybridge-race-horse.webm';
+const OVAL_HORSE_GLB_URL = './assets/models/oval-horse.glb';
+const DUST_MOTE_COUNT = 45;
+
+const DEFAULT_CONSOLE_STATE = {
+  mode: 'reactive',
+  floorsEnabled: [true, true, true],
+  speedScale: 1.0,
+  desyncAmount: 0.65,
+  scrubPhase: 0.0,
+};
 
 function createFrustumGeometry(width, height, length) {
   const nx = 0.025;
@@ -57,6 +71,16 @@ function createFrustumGeometry(width, height, length) {
       3
     )
   );
+  geom.setAttribute(
+    'uv',
+    new THREE.Float32BufferAttribute(
+      [
+        0, 0, 1, 0, 0, 0, 1, 0,
+        0, 1, 1, 1, 0, 1, 1, 1,
+      ],
+      2
+    )
+  );
   geom.setIndex([
     0, 1, 5, 0, 5, 4,
     1, 2, 6, 1, 6, 5,
@@ -72,22 +96,26 @@ function bakeHorsePose(source) {
   const vertex = new THREE.Vector3();
   source.updateMatrixWorld(true);
   source.traverse((obj) => {
-    if (!obj.isSkinnedMesh) return;
-    obj.skeleton.update();
+    if (!obj.isMesh) return;
+    const matName = obj.material?.name;
+    if (!matName) return;
     const baked = obj.geometry.clone();
-    const pos = baked.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      obj.getVertexPosition(i, vertex);
-      pos.setXYZ(i, vertex.x, vertex.y, vertex.z);
+    if (obj.isSkinnedMesh && obj.skeleton) {
+      obj.skeleton.update();
+      const pos = baked.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        obj.getVertexPosition(i, vertex);
+        pos.setXYZ(i, vertex.x, vertex.y, vertex.z);
+      }
+      pos.needsUpdate = true;
+      baked.deleteAttribute('skinIndex');
+      baked.deleteAttribute('skinWeight');
     }
-    pos.needsUpdate = true;
-    baked.deleteAttribute('skinIndex');
-    baked.deleteAttribute('skinWeight');
     baked.morphAttributes = {};
     baked.applyMatrix4(obj.matrixWorld);
     baked.computeVertexNormals();
     baked.computeBoundingBox();
-    geometries[obj.material.name] = baked;
+    geometries[matName] = baked;
   });
   return geometries;
 }
@@ -202,9 +230,119 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     return mesh;
   }
 
+  // Soft TSL volumetric projector beam with axial throw decay, Fresnel grazing-edge falloff & tungsten shutter flicker
+  function makeVolumetricBeamMaterial(phaseOffset) {
+    const uIntensity = uniform(0.0);
+    const uEnergy = uniform(0.0);
+    const mat = new THREE.MeshBasicNodeMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const evalBeam = Fn(() => {
+      const v = uv().y; // 0 at projector lens -> 1 at rear-projection film
+      const u = uv().x; // 0..1 across each frustum face
+
+      const lensStart = smoothstep(0.0, 0.06, v);
+      const throwDecay = pow(float(1.0).sub(v.mul(0.76)), 1.35);
+      const screenEnd = smoothstep(1.0, 0.94, v);
+      const axialFade = lensStart.mul(throwDecay).mul(screenEnd);
+
+      const viewDir = normalize(cameraPosition.sub(positionWorld));
+      const n = select(frontFacing, normalize(normalWorld), normalize(normalWorld).negate());
+      const facing = abs(dot(n, viewDir));
+      const fresnelSoft = pow(facing, 1.55);
+
+      const lateral = pow(max(sin(u.mul(Math.PI)), 0.0), 0.65);
+      const cornerSoft = mix(0.38, 1.0, lateral);
+
+      const haze = float(0.9).add(
+        sin(v.mul(14.0).sub(time.mul(0.65)).add(u.mul(6.283)).add(phaseOffset)).mul(0.1)
+      );
+
+      const gateA = sin(time.mul(38.0).add(phaseOffset * 1.7)).mul(0.5).add(0.5);
+      const gateB = sin(time.mul(19.7).add(phaseOffset * 3.1)).mul(0.5).add(0.5);
+      const flicker = float(1.0).sub(uEnergy.mul(0.24).mul(gateA.mul(0.62).add(gateB.mul(0.38))));
+      const activityLift = float(0.9).add(uEnergy.mul(0.22));
+
+      const tint = vec3(1.0, 0.92, 0.76).mul(mix(1.12, 0.88, v));
+      const col = tint.mul(flicker).mul(haze).mul(activityLift);
+      const alpha = clamp(axialFade.mul(fresnelSoft).mul(cornerSoft).mul(uIntensity), 0.0, 0.85);
+      return vec4(col, alpha);
+    });
+
+    const beamRes = evalBeam();
+    mat.colorNode = beamRes.rgb;
+    mat.opacityNode = beamRes.a;
+    return { mat, uIntensity, uEnergy };
+  }
+
+  // Floating warm-cream archival dust motes suspended inside each projector's frustum (TSL GPU drift & twinkle)
+  function createFrustumDustMotes(spec, projectorLocal, targetLocal, floorIndex) {
+    const positions = new Float32Array(DUST_MOTE_COUNT * 3);
+    const seeds = new Float32Array(DUST_MOTE_COUNT * 4);
+    for (let i = 0; i < DUST_MOTE_COUNT; i++) {
+      const s = floorIndex * 100 + i + 1;
+      const t = 0.08 + seededRandom(s, 11) * 0.88;
+      const halfW = THREE.MathUtils.lerp(0.05, spec.width * 0.44, t);
+      const halfH = THREE.MathUtils.lerp(0.03, spec.fullFrameHeight * 0.42, t);
+      positions[i * 3] = spec.x + (seededRandom(s, 12) * 2 - 1) * halfW;
+      positions[i * 3 + 1] = spec.y + (seededRandom(s, 13) * 2 - 1) * halfH;
+      positions[i * 3 + 2] = THREE.MathUtils.lerp(projectorLocal.z, targetLocal.z, t);
+
+      seeds[i * 4] = seededRandom(s, 14) * Math.PI * 2;
+      seeds[i * 4 + 1] = 0.35 + seededRandom(s, 15) * 0.65;
+      seeds[i * 4 + 2] = 1.1 + seededRandom(s, 16) * 2.2;
+      seeds[i * 4 + 3] = t;
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geom.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+    geom.computeBoundingSphere();
+
+    const uOpacity = uniform(0.0);
+    const uEnergy = uniform(0.0);
+    const mat = new THREE.PointsNodeMaterial({
+      size: 0.055,
+      sizeAttenuation: true,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const aSeed = attribute('aSeed', 'vec4');
+    const driftPhase = time.mul(aSeed.y).add(aSeed.x);
+    const drift = vec3(
+      sin(driftPhase.mul(0.85)).mul(0.065),
+      cos(driftPhase.mul(0.62)).mul(0.055).add(sin(driftPhase.mul(0.35)).mul(0.025)),
+      sin(driftPhase.mul(0.51).add(1.7)).mul(0.045)
+    );
+    mat.positionNode = positionLocal.add(drift);
+
+    const twinkle = float(0.42).add(
+      float(0.58).mul(sin(time.mul(aSeed.z).add(aSeed.x.mul(3.7))).mul(0.5).add(0.5))
+    );
+    const depthFade = mix(1.0, 0.48, aSeed.w);
+    const gatePulse = float(1.0).sub(uEnergy.mul(0.14).mul(sin(time.mul(34.0).add(aSeed.x)).mul(0.5).add(0.5)));
+
+    mat.colorNode = vec3(1.0, 0.94, 0.80).mul(gatePulse);
+    mat.opacityNode = clamp(twinkle.mul(depthFade).mul(uOpacity), 0.0, 0.92);
+
+    const points = new THREE.Points(geom, mat);
+    points.name = `Projector dust motes F${floorIndex + 1}`;
+    points.renderOrder = 2;
+    points.visible = false;
+    group.add(points);
+    return { points, uOpacity, uEnergy };
+  }
+
   // Three independent floor projection players + physical Acer H6517ST rigs
   const steelMat = new THREE.MeshStandardNodeMaterial({ color: 0x323a38, metalness: 0.56, roughness: 0.36 });
   const lensMat = new THREE.MeshBasicNodeMaterial({ color: 0xdbe9ff });
+  const projectorWorldPositions = [];
 
   const projectionFloors = FLOOR_SPECS.map((spec, floorIndex) => {
     const canvas = document.createElement('canvas');
@@ -229,23 +367,30 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     spillLight.position.set(spec.x, spec.y, -2.75);
     group.add(spillLight);
 
-    // Physical projector chassis + throw frustum cone (visible in Inside / calibration grid view)
+    // Physical projector chassis + volumetric TSL throw frustum + suspended dust motes
     const targetLocal = new THREE.Vector3(spec.x, spec.y, -2.14);
     const projectorLocal = new THREE.Vector3(spec.x, spec.y, targetLocal.z + spec.throwDistance);
+    const worldPos = towerLocalToWorld(projectorLocal.x, projectorLocal.y, projectorLocal.z);
+    projectorWorldPositions.push(worldPos);
+
     const dir = targetLocal.clone().sub(projectorLocal);
-    const beamMat = new THREE.MeshBasicNodeMaterial({
-      color: 0xe6efff,
-      transparent: true,
-      opacity: 0.05,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const {
+      mat: beamMat,
+      uIntensity: uBeamIntensity,
+      uEnergy: uBeamEnergy,
+    } = makeVolumetricBeamMaterial(floorIndex * 2.13);
     const beam = new THREE.Mesh(createFrustumGeometry(spec.width, spec.fullFrameHeight, dir.length()), beamMat);
     beam.position.copy(projectorLocal).add(targetLocal).multiplyScalar(0.5);
     beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    beam.renderOrder = 2;
     beam.visible = false;
     group.add(beam);
+
+    const {
+      points: dustMotes,
+      uOpacity: uMoteOpacity,
+      uEnergy: uMoteEnergy,
+    } = createFrustumDustMotes(spec, projectorLocal, targetLocal, floorIndex);
 
     const chassis = new THREE.Group();
     chassis.name = PROJECTOR_PROFILE.model;
@@ -277,6 +422,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     return {
       ...spec,
       floor: floorIndex,
+      worldPos,
       canvas,
       ctx,
       texture: canvasTex,
@@ -287,11 +433,17 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       spillLight,
       beam,
       beamMat,
+      uBeamIntensity,
+      uBeamEnergy,
+      dustMotes,
+      uMoteOpacity,
+      uMoteEnergy,
       chassis,
       video,
       phase: floorIndex * 0.11,
       hasFrame: false,
       visibility: 0.9,
+      power: 1.0,
     };
   });
 
@@ -344,14 +496,16 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
   const horseShadowGeo = new THREE.PlaneGeometry(1.35, 2.55);
   horseShadowGeo.rotateX(-Math.PI / 2);
 
-  new GLTFLoader().load(
-    './assets/models/Untitled.glb',
-    (gltf) => {
+  loadCachedGltf(OVAL_HORSE_GLB_URL)
+    .then((gltf) => {
       const idleClip = gltf.animations.find((c) => /idle/i.test(c.name)) || gltf.animations[0];
       gltf.scene.traverse((obj) => {
-        if (obj.isMesh && obj.material?.name === 'M_Hair' && obj.material.map) {
-          horseHairMat.alphaMap = obj.material.map;
-          horseHairMat.needsUpdate = true;
+        if (obj.isMesh && obj.material?.name === 'M_Hair') {
+          const hairTex = obj.material.alphaMap || obj.material.map;
+          if (hairTex) {
+            horseHairMat.alphaMap = hairTex;
+            horseHairMat.needsUpdate = true;
+          }
         }
       });
 
@@ -435,12 +589,10 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
           phase: seededRandom(i, 83) * Math.PI * 2,
         });
       }
-    },
-    undefined,
-    (err) => console.warn('Horse GLB unavailable:', err)
-  );
+    })
+    .catch((err) => console.warn('Horse GLB unavailable:', err));
 
-  // Motion & temporal clock state
+  // Motion, temporal clock & interactive 3-floor Muybridge desk state
   let motionImpulse = 0;
   let motionLevel = 0;
   let lastMotionEvent = 0;
@@ -449,12 +601,142 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
   let showGrid = false;
   let currentView = 'audience';
   let projectionVisibility = 0.9;
+  let lastInsideTower = false;
+  let syncedCyclePhase = 0;
+  let syncNeedsAlign = true;
+
+  const consoleState = {
+    mode: DEFAULT_CONSOLE_STATE.mode,
+    floorsEnabled: [...DEFAULT_CONSOLE_STATE.floorsEnabled],
+    speedScale: DEFAULT_CONSOLE_STATE.speedScale,
+    desyncAmount: DEFAULT_CONSOLE_STATE.desyncAmount,
+    scrubPhase: DEFAULT_CONSOLE_STATE.scrubPhase,
+  };
+  const consoleListeners = new Set();
+
+  function getConsoleState() {
+    return {
+      mode: consoleState.mode,
+      floorsEnabled: [...consoleState.floorsEnabled],
+      speedScale: consoleState.speedScale,
+      desyncAmount: consoleState.desyncAmount,
+      scrubPhase: consoleState.scrubPhase,
+    };
+  }
+
+  function emitConsoleChange() {
+    const snapshot = getConsoleState();
+    consoleListeners.forEach((cb) => cb(snapshot));
+  }
+
+  function onConsoleChange(cb) {
+    if (typeof cb !== 'function') return () => {};
+    consoleListeners.add(cb);
+    return () => consoleListeners.delete(cb);
+  }
+
+  function setConsoleState(patch = {}) {
+    if (!patch || typeof patch !== 'object') return getConsoleState();
+    let changed = false;
+
+    if (
+      (patch.mode === 'reactive' || patch.mode === 'synced' || patch.mode === 'freeze') &&
+      patch.mode !== consoleState.mode
+    ) {
+      consoleState.mode = patch.mode;
+      if (patch.mode === 'synced') syncNeedsAlign = true;
+      changed = true;
+    }
+
+    if (Array.isArray(patch.floorsEnabled)) {
+      for (let i = 0; i < 3; i++) {
+        if (i < patch.floorsEnabled.length) {
+          const next = Boolean(patch.floorsEnabled[i]);
+          if (next !== consoleState.floorsEnabled[i]) {
+            consoleState.floorsEnabled[i] = next;
+            if (next) syncNeedsAlign = true;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (typeof patch.speedScale === 'number' && Number.isFinite(patch.speedScale)) {
+      const next = THREE.MathUtils.clamp(patch.speedScale, 0.25, 2.5);
+      if (Math.abs(next - consoleState.speedScale) > 1e-4) {
+        consoleState.speedScale = next;
+        changed = true;
+      }
+    }
+
+    if (typeof patch.desyncAmount === 'number' && Number.isFinite(patch.desyncAmount)) {
+      const next = THREE.MathUtils.clamp(patch.desyncAmount, 0, 1);
+      if (Math.abs(next - consoleState.desyncAmount) > 1e-4) {
+        consoleState.desyncAmount = next;
+        syncNeedsAlign = true;
+        changed = true;
+      }
+    }
+
+    if (typeof patch.scrubPhase === 'number' && Number.isFinite(patch.scrubPhase)) {
+      const next = THREE.MathUtils.clamp(patch.scrubPhase, 0, 1);
+      if (Math.abs(next - consoleState.scrubPhase) > 1e-4) {
+        consoleState.scrubPhase = next;
+        syncNeedsAlign = true;
+        changed = true;
+      }
+    }
+
+    if (changed) emitConsoleChange();
+    return getConsoleState();
+  }
+
+  function toggleFloor(idx) {
+    if (idx < 0 || idx >= 3) return false;
+    consoleState.floorsEnabled[idx] = !consoleState.floorsEnabled[idx];
+    if (consoleState.floorsEnabled[idx]) syncNeedsAlign = true;
+    emitConsoleChange();
+    return consoleState.floorsEnabled[idx];
+  }
+
+  function resetConsole() {
+    consoleState.mode = DEFAULT_CONSOLE_STATE.mode;
+    consoleState.floorsEnabled = [...DEFAULT_CONSOLE_STATE.floorsEnabled];
+    consoleState.speedScale = DEFAULT_CONSOLE_STATE.speedScale;
+    consoleState.desyncAmount = DEFAULT_CONSOLE_STATE.desyncAmount;
+    consoleState.scrubPhase = DEFAULT_CONSOLE_STATE.scrubPhase;
+    syncNeedsAlign = true;
+    emitConsoleChange();
+    return getConsoleState();
+  }
 
   function injectMotion(amount = 1) {
     motionImpulse = Math.min(1.4, Math.max(motionImpulse, amount));
     lastMotionEvent = performance.now();
   }
   window.trackMotion = injectMotion;
+
+  function applyFloorOpticalState(isInsideTower = lastInsideTower, beamEnergy = 0) {
+    const showConeView = currentView === 'projector' || showGrid || isInsideTower;
+    const insideBoost = isInsideTower ? 1.85 : 1.0;
+
+    projectionFloors.forEach((f, idx) => {
+      const enabled = consoleState.floorsEnabled[idx];
+      const effectiveVis = f.visibility * f.power;
+
+      f.filmOpacity.value = 0.96 * effectiveVis;
+      f.filmSurface.visible = effectiveVis > 0.005;
+      f.spillLight.intensity = effectiveVis * THREE.MathUtils.clamp(f.screenLuminance * 0.055, 0.35, 2.2);
+
+      const showBeam = showConeView && f.visibility > 0.008 && (enabled || f.power > 0.008);
+      f.beam.visible = showBeam;
+      f.dustMotes.visible = showBeam;
+      f.uBeamIntensity.value = showBeam ? effectiveVis * 0.24 * insideBoost : 0;
+      f.uBeamEnergy.value = beamEnergy;
+      f.uMoteOpacity.value = showBeam ? effectiveVis * (isInsideTower ? 0.82 : 0.48) : 0;
+      f.uMoteEnergy.value = beamEnergy;
+    });
+  }
 
   function updateFromWeather(state) {
     uDaylight.value = state.daylight;
@@ -478,62 +760,125 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       const contrast = f.screenLuminance / (f.screenLuminance + ambientLum);
       const nightOut = 0.58 + 0.42 * (1 - Math.exp(-f.screenLuminance / 24));
       f.visibility = Math.pow(contrast, 0.86) * nightOut;
-      f.filmOpacity.value = 0.96 * f.visibility;
-      f.filmSurface.visible = f.visibility > 0.005;
-      f.spillLight.intensity = f.visibility * THREE.MathUtils.clamp(f.screenLuminance * 0.055, 0.35, 2.2);
-      f.beam.visible = (currentView === 'projector' || showGrid) && f.visibility > 0.005;
-      f.beamMat.opacity = 0.05 * f.visibility;
       visSum += f.visibility;
     });
     projectionVisibility = visSum / projectionFloors.length;
+    applyFloorOpticalState(lastInsideTower, motionLevel);
   }
 
   function setViewMode(name) {
     currentView = name;
-    projectionFloors.forEach((f) => {
-      f.beam.visible = (name === 'projector' || showGrid) && f.visibility > 0.005;
-    });
+    applyFloorOpticalState(lastInsideTower, motionLevel);
   }
 
   function setCalibrationGrid(enabled) {
     showGrid = Boolean(enabled);
-    projectionFloors.forEach((f) => {
-      f.beam.visible = (currentView === 'projector' || showGrid) && f.visibility > 0.005;
-    });
+    applyFloorOpticalState(lastInsideTower, motionLevel);
   }
 
-  function update(delta, nowMs) {
+  function update(delta, nowMs, isInsideTower = false) {
+    lastInsideTower = Boolean(isInsideTower);
     elapsed = (elapsed + delta) % 54;
+
+    // Smooth per-floor power dimmer when individual floors are toggled on/off
+    const powerStep = Math.min(1, delta * 7.5);
+    projectionFloors.forEach((f, idx) => {
+      const targetPower = consoleState.floorsEnabled[idx] ? 1 : 0;
+      f.power += (targetPower - f.power) * powerStep;
+      if (Math.abs(targetPower - f.power) < 0.002) f.power = targetPower;
+    });
 
     // Decay & smooth track activity impulse
     motionImpulse *= Math.exp(-delta * 1.55);
     motionLevel += (motionImpulse - motionLevel) * Math.min(1, delta * 9);
-    const energy = THREE.MathUtils.clamp(motionLevel, 0, 1);
+    const motionEnergy = THREE.MathUtils.clamp(motionLevel, 0, 1);
 
-    const baseRate = 0.08 + energy * 0.92;
-    const rates = [baseRate + energy * 1.7, Math.max(0.08, baseRate - energy * 0.7), baseRate + energy * 2.6];
-    projectionFloors.forEach((f, idx) => {
-      if (energy < 0.025) {
-        if (!f.video.paused) f.video.pause();
-        return;
-      }
-      f.video.playbackRate = rates[idx];
-      if (f.video.paused) f.video.play().catch(() => {});
-    });
+    const { mode, speedScale, desyncAmount, scrubPhase } = consoleState;
+    let energy = motionEnergy;
+    let active = nowMs - lastMotionEvent < 950;
+    let jumped = false;
 
-    if (energy > 0.16 && nowMs - lastTemporalJump > Math.max(120, 480 - energy * 340)) {
-      lastTemporalJump = nowMs;
+    if (mode === 'reactive') {
+      const baseRate = (0.08 + motionEnergy * 0.92) * speedScale;
+      const dScale = desyncAmount / 0.65;
+      const rateOffsets = [
+        motionEnergy * 1.7 * dScale,
+        -motionEnergy * 0.7 * dScale,
+        motionEnergy * 2.6 * dScale,
+      ];
+
       projectionFloors.forEach((f, idx) => {
-        if (!f.video.duration || f.video.readyState < 2) return;
-        const dir = idx === 1 ? -1 : 1;
-        const jump = dir * energy * (0.12 + Math.random() * 0.72) * (idx + 1);
-        f.video.currentTime = (f.video.currentTime + f.video.duration + jump) % f.video.duration;
-        f.phase += jump;
+        if (motionEnergy < 0.025 || !consoleState.floorsEnabled[idx]) {
+          if (!f.video.paused) f.video.pause();
+          return;
+        }
+        f.video.playbackRate = THREE.MathUtils.clamp(baseRate + rateOffsets[idx] * speedScale, 0.08, 4.5);
+        if (f.video.paused) f.video.play().catch(() => {});
+      });
+
+      const jumpInterval = Math.max(120, (480 - motionEnergy * 340) / Math.max(0.4, speedScale));
+      if (motionEnergy > 0.16 && desyncAmount > 0.02 && nowMs - lastTemporalJump > jumpInterval) {
+        lastTemporalJump = nowMs;
+        jumped = true;
+        projectionFloors.forEach((f, idx) => {
+          if (!consoleState.floorsEnabled[idx] || !f.video.duration || f.video.readyState < 2) return;
+          const dir = idx === 1 ? -1 : 1;
+          const jump = dir * motionEnergy * (0.12 + Math.random() * 0.72) * (idx + 1) * dScale;
+          f.video.currentTime = (f.video.currentTime + f.video.duration + jump) % f.video.duration;
+          f.phase += jump;
+        });
+      }
+    } else if (mode === 'synced') {
+      const refDur = projectionFloors.find((f) => f.video.duration > 0)?.video.duration || 1.6;
+      syncedCyclePhase = (syncedCyclePhase + (delta * speedScale) / refDur) % 1;
+      energy = Math.max(motionEnergy, THREE.MathUtils.clamp(0.32 * speedScale, 0.2, 0.65));
+      active = consoleState.floorsEnabled.some(Boolean);
+
+      let allReadyAligned = true;
+      projectionFloors.forEach((f, idx) => {
+        const floorOffset = idx * 0.14 * desyncAmount;
+        f.phase = (scrubPhase + floorOffset) % 1;
+        if (!consoleState.floorsEnabled[idx]) {
+          if (!f.video.paused) f.video.pause();
+          return;
+        }
+        f.video.playbackRate = THREE.MathUtils.clamp(speedScale, 0.25, 2.5);
+        if (f.video.readyState >= 2 && f.video.duration > 0) {
+          if (syncNeedsAlign) {
+            const normPhase = (((syncedCyclePhase + scrubPhase + floorOffset) % 1) + 1) % 1;
+            f.video.currentTime = normPhase * Math.max(0.001, f.video.duration - 0.002);
+          }
+          if (f.video.paused) f.video.play().catch(() => {});
+        } else {
+          allReadyAligned = false;
+        }
+      });
+      if (syncNeedsAlign && allReadyAligned) syncNeedsAlign = false;
+    } else {
+      // 'freeze' mode: hold Muybridge plate cleanly at scrubPhase + floor desync spacing
+      energy = 0;
+      active = false;
+      projectionFloors.forEach((f, idx) => {
+        if (!f.video.paused) f.video.pause();
+        const floorOffset = idx * 0.14 * desyncAmount;
+        const normPhase = (((scrubPhase + floorOffset) % 1) + 1) % 1;
+        f.phase = normPhase;
+        if (f.video.readyState >= 2 && f.video.duration > 0) {
+          const targetTime = normPhase * Math.max(0.001, f.video.duration - 0.002);
+          if (Math.abs(f.video.currentTime - targetTime) > 0.008) {
+            f.video.currentTime = targetTime;
+          }
+        }
       });
     }
 
+    // Update film, spill light, volumetric beams & dust motes each frame
+    applyFloorOpticalState(lastInsideTower, energy);
+
     // Draw 3-floor fractured Muybridge frames onto canvases
+    const sliceGain = mode === 'reactive' ? desyncAmount / 0.65 : mode === 'synced' ? desyncAmount * 0.65 : 0;
     projectionFloors.forEach((f, floorIdx) => {
+      if (f.power <= 0.004 && !consoleState.floorsEnabled[floorIdx]) return;
       const { canvas, ctx, texture: tex, video } = f;
       const w = canvas.width;
       const h = canvas.height;
@@ -541,7 +886,14 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
       ctx.filter = 'none';
-      const fade = !ready && f.hasFrame ? 0.025 : energy > 0.04 ? 0.36 + (1 - energy) * 0.34 : 1;
+      const fade =
+        mode === 'freeze'
+          ? 1
+          : !ready && f.hasFrame
+            ? 0.025
+            : energy > 0.04
+              ? 0.36 + (1 - energy) * 0.34
+              : 1;
       ctx.fillStyle = fade === 1 ? '#010403' : `rgba(1,4,3,${fade})`;
       ctx.fillRect(0, 0, w, h);
 
@@ -555,16 +907,16 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
         ctx.restore();
 
         const slices = 9 + Math.floor(energy * 18);
-        for (let i = 0; i < slices && energy > 0.035; i++) {
+        for (let i = 0; i < slices && energy > 0.035 && sliceGain > 0.01; i++) {
           const sy = Math.floor((i * video.videoHeight) / slices);
           const sh = Math.ceil(video.videoHeight / slices);
           const dy = Math.floor((i * h) / slices);
           const dh = Math.ceil(h / slices) + 1;
           const wave = Math.sin(elapsed * 8 + i * 2.31 + f.phase * 5);
-          const jump = wave * energy * (20 + floorIdx * 17) + (Math.random() - 0.5) * energy * 18;
+          const jump = (wave * energy * (20 + floorIdx * 17) + (Math.random() - 0.5) * energy * 18) * sliceGain;
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
-          ctx.globalAlpha = 0.14 + energy * 0.5;
+          ctx.globalAlpha = (0.14 + energy * 0.5) * Math.min(1.2, sliceGain);
           ctx.filter = `grayscale(1) invert(1) contrast(2.3) sepia(1) saturate(4.5) hue-rotate(${floorIdx * 92 + i * 3}deg)`;
           ctx.drawImage(video, 0, sy, video.videoWidth, sh, jump, dy, w, dh);
           ctx.restore();
@@ -587,7 +939,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       ctx.fillStyle = `rgba(235, 228, 204, ${0.32 + energy * 0.45})`;
       ctx.font = '13px Moderat, system-ui, sans-serif';
       const tc = ready ? video.currentTime.toFixed(2).padStart(5, '0') : '--.--';
-      ctx.fillText(`Floor 0${3 - floorIdx}  /  t ${tc}s  /  Δ ${f.phase.toFixed(2)}`, 20, 24);
+      ctx.fillText(`Floor 0${floorIdx + 1}  /  t ${tc}s  /  Δ ${f.phase.toFixed(2)}`, 20, 24);
 
       if (!showGrid) {
         ctx.save();
@@ -643,18 +995,27 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
 
     return {
       energy,
-      active: nowMs - lastMotionEvent < 950,
+      active,
       visibility: projectionVisibility,
+      jumped,
+      projectorWorldPositions,
     };
   }
 
   return {
     projectionFloors,
+    projectorWorldPositions,
     whiteHorses,
     injectMotion,
     updateFromWeather,
     setViewMode,
     setCalibrationGrid,
+    setGridVisible: setCalibrationGrid,
+    setConsoleState,
+    getConsoleState,
+    toggleFloor,
+    resetConsole,
+    onConsoleChange,
     update,
     get visibility() {
       return projectionVisibility;

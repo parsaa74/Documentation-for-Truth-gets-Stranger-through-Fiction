@@ -8,17 +8,20 @@ import {
   cloneStaticGltf,
   cloneSkinnedGltf,
 } from './gltfAssets.js';
+import { getNpcQuestDialogue } from '../game/questData.js';
 
 /**
  * Living 2026 Bremen NPCs, joggers, dog-walker with German Shepherd, and cyclists:
  *  - 5 Named interactive locals (Maren, Hannes, Lina, Dr. Tarek, Svenja) backed by
  *    photorealistic, rigged MakeHuman/MPFB2 Draco GLBs (`assets/models/npcs/npc_*.glb`)
- *    with real skeletal `Idle` / `Walk` / `Run` / `LookAround` animation blending and
- *    smooth player head-tracking.
+ *    with real skeletal `Idle` / `Walk` / `Run` / `LookAround` animation blending,
+ *    smooth player head-tracking, and quest-stage-aware dialogue.
  *  - Ambient Bremen joggers, park stroller, and dog-walker with a real textured
  *    German Shepherd (`assets/models/bremen2026/dog_shepherd.glb`).
  *  - 3 Bremen commuters riding real textured bicycles (`bike_city.glb`, `bike_ebike.glb`)
  *    along the surveyed Ludwig-Roselius-Allee red-brick cycleways.
+ *  - Supports deferred GLB hydration (`deferAssets` / `hydrateAssets()`) and distance LOD
+ *    tiers (`low` / `medium` / `high`).
  */
 
 const NPC_URLS = {
@@ -38,6 +41,14 @@ const BIKE_URLS = {
 const NATURAL_WALK_SPEED = 1.45;
 const NATURAL_RUN_SPEED = 4.65;
 
+const LOD_FULL_DIST = 45;
+const LOD_THROTTLE_DIST = 110;
+const CULL_DIST_BY_TIER = {
+  low: 160,
+  medium: 220,
+  high: 320,
+};
+
 const cosTw = Math.cos(TOWER_ROTATION);
 const sinTw = Math.sin(TOWER_ROTATION);
 function towerToWorld(lx, lz) {
@@ -45,6 +56,12 @@ function towerToWorld(lx, lz) {
     TOWER_POSITION.x + lx * cosTw + lz * sinTw,
     TOWER_POSITION.z - lx * sinTw + lz * cosTw,
   ];
+}
+
+function resolveCullDist(tier) {
+  if (tier === 'low') return CULL_DIST_BY_TIER.low;
+  if (tier === 'medium') return CULL_DIST_BY_TIER.medium;
+  return CULL_DIST_BY_TIER.high;
 }
 
 function buildPolylineSampler(points) {
@@ -94,9 +111,27 @@ function addWorldBoneRotation(bone, worldAxis, angle) {
   bone.quaternion.premultiply(_tmpDeltaQ);
 }
 
+function applyMeshShadows(object3D, enabled) {
+  if (!object3D) return;
+  object3D.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.castShadow = enabled;
+    }
+  });
+}
+
+function setAgentShadows(agent, enabled) {
+  if (!agent || agent.shadowsEnabled === enabled) return;
+  agent.shadowsEnabled = enabled;
+  if (agent.model) {
+    applyMeshShadows(agent.model, enabled);
+  }
+}
+
 /**
  * Create an async-hydrated photorealistic rigged NPC controller backed by `npc_*.glb`.
  * Exposes `root` immediately on frame 0 so positions, dialogue, and minimap pins never wait.
+ * Returns `{ ...state, loadAsset }` so callers can load immediately or defer hydration.
  */
 function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } = {}) {
   const root = new THREE.Group();
@@ -119,6 +154,7 @@ function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } 
     root.add(shadow);
   }
 
+  let loadPromise = null;
   const state = {
     root,
     ready: false,
@@ -129,42 +165,55 @@ function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } 
     smoothSpeed: 0,
     lookYaw: 0,
     phase: initialPhase,
+    shadowsEnabled: true,
+    lodAccum: 0,
+    loadAsset() {
+      if (loadPromise) return loadPromise;
+      loadPromise = loadCachedGltf(NPC_URLS[modelId] || NPC_URLS.maren, { isCharacter: true })
+        .then((gltf) => {
+          const clone = cloneSkinnedGltf(gltf);
+          clone.traverse((obj) => {
+            if (obj.isBone) {
+              state.bones[obj.name] = obj;
+            }
+            if (obj.isMesh) {
+              obj.castShadow = state.shadowsEnabled;
+            }
+          });
+          root.add(clone);
+
+          const mixer = new THREE.AnimationMixer(clone);
+          const actions = {};
+          for (const clip of gltf.animations || []) {
+            const act = mixer.clipAction(clip);
+            act.enabled = true;
+            act.setEffectiveWeight(clip.name === 'Idle' ? 1 : 0);
+            act.play();
+            // Offset starting clip phase per NPC so crowds never step in robotic lockstep
+            act.time = (initialPhase * 0.37) % Math.max(0.2, clip.duration || 1);
+            actions[clip.name] = act;
+          }
+
+          state.model = clone;
+          state.mixer = mixer;
+          state.actions = actions;
+          state.ready = true;
+        })
+        .catch(() => {});
+      return loadPromise;
+    },
   };
-
-  loadCachedGltf(NPC_URLS[modelId] || NPC_URLS.maren, { isCharacter: true })
-    .then((gltf) => {
-      const clone = cloneSkinnedGltf(gltf);
-      clone.traverse((obj) => {
-        if (obj.isBone) {
-          state.bones[obj.name] = obj;
-        }
-      });
-      root.add(clone);
-
-      const mixer = new THREE.AnimationMixer(clone);
-      const actions = {};
-      for (const clip of gltf.animations || []) {
-        const act = mixer.clipAction(clip);
-        act.enabled = true;
-        act.setEffectiveWeight(clip.name === 'Idle' ? 1 : 0);
-        act.play();
-        // Offset starting clip phase per NPC so crowds never step in robotic lockstep
-        act.time = (initialPhase * 0.37) % Math.max(0.2, clip.duration || 1);
-        actions[clip.name] = act;
-      }
-
-      state.model = clone;
-      state.mixer = mixer;
-      state.actions = actions;
-      state.ready = true;
-    })
-    .catch(() => {});
 
   return state;
 }
 
 /** Drive Idle / Walk / Run / LookAround clip weights smoothly from real world speed. */
-function updateSkinnedLocomotion(agent, speed, dt, { lookYawTarget = 0, isTalking = false, nowSec = 0 } = {}) {
+function updateSkinnedLocomotion(
+  agent,
+  speed,
+  dt,
+  { lookYawTarget = 0, isTalking = false, nowSec = 0, enableHeadTrack = true } = {}
+) {
   if (!agent.ready || !agent.mixer) return;
   agent.smoothSpeed += (speed - agent.smoothSpeed) * (1 - Math.exp(-dt * 8.0));
   const sp = agent.smoothSpeed;
@@ -203,12 +252,14 @@ function updateSkinnedLocomotion(agent, speed, dt, { lookYawTarget = 0, isTalkin
 
   agent.mixer.update(dt);
 
-  // Smooth world-space head & neck look-at toward the player or calm scenic scan!
-  agent.lookYaw += (lookYawTarget - agent.lookYaw) * (1 - Math.exp(-dt * 5.2));
-  if (Math.abs(agent.lookYaw) > 0.005) {
-    agent.root.updateMatrixWorld(true);
-    addWorldBoneRotation(agent.bones.neck_01, _worldUp, agent.lookYaw * 0.38);
-    addWorldBoneRotation(agent.bones.head, _worldUp, agent.lookYaw * 0.62);
+  // Smooth world-space head & neck look-at toward the player or calm scenic scan
+  if (enableHeadTrack) {
+    agent.lookYaw += (lookYawTarget - agent.lookYaw) * (1 - Math.exp(-dt * 5.2));
+    if (Math.abs(agent.lookYaw) > 0.005) {
+      agent.root.updateMatrixWorld(true);
+      addWorldBoneRotation(agent.bones.neck_01, _worldUp, agent.lookYaw * 0.38);
+      addWorldBoneRotation(agent.bones.head, _worldUp, agent.lookYaw * 0.62);
+    }
   }
 }
 
@@ -234,14 +285,27 @@ function createRealShepherdDog() {
   shadow.position.y = 0.025;
   root.add(shadow);
 
-  loadCachedGltf(DOG_URL)
-    .then((gltf) => {
-      const clone = cloneStaticGltf(gltf);
-      bodyPivot.add(clone);
-    })
-    .catch(() => {});
+  let loadPromise = null;
+  const state = {
+    root,
+    bodyPivot,
+    model: null,
+    shadowsEnabled: true,
+    loadAsset() {
+      if (loadPromise) return loadPromise;
+      loadPromise = loadCachedGltf(DOG_URL)
+        .then((gltf) => {
+          const clone = cloneStaticGltf(gltf);
+          applyMeshShadows(clone, state.shadowsEnabled);
+          state.model = clone;
+          bodyPivot.add(clone);
+        })
+        .catch(() => {});
+      return loadPromise;
+    },
+  };
 
-  return { root, bodyPivot };
+  return state;
 }
 
 /** Real textured Bremen bicycle (`bike_city` or `bike_ebike`) + photorealistic seated rider! */
@@ -260,14 +324,6 @@ function createRealRidingCyclist(bikeKey, riderModelId, initialPhase = 0) {
     emissiveIntensity: 0.7,
   });
 
-  // Real textured GLB bicycle
-  loadCachedGltf(BIKE_URLS[bikeKey] || BIKE_URLS.city)
-    .then((gltf) => {
-      const clone = cloneStaticGltf(gltf);
-      root.add(clone);
-    })
-    .catch(() => {});
-
   // Subtle StVZO German front white & rear red bike safety LEDs
   const fLed = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), bikeFrontLed);
   fLed.position.set(0, 0.86, 0.52);
@@ -280,15 +336,51 @@ function createRealRidingCyclist(bikeKey, riderModelId, initialPhase = 0) {
   rider.root.position.set(0, 0.14, -0.22);
   root.add(rider.root);
 
-  return { root, rider, bikeFrontLed, bikeRearLed };
+  let bikeLoadPromise = null;
+  const bikeState = {
+    root,
+    rider,
+    bikeModel: null,
+    shadowsEnabled: true,
+    bikeFrontLed,
+    bikeRearLed,
+    loadAsset() {
+      if (!bikeLoadPromise) {
+        bikeLoadPromise = Promise.all([
+          loadCachedGltf(BIKE_URLS[bikeKey] || BIKE_URLS.city)
+            .then((gltf) => {
+              const clone = cloneStaticGltf(gltf);
+              applyMeshShadows(clone, bikeState.shadowsEnabled);
+              bikeState.bikeModel = clone;
+              root.add(clone);
+            })
+            .catch(() => {}),
+          rider.loadAsset(),
+        ]);
+      }
+      return bikeLoadPromise;
+    },
+  };
+
+  return bikeState;
 }
 
-export function createNpcSystem(scene, terrainSystem, natureData = null) {
+export function createNpcSystem(scene, terrainSystem, natureData = null, options = {}) {
+  const deferAssets = Boolean(options?.deferAssets);
+  let qualityTier = options?.qualityTier || 'high';
+  let cullDist = resolveCullDist(qualityTier);
+
   const root = new THREE.Group();
   root.name = 'Living 2026 Bremen NPCs, joggers, dog walker & cyclists';
   scene.add(root);
 
   const sampleH = (x, z) => terrainSystem.sampleTerrainHeight(x, z);
+
+  // Queues for deferred GLB hydration (named NPCs first, ambient crowd/cyclists +250 ms)
+  const namedLoadTasks = [];
+  const ambientLoadTasks = [];
+  let hydrated = false;
+  let hydrationPromise = null;
 
   // Subtle brass interaction halo ring (only fades in softly when player is within 10 m)
   const haloGeo = new THREE.RingGeometry(0.46, 0.54, 24);
@@ -305,13 +397,17 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       role: 'HfK Bremen Exhibition Curator',
       anchor: towerToWorld(6.5, -13.5),
       facingYaw: TOWER_ROTATION + Math.PI,
-      getDialogue: (ctx) => [
-        ctx.isNight
-          ? 'Moin! Evening is the real hour for the tower — once the sky drops past dusk, all three Muybridge floors read right across the Zielgerade.'
-          : 'Moin! Welcome to "Truth Gets Stranger Through Fiction" at the former Galopprennbahn.',
-        'Those three rear-projection windows run Eadweard Muybridge’s 1887 gallop plates. Stand still and the horses freeze; walk or sprint along the straightaway and the floors fall out of sync.',
-        'Climb the rear steel spiral stair and press E at the upper doors if you want to step inside the projector rooms — or press C anytime to capture field photographs for your notebook (J).',
-      ],
+      getDialogue: (ctx = {}) => {
+        const questLines = getNpcQuestDialogue('maren', ctx);
+        if (questLines && questLines.length > 0) return questLines;
+        return [
+          ctx.isNight
+            ? 'Moin! Evening is the real hour for the tower — once the sky drops past dusk, all three Muybridge floors read right across the Zielgerade.'
+            : 'Moin! Welcome to "Truth Gets Stranger Through Fiction" at the former Galopprennbahn.',
+          'Those three rear-projection windows run Eadweard Muybridge’s 1887 gallop plates. Stand still and the horses freeze; walk or sprint along the straightaway and the floors fall out of sync.',
+          'Climb the rear steel spiral stair and press E at the upper doors if you want to step inside the projector rooms — or press C anytime to capture field photographs for your notebook (J).',
+        ];
+      },
     },
     {
       id: 'hannes',
@@ -321,13 +417,17 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       anchor: towerToWorld(34.0, -11.5),
       patrolEnd: towerToWorld(48.0, -11.5),
       speed: 1.12,
-      getDialogue: (ctx) => [
-        'Moin! Good to see someone out here wearing proper green-and-white Werder colors — Lebenslang Grün-Weiß, even on the old turf!',
-        'I mowed this home straight for twenty-two seasons before racing ended in 2018. That arched timber grandstand dates back to 1907 — still smells like cedar and Weser rain.',
-        ctx.isWet
-          ? 'Classic Bremen Schietwetter today, eh? Take a walk behind the stand to the oval Führring parade ring — the clipped hedges are still right where we left them.'
-          : 'Walk behind the grandstand to inspect the oval Führring parade ring, or cut south to the hotel lot — half the EVs parked there rolled off the Mercedes-Benz Bremen line two kilometers down the road.',
-      ],
+      getDialogue: (ctx = {}) => {
+        const questLines = getNpcQuestDialogue('hannes', ctx);
+        if (questLines && questLines.length > 0) return questLines;
+        return [
+          'Moin! Good to see someone out here wearing proper green-and-white Werder colors — Lebenslang Grün-Weiß, even on the old turf!',
+          'I mowed this home straight for twenty-two seasons before racing ended in 2018. That arched timber grandstand dates back to 1907 — still smells like cedar and Weser rain.',
+          ctx.isWet
+            ? 'Classic Bremen Schietwetter today, eh? Take a walk behind the stand to the oval Führring parade ring — the clipped hedges are still right where we left them.'
+            : 'Walk behind the grandstand to inspect the oval Führring parade ring, or cut south to the hotel lot — half the EVs parked there rolled off the Mercedes-Benz Bremen line two kilometers down the road.',
+        ];
+      },
     },
     {
       id: 'lina',
@@ -336,13 +436,17 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       role: 'Vahr Neighbor & Bremen Cyclist',
       anchor: [-104.8, 198.8],
       facingYaw: 0.142,
-      getDialogue: (ctx) => [
-        'Moin! Taking a quick breather off the Ludwig-Roselius-Allee red-brick bike lane. Half of Bremen Vahr commutes past here on e-bikes and Lastenräder.',
-        'In 2026 you barely hear the boulevard anymore — silent BSAG eCitaro Line 25 electric buses, electric Mercedes & Audi sedans, and swb hyperchargers behind the ATLANTIC Hotel.',
-        ctx.isNight
-          ? 'Good thing you’ve got a flashlight (F) for the meadow paths — the streetlamps stop right at the entrance plaza.'
-          : 'Everyone in Neue Vahr still argues about whether the Rennbahn should stay wild park or get housing. Walk the infield and decide for yourself!',
-      ],
+      getDialogue: (ctx = {}) => {
+        const questLines = getNpcQuestDialogue('lina', ctx);
+        if (questLines && questLines.length > 0) return questLines;
+        return [
+          'Moin! Taking a quick breather off the Ludwig-Roselius-Allee red-brick bike lane. Half of Bremen Vahr commutes past here on e-bikes and Lastenräder.',
+          'In 2026 you barely hear the boulevard anymore — silent BSAG eCitaro Line 25 electric buses, electric Mercedes & Audi sedans, and swb hyperchargers behind the ATLANTIC Hotel.',
+          ctx.isNight
+            ? 'Good thing you’ve got a flashlight (F) for the meadow paths — the streetlamps stop right at the entrance plaza.'
+            : 'Everyone in Neue Vahr still argues about whether the Rennbahn should stay wild park or get housing. Walk the infield and decide for yourself!',
+        ];
+      },
     },
     {
       id: 'tarek',
@@ -351,11 +455,15 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       role: 'Bioacoustics & Urban Meadow Researcher',
       anchor: towerToWorld(23.5, -62.5),
       facingYaw: TOWER_ROTATION + 2.4,
-      getDialogue: (ctx) => [
-        'Quietly now — look across the grass just past the inner rail. That black thoroughbred has been resting in lateral recumbency all afternoon.',
-        'It reminds me of Steve McQueen’s 2007 film "Running Thunder" — a single calm breath held inside a huge, quiet field while the city hums beyond the trees.',
-        'Since the races stopped, twelve rain-fed ponds, silver birches, and meadow birds reclaimed these thirty hectares. Try approaching the meadow edge quietly and logging a field note (E or C).',
-      ],
+      getDialogue: (ctx = {}) => {
+        const questLines = getNpcQuestDialogue('tarek', ctx);
+        if (questLines && questLines.length > 0) return questLines;
+        return [
+          'Quietly now — look across the grass just past the inner rail. That black thoroughbred has been resting in lateral recumbency all afternoon.',
+          'It reminds me of Steve McQueen’s 2007 film "Running Thunder" — a single calm breath held inside a huge, quiet field while the city hums beyond the trees.',
+          'Since the races stopped, twelve rain-fed ponds, silver birches, and meadow birds reclaimed these thirty hectares. Try approaching the meadow edge quietly and logging a field note (E or C).',
+        ];
+      },
     },
     {
       id: 'svenja',
@@ -364,18 +472,24 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       role: 'Bremen Infield Golf Coach',
       anchor: towerToWorld(75.5, -16.5),
       facingYaw: TOWER_ROTATION + 2.9,
-      getDialogue: (ctx) => [
-        'Moin! Looking to test your swing in real Bremen wind? The 9-hole Par 34 course winds right through the racecourse infield.',
-        ctx.isWet
-          ? 'The greens are damp today — ball roll is slower on the Stimpmeter, so add a touch more club on approach shots.'
-          : 'Firm fairways today! Press G anytime to switch straight into 9-hole golf or the covered driving range, and Tab for the overhead scout view.',
-        'Watch the crosswind off the Weser flats — Q and E switch clubs, Z and X shape draws and fades.',
-      ],
+      getDialogue: (ctx = {}) => {
+        const questLines = getNpcQuestDialogue('svenja', ctx);
+        if (questLines && questLines.length > 0) return questLines;
+        return [
+          'Moin! Looking to test your swing in real Bremen wind? The 9-hole Par 34 course winds right through the racecourse infield.',
+          ctx.isWet
+            ? 'The greens are damp today — ball roll is slower on the Stimpmeter, so add a touch more club on approach shots.'
+            : 'Firm fairways today! Press G anytime to switch straight into 9-hole golf or the covered driving range, and Tab for the overhead scout view.',
+          'Watch the crosswind off the Weser flats — Q and E switch clubs, Z and X shape draws and fades.',
+        ];
+      },
     },
   ];
 
   const namedNpcs = namedDefs.map((def, idx) => {
     const agent = createSkinnedNpcAgent(def.modelId, { initialPhase: idx * 1.37 });
+    namedLoadTasks.push(() => agent.loadAsset());
+
     const [wx, wz] = def.anchor;
     const wy = sampleH(wx, wz);
     agent.root.position.set(wx, wy, wz);
@@ -403,6 +517,7 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
       patrolT: 0,
       patrolDir: 1,
       pauseTimer: 0,
+      curSpeed: 0,
       talking: false,
       met: false,
     };
@@ -415,18 +530,31 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
 
   function addAmbientPatrol(waypoints, speed, modelId, opts = {}) {
     const agent = createSkinnedNpcAgent(modelId, { initialPhase: opts.phase ?? 0 });
+    ambientLoadTasks.push(() => agent.loadAsset());
     const sampler = buildPolylineSampler(waypoints);
+    const startDist = opts.startDist ?? 0;
+    const p0 = sampler.sample(startDist);
+    agent.root.position.set(p0.x, sampleH(p0.x, p0.z), p0.z);
+    agent.root.rotation.y = p0.yaw;
     root.add(agent.root);
+
     let dog = null;
     if (opts.withDog) {
       dog = createRealShepherdDog();
+      ambientLoadTasks.push(() => dog.loadAsset());
+      const dp0 = sampler.sample(startDist + 1.55);
+      const dx0 = dp0.x - Math.cos(dp0.yaw) * 0.72;
+      const dz0 = dp0.z + Math.sin(dp0.yaw) * 0.72;
+      dog.root.position.set(dx0, sampleH(dx0, dz0), dz0);
+      dog.root.rotation.y = dp0.yaw;
       root.add(dog.root);
     }
+
     ambientWalkers.push({
       agent,
       dog,
       sampler,
-      dist: opts.startDist ?? 0,
+      dist: startDist,
       speed,
       isJogger: Boolean(opts.isJogger),
       phase: opts.phase ?? 0,
@@ -490,25 +618,123 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
   const southCycleSampler = buildPolylineSampler(southCyclePts);
 
   const cyclists = [
-    { sampler: northCycleSampler, dist: 140, speed: 5.8, bike: createRealRidingCyclist('ebike', 'lina', 0.4) },
-    { sampler: northCycleSampler, dist: 480, speed: 6.4, bike: createRealRidingCyclist('city', 'svenja', 1.9) },
-    { sampler: southCycleSampler, dist: 220, speed: 5.4, bike: createRealRidingCyclist('ebike', 'tarek', 3.1) },
+    { id: 'cyclist-0', sampler: northCycleSampler, dist: 140, speed: 5.8, yaw: 0, bike: createRealRidingCyclist('ebike', 'lina', 0.4) },
+    { id: 'cyclist-1', sampler: northCycleSampler, dist: 480, speed: 6.4, yaw: 0, bike: createRealRidingCyclist('city', 'svenja', 1.9) },
+    { id: 'cyclist-2', sampler: southCycleSampler, dist: 220, speed: 5.4, yaw: 0, bike: createRealRidingCyclist('ebike', 'tarek', 3.1) },
   ];
-  cyclists.forEach((c) => root.add(c.bike.root));
+  cyclists.forEach((c) => {
+    const p0 = c.sampler.sample(c.dist);
+    c.yaw = p0.yaw;
+    c.bike.root.position.set(p0.x, sampleH(p0.x, p0.z) + 0.04, p0.z);
+    c.bike.root.rotation.y = p0.yaw;
+    ambientLoadTasks.push(() => c.bike.loadAsset());
+    root.add(c.bike.root);
+  });
 
   // =========================================================================
-  // 4. UPDATE LOOP (real skeletal AnimationMixers, head-tracking, dog trot, pedaling!)
+  // 4. IDEMPOTENT ASSET HYDRATION (Named NPCs first, ambient +250 ms when deferred)
   // =========================================================================
-  function update(delta, nowSec, playerPos = null, weatherState = null) {
+  function hydrateAssets() {
+    if (hydrationPromise) return hydrationPromise;
+
+    const namedPromise = Promise.all(namedLoadTasks.map((fn) => fn()));
+    const ambientPromise = deferAssets
+      ? new Promise((resolve) => {
+          setTimeout(() => {
+            Promise.all(ambientLoadTasks.map((fn) => fn())).then(resolve, resolve);
+          }, 250);
+        })
+      : Promise.all(ambientLoadTasks.map((fn) => fn()));
+
+    hydrationPromise = Promise.all([namedPromise, ambientPromise]).then(() => {
+      hydrated = true;
+    });
+    return hydrationPromise;
+  }
+
+  if (!deferAssets) {
+    hydrateAssets();
+  }
+
+  // =========================================================================
+  // 5. DISTANCE LOD & QUALITY TIERS
+  // =========================================================================
+  const totalAgents = namedNpcs.length + ambientWalkers.length + cyclists.length;
+  const lodStats = {
+    tier: qualityTier,
+    cullDist,
+    full: totalAgents,
+    throttled: 0,
+    paused: 0,
+    culled: 0,
+    total: totalAgents,
+  };
+
+  function setQualityTier(tier) {
+    const normalized = tier === 'low' || tier === 'medium' ? tier : 'high';
+    qualityTier = normalized;
+    cullDist = resolveCullDist(normalized);
+    lodStats.tier = qualityTier;
+    lodStats.cullDist = cullDist;
+  }
+
+  function getLodStats() {
+    return { ...lodStats };
+  }
+
+  function poseCyclistRider(c, p, stepDt) {
+    const rider = c.bike.rider;
+    if (!rider.ready || !rider.mixer) return;
+    if (rider.actions.Idle) rider.actions.Idle.setEffectiveWeight(1.0);
+    if (rider.actions.Walk) rider.actions.Walk.setEffectiveWeight(0.0);
+    if (rider.actions.Run) rider.actions.Run.setEffectiveWeight(0.0);
+    if (rider.actions.LookAround) rider.actions.LookAround.setEffectiveWeight(0.0);
+    rider.mixer.update(stepDt);
+
+    c.bike.root.updateMatrixWorld(true);
+    // Character's local left axis (-charRight) pitches torso/thighs forward!
+    _tmpRight.set(-Math.cos(p.yaw), 0, Math.sin(p.yaw)).normalize();
+    const pedal = (c.dist / 0.36) * 0.92;
+
+    // Forward commuter lean + arms reaching cleanly to handlebars
+    addWorldBoneRotation(rider.bones.spine_01, _tmpRight, 0.14);
+    addWorldBoneRotation(rider.bones.spine_02, _tmpRight, 0.14);
+    addWorldBoneRotation(rider.bones.head, _tmpRight, -0.22);
+    addWorldBoneRotation(rider.bones.upperarm_l, _tmpRight, -0.82);
+    addWorldBoneRotation(rider.bones.upperarm_r, _tmpRight, -0.82);
+    addWorldBoneRotation(rider.bones.lowerarm_l, _tmpRight, -0.24);
+    addWorldBoneRotation(rider.bones.lowerarm_r, _tmpRight, -0.24);
+
+    // Smooth crank-circle pedaling on left & right thighs/calves
+    addWorldBoneRotation(rider.bones.thigh_l, _tmpRight, -0.62 + Math.sin(pedal) * 0.36);
+    addWorldBoneRotation(rider.bones.calf_l, _tmpRight, 0.74 + Math.cos(pedal) * 0.34);
+    addWorldBoneRotation(rider.bones.thigh_r, _tmpRight, -0.62 - Math.sin(pedal) * 0.36);
+    addWorldBoneRotation(rider.bones.calf_r, _tmpRight, 0.74 - Math.cos(pedal) * 0.34);
+  }
+
+  // =========================================================================
+  // 6. UPDATE LOOP (Distance LOD, real skeletal AnimationMixers, head-tracking, dog trot, pedaling!)
+  // =========================================================================
+  function update(delta, nowSec, playerPos = null, weatherState = null, cameraPos = null) {
     const dt = Math.min(0.08, Math.max(0.001, delta));
     const dusk = 1 - THREE.MathUtils.smoothstep(weatherState?.daylight ?? 0.8, 0.08, 0.55);
+    const lodRef = cameraPos || playerPos;
+
+    let countFull = 0;
+    let countThrottled = 0;
+    let countPaused = 0;
+    let countCulled = 0;
 
     // 1. Named interactive NPCs
     for (const npc of namedNpcs) {
       const distPlayer = playerPos
         ? Math.hypot(playerPos.x - npc.worldPos.x, playerPos.z - npc.worldPos.z)
         : 999;
+      const distLod = lodRef
+        ? Math.hypot(lodRef.x - npc.worldPos.x, lodRef.z - npc.worldPos.z)
+        : 0;
 
+      // Patrol advancement runs continuously so NPCs stay naturally positioned
       let curSpeed = 0;
       if (npc.patrolEnd && !npc.talking && distPlayer > 4.2) {
         if (npc.pauseTimer > 0) {
@@ -542,45 +768,130 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
           curSpeed = npc.speed;
         }
       }
+      npc.curSpeed = curSpeed;
 
-      // Smoothly face player when conversing or approached closely
-      let headLookYaw = Math.sin(nowSec * 0.42 + npc.phase) * 0.16;
-      if (playerPos && (npc.talking || distPlayer < 6.8)) {
-        const toPlayerYaw = Math.atan2(playerPos.x - npc.worldPos.x, playerPos.z - npc.worldPos.z);
-        const bodyDiff = Math.atan2(
-          Math.sin(toPlayerYaw - npc.agent.root.rotation.y),
-          Math.cos(toPlayerYaw - npc.agent.root.rotation.y)
-        );
-        if (npc.talking || distPlayer < 3.8) {
-          npc.agent.root.rotation.y += bodyDiff * (1 - Math.exp(-dt * 5.2));
-          headLookYaw = THREE.MathUtils.clamp(bodyDiff * 0.35, -0.35, 0.35);
-        } else {
-          headLookYaw = THREE.MathUtils.clamp(bodyDiff, -0.72, 0.72);
-        }
+      // Distance culling (never cull an NPC currently in dialogue)
+      if (distLod > cullDist && !npc.talking) {
+        npc.agent.root.visible = false;
+        setAgentShadows(npc.agent, false);
+        countCulled++;
+        continue;
       }
+      npc.agent.root.visible = true;
 
-      updateSkinnedLocomotion(npc.agent, curSpeed, dt, {
-        lookYawTarget: headLookYaw,
-        isTalking: npc.talking,
-        nowSec,
-      });
+      if (distLod <= LOD_FULL_DIST || npc.talking) {
+        countFull++;
+        setAgentShadows(npc.agent, true);
+        npc.agent.lodAccum = 0;
+
+        // Smoothly face player when conversing or approached closely
+        let headLookYaw = Math.sin(nowSec * 0.42 + npc.phase) * 0.16;
+        if (playerPos && (npc.talking || distPlayer < 6.8)) {
+          const toPlayerYaw = Math.atan2(playerPos.x - npc.worldPos.x, playerPos.z - npc.worldPos.z);
+          const bodyDiff = Math.atan2(
+            Math.sin(toPlayerYaw - npc.agent.root.rotation.y),
+            Math.cos(toPlayerYaw - npc.agent.root.rotation.y)
+          );
+          if (npc.talking || distPlayer < 3.8) {
+            npc.agent.root.rotation.y += bodyDiff * (1 - Math.exp(-dt * 5.2));
+            headLookYaw = THREE.MathUtils.clamp(bodyDiff * 0.35, -0.35, 0.35);
+          } else {
+            headLookYaw = THREE.MathUtils.clamp(bodyDiff, -0.72, 0.72);
+          }
+        }
+
+        updateSkinnedLocomotion(npc.agent, curSpeed, dt, {
+          lookYawTarget: headLookYaw,
+          isTalking: npc.talking,
+          nowSec,
+          enableHeadTrack: true,
+        });
+      } else if (distLod <= LOD_THROTTLE_DIST) {
+        countThrottled++;
+        setAgentShadows(npc.agent, false);
+        npc.agent.lodAccum += dt;
+        if (npc.agent.lodAccum >= 1 / 15) {
+          const stepDt = npc.agent.lodAccum;
+          npc.agent.lodAccum = 0;
+          updateSkinnedLocomotion(npc.agent, curSpeed, stepDt, {
+            lookYawTarget: 0,
+            isTalking: false,
+            nowSec,
+            enableHeadTrack: false,
+          });
+        }
+      } else {
+        // 110m .. cullDist: visible mesh, paused AnimationMixer
+        countPaused++;
+        setAgentShadows(npc.agent, false);
+      }
 
       // Soft brass proximity ring fades gently in under 10.5 m
       const targetHalo = distPlayer < 10.5 ? (1 - distPlayer / 10.5) * (npc.met ? 0.28 : 0.62) : 0;
       npc.haloMat.opacity += (targetHalo - npc.haloMat.opacity) * (1 - Math.exp(-dt * 7));
-      npc.halo.scale.setScalar(1.0 + Math.sin(nowSec * 2.4 + npc.phase) * 0.04);
+      if (npc.haloMat.opacity > 0.005) {
+        npc.halo.scale.setScalar(1.0 + Math.sin(nowSec * 2.4 + npc.phase) * 0.04);
+      }
     }
 
     // 2. Ambient joggers, dog-walker & strollers (real Run / Walk skeletal clips!)
     for (const w of ambientWalkers) {
       w.dist = (w.dist + w.speed * dt) % w.sampler.totalLen;
       const p = w.sampler.sample(w.dist);
+      const distLod = lodRef ? Math.hypot(lodRef.x - p.x, lodRef.z - p.z) : 0;
+
+      if (distLod > cullDist) {
+        w.agent.root.visible = false;
+        setAgentShadows(w.agent, false);
+        if (w.dog) {
+          w.dog.root.visible = false;
+          if (w.dog.shadowsEnabled) {
+            w.dog.shadowsEnabled = false;
+            applyMeshShadows(w.dog.model, false);
+          }
+        }
+        countCulled++;
+        continue;
+      }
+
+      w.agent.root.visible = true;
       const wy = sampleH(p.x, p.z);
       w.agent.root.position.set(p.x, wy, p.z);
       w.agent.root.rotation.y = p.yaw;
-      updateSkinnedLocomotion(w.agent, w.speed, dt, { lookYawTarget: 0, nowSec });
+
+      const enableShadows = distLod <= LOD_FULL_DIST;
+      setAgentShadows(w.agent, enableShadows);
+
+      if (distLod <= LOD_FULL_DIST) {
+        countFull++;
+        w.agent.lodAccum = 0;
+        updateSkinnedLocomotion(w.agent, w.speed, dt, {
+          lookYawTarget: 0,
+          nowSec,
+          enableHeadTrack: false,
+        });
+      } else if (distLod <= LOD_THROTTLE_DIST) {
+        countThrottled++;
+        w.agent.lodAccum += dt;
+        if (w.agent.lodAccum >= 1 / 10) {
+          const stepDt = w.agent.lodAccum;
+          w.agent.lodAccum = 0;
+          updateSkinnedLocomotion(w.agent, w.speed, stepDt, {
+            lookYawTarget: 0,
+            nowSec,
+            enableHeadTrack: false,
+          });
+        }
+      } else {
+        countPaused++;
+      }
 
       if (w.dog) {
+        w.dog.root.visible = true;
+        if (w.dog.shadowsEnabled !== enableShadows) {
+          w.dog.shadowsEnabled = enableShadows;
+          applyMeshShadows(w.dog.model, enableShadows);
+        }
         // Real textured German Shepherd trotting happily 1.55 m ahead & slightly right!
         const dp = w.sampler.sample(w.dist + 1.55);
         const rx = -Math.cos(dp.yaw) * 0.72;
@@ -589,10 +900,12 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
         const dz = dp.z + rz;
         w.dog.root.position.set(dx, sampleH(dx, dz), dz);
         w.dog.root.rotation.y = dp.yaw;
-        const trot = nowSec * 9.2 + w.phase;
-        w.dog.bodyPivot.position.y = Math.abs(Math.sin(trot)) * 0.038;
-        w.dog.bodyPivot.rotation.x = Math.sin(trot) * 0.045;
-        w.dog.bodyPivot.rotation.z = Math.cos(trot) * 0.04;
+        if (distLod <= LOD_THROTTLE_DIST) {
+          const trot = nowSec * 9.2 + w.phase;
+          w.dog.bodyPivot.position.y = Math.abs(Math.sin(trot)) * 0.038;
+          w.dog.bodyPivot.rotation.x = Math.sin(trot) * 0.045;
+          w.dog.bodyPivot.rotation.z = Math.cos(trot) * 0.04;
+        }
       }
     }
 
@@ -600,42 +913,58 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
     for (const c of cyclists) {
       c.dist = (c.dist + c.speed * dt) % c.sampler.totalLen;
       const p = c.sampler.sample(c.dist);
+      c.yaw = p.yaw;
+      const distLod = lodRef ? Math.hypot(lodRef.x - p.x, lodRef.z - p.z) : 0;
+
+      if (distLod > cullDist) {
+        c.bike.root.visible = false;
+        setAgentShadows(c.bike.rider, false);
+        if (c.bike.shadowsEnabled) {
+          c.bike.shadowsEnabled = false;
+          applyMeshShadows(c.bike.bikeModel, false);
+        }
+        countCulled++;
+        continue;
+      }
+
+      c.bike.root.visible = true;
       c.bike.root.position.set(p.x, sampleH(p.x, p.z) + 0.04, p.z);
       c.bike.root.rotation.y = p.yaw;
 
-      const rider = c.bike.rider;
-      if (rider.ready && rider.mixer) {
-        // Play Idle base for natural face/fingers, then layer seated cycling posture & pedaling
-        if (rider.actions.Idle) rider.actions.Idle.setEffectiveWeight(1.0);
-        if (rider.actions.Walk) rider.actions.Walk.setEffectiveWeight(0.0);
-        if (rider.actions.Run) rider.actions.Run.setEffectiveWeight(0.0);
-        if (rider.actions.LookAround) rider.actions.LookAround.setEffectiveWeight(0.0);
-        rider.mixer.update(dt);
+      const enableShadows = distLod <= LOD_FULL_DIST;
+      setAgentShadows(c.bike.rider, enableShadows);
+      if (c.bike.shadowsEnabled !== enableShadows) {
+        c.bike.shadowsEnabled = enableShadows;
+        applyMeshShadows(c.bike.bikeModel, enableShadows);
+      }
 
-        c.bike.root.updateMatrixWorld(true);
-        // Character's local left axis (-charRight) pitches torso/thighs forward!
-        _tmpRight.set(-Math.cos(p.yaw), 0, Math.sin(p.yaw)).normalize();
-        const pedal = (c.dist / 0.36) * 0.92;
-
-        // Forward commuter lean + arms reaching cleanly to handlebars
-        addWorldBoneRotation(rider.bones.spine_01, _tmpRight, 0.14);
-        addWorldBoneRotation(rider.bones.spine_02, _tmpRight, 0.14);
-        addWorldBoneRotation(rider.bones.head, _tmpRight, -0.22);
-        addWorldBoneRotation(rider.bones.upperarm_l, _tmpRight, -0.82);
-        addWorldBoneRotation(rider.bones.upperarm_r, _tmpRight, -0.82);
-        addWorldBoneRotation(rider.bones.lowerarm_l, _tmpRight, -0.24);
-        addWorldBoneRotation(rider.bones.lowerarm_r, _tmpRight, -0.24);
-
-        // Smooth crank-circle pedaling on left & right thighs/calves
-        addWorldBoneRotation(rider.bones.thigh_l, _tmpRight, -0.62 + Math.sin(pedal) * 0.36);
-        addWorldBoneRotation(rider.bones.calf_l, _tmpRight, 0.74 + Math.cos(pedal) * 0.34);
-        addWorldBoneRotation(rider.bones.thigh_r, _tmpRight, -0.62 - Math.sin(pedal) * 0.36);
-        addWorldBoneRotation(rider.bones.calf_r, _tmpRight, 0.74 - Math.cos(pedal) * 0.34);
+      if (distLod <= LOD_FULL_DIST) {
+        countFull++;
+        c.bike.rider.lodAccum = 0;
+        poseCyclistRider(c, p, dt);
+      } else if (distLod <= LOD_THROTTLE_DIST) {
+        countThrottled++;
+        c.bike.rider.lodAccum += dt;
+        if (c.bike.rider.lodAccum >= 1 / 10) {
+          const stepDt = c.bike.rider.lodAccum;
+          c.bike.rider.lodAccum = 0;
+          poseCyclistRider(c, p, stepDt);
+        }
+      } else {
+        countPaused++;
       }
 
       c.bike.bikeFrontLed.emissiveIntensity = 0.4 + dusk * 2.4;
       c.bike.bikeRearLed.emissiveIntensity = 0.5 + dusk * 2.0;
     }
+
+    lodStats.tier = qualityTier;
+    lodStats.cullDist = cullDist;
+    lodStats.full = countFull;
+    lodStats.throttled = countThrottled;
+    lodStats.paused = countPaused;
+    lodStats.culled = countCulled;
+    lodStats.total = totalAgents;
   }
 
   function findNearestNpc(playerPos, maxDist = 4.2) {
@@ -652,11 +981,95 @@ export function createNpcSystem(scene, terrainSystem, natureData = null) {
     return best;
   }
 
+  function getNpcById(id) {
+    if (!id) return null;
+    return namedNpcs.find((n) => n.id === id) || null;
+  }
+
+  /**
+   * Spatial audio telemetry snapshot for nearby ambient/patrolling walkers and cyclists.
+   */
+  function getAudioSnapshot(listenerPos) {
+    if (!listenerPos) {
+      return { nearestWalker: null, nearestCyclist: null };
+    }
+    const lx = listenerPos.x;
+    const ly = listenerPos.y ?? 0;
+    const lz = listenerPos.z;
+
+    let nearestWalker = null;
+    let bestWalkerDist = Infinity;
+
+    for (const w of ambientWalkers) {
+      if (!w.agent.root.visible) continue;
+      const pos = w.agent.root.position;
+      const dist = Math.hypot(pos.x - lx, pos.y - ly, pos.z - lz);
+      if (dist < bestWalkerDist) {
+        bestWalkerDist = dist;
+        nearestWalker = {
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          speed: w.speed,
+          isJogger: w.isJogger,
+          dist,
+        };
+      }
+    }
+
+    for (const npc of namedNpcs) {
+      if (!npc.agent.root.visible || npc.curSpeed <= 0.1) continue;
+      const pos = npc.worldPos;
+      const dist = Math.hypot(pos.x - lx, pos.y - ly, pos.z - lz);
+      if (dist < bestWalkerDist) {
+        bestWalkerDist = dist;
+        nearestWalker = {
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          speed: npc.curSpeed,
+          isJogger: false,
+          dist,
+        };
+      }
+    }
+
+    let nearestCyclist = null;
+    let bestCyclistDist = Infinity;
+
+    for (const c of cyclists) {
+      if (!c.bike.root.visible) continue;
+      const pos = c.bike.root.position;
+      const dist = Math.hypot(pos.x - lx, pos.y - ly, pos.z - lz);
+      if (dist < bestCyclistDist) {
+        bestCyclistDist = dist;
+        nearestCyclist = {
+          id: c.id,
+          x: pos.x,
+          y: pos.y,
+          z: pos.z,
+          vx: Math.sin(c.yaw) * c.speed,
+          vz: Math.cos(c.yaw) * c.speed,
+          speed: c.speed,
+          dist,
+        };
+      }
+    }
+
+    return { nearestWalker, nearestCyclist };
+  }
+
   return {
     root,
     namedNpcs,
-    npcCount: namedNpcs.length + ambientWalkers.length + cyclists.length,
+    npcCount: totalAgents,
     findNearestNpc,
+    getNpcById,
+    getAudioSnapshot,
+    hydrateAssets,
+    isHydrated: () => hydrated,
+    setQualityTier,
+    getLodStats,
     update,
   };
 }

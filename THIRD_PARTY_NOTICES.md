@@ -49,6 +49,10 @@ The following real textured 3D models were sourced from [BlenderKit](https://www
 | `bike_cargo.glb` | Robust heavy-duty cargo bike | Joachim Bornemann | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/98fc8a6b-5c18-4b3d-8135-41697f3df2d1/ |
 | `escooter.glb` | Scooter | Russo 3D | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/79f39744-16e0-4957-9f7f-247f15089c67/ |
 | `dog_shepherd.glb` | German Shepard | Paweł Wałasiewicz | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/d45d4039-660e-460d-b6e6-b3c2a4742a6c/ |
+| `park_bench.glb` | Vintage Victorian Street Bench | Davide Tirindelli | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/5b75d159-90ae-4588-a085-1ecb35c3056a/ |
+| `trash_bin.glb` | Urban Trash Bin | Bartłomiej Rzońca | BlenderKit Royalty-Free | https://www.blenderkit.com/asset-gallery-detail/72ffdfe0-8ea8-4c22-b6e2-bace8221ad0f/ |
+
+Note: `bus_bsag.glb` (BSAG eCitaro G Line 25), `dhl_packstation.glb` (DHL Packstation 142), and `oval-horse.glb` (Draco+WebP optimized oval horse) are first-party/derivative assets generated via `scripts/build_bremen_hero_props.py`.
 
 ## MakeHuman / MPFB2 Character & NPC Assets (`assets/models/character/`, `assets/models/npcs/`)
 

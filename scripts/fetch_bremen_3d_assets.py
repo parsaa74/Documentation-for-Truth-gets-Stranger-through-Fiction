@@ -13,7 +13,7 @@ STAGE_DIR = "/tmp/bremen_bk_raw"
 os.makedirs(STAGE_DIR, exist_ok=True)
 
 ASSETS = [
-    # (local_key, assetBaseId, target_length_m, category)
+    # (local_key, assetBaseId, target_length_m, category[, preferred_fileType])
     ("car_mercedes_eqs", "a908edf8-1e65-4a46-aef1-bacfab5686fc", 4.95, "vehicle"),
     ("car_audi_etron_gt", "c3c28d91-3547-4b7b-9cc3-68d00d7a6993", 4.92, "vehicle"),
     ("car_audi_q3", "0452bb5a-57b3-4eb2-bcf3-ecec4720565c", 4.50, "vehicle"),
@@ -25,6 +25,9 @@ ASSETS = [
     ("bike_cargo", "98fc8a6b-5c18-4b3d-8135-41697f3df2d1", 2.45, "bike"),
     ("escooter", "79f39744-16e0-4957-9f7f-247f15089c67", 1.15, "prop"),
     ("dog_shepherd", "d45d4039-660e-460d-b6e6-b3c2a4742a6c", 1.05, "animal"),
+    # Use resolution_1K .blend for park_bench so original wood/cast-iron PBR textures are preserved
+    ("park_bench", "5b75d159-90ae-4588-a085-1ecb35c3056a", 1.85, "prop", "resolution_1K"),
+    ("trash_bin", "72ffdfe0-8ea8-4c22-b6e2-bace8221ad0f", 0.95, "prop"),
 ]
 
 HEADERS = {"User-Agent": "Mozilla/5.0"}
@@ -32,7 +35,9 @@ SCENE_UUID = "68aa891f-618c-48fe-9e3e-08a6d43021f6"
 
 manifest = []
 
-for key, aid, target_len, cat in ASSETS:
+for spec in ASSETS:
+    key, aid, target_len, cat = spec[:4]
+    pref_ft = spec[4] if len(spec) > 4 else "gltf"
     print(f"\n--- {key} ({aid}) ---")
     q_url = f"https://www.blenderkit.com/api/v1/search/?query={urllib.parse.quote('asset_base_id:' + aid)}"
     try:
@@ -45,10 +50,12 @@ for key, aid, target_len, cat in ASSETS:
         name = item.get("name", key)
         lic = item.get("license", "unknown")
         author = (item.get("author") or {}).get("fullName", "Unknown")
-        # Prefer gltf (fast direct GLB/zip), fall back to blend
+        # Prefer requested fileType (default gltf), fall back to gltf / blend
         files = item.get("files", [])
-        chosen = next((f for f in files if f.get("fileType") == "gltf"), None) or next(
-            (f for f in files if f.get("fileType") == "blend"), None
+        chosen = (
+            next((f for f in files if f.get("fileType") == pref_ft), None)
+            or next((f for f in files if f.get("fileType") == "gltf"), None)
+            or next((f for f in files if f.get("fileType") == "blend"), None)
         )
         if not chosen or not chosen.get("downloadUrl"):
             print("  No downloadable gltf/blend found")

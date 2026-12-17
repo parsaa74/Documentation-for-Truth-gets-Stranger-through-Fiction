@@ -10,8 +10,11 @@ import {
   smoothstep,
   step,
   sin,
+  dot,
+  floor,
   fract,
   abs,
+  length,
   vec2,
   vec3,
   float,
@@ -28,6 +31,12 @@ import {
   sampleOvalLoop,
   seededRandom,
 } from '../config/site.js';
+import { loadCachedGltf, cloneStaticGltf } from './gltfAssets.js';
+
+const FURNITURE_MODEL_URLS = {
+  park_bench: './assets/models/bremen2026/park_bench.glb',
+  trash_bin: './assets/models/bremen2026/trash_bin.glb',
+};
 
 /**
  * Build a single merged terrain-conforming ribbon BufferGeometry from an array of polylines.
@@ -206,15 +215,47 @@ function buildMergedCurbGeometry(items, sampleTerrainHeight, curbW = 0.24, curbH
  * Shell petrol station, Führring parade ring, Eventzelt, historic stables & horse-walkers,
  * and track-side heritage details grounded directly in 2025/2026 photos & OSM polylines.
  */
-export function createRoadsAndPlacesSystem(scene, terrainSystem) {
+export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
+  const { deferAssets = false } = options;
   const { sampleTerrainHeight, natureData } = terrainSystem;
   const rootGroup = new THREE.Group();
   rootGroup.name = 'Photo-grounded Bremen roads, infrastructure & Galopprennbahn places';
   scene.add(rootGroup);
 
   const uWetness = uniform(0.25);
+  const uRainStrength = uniform(0.0);
   const uDaylight = uniform(0.45);
   const uLampGlow = uniform(0.25);
+
+  const hash2 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
+  const vnoise = Fn(([p]) => {
+    const i = floor(p);
+    const f = fract(p);
+    const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+    return mix(
+      mix(hash2(i), hash2(i.add(vec2(1.0, 0.0))), u.x),
+      mix(hash2(i.add(vec2(0.0, 1.0))), hash2(i.add(vec2(1.0, 1.0))), u.x),
+      u.y
+    );
+  });
+
+  // Procedural wet-road & plaza puddle coverage (weighted higher in asphalt tire-wear tracks)
+  const evalRoadPuddle = Fn(([worldXZ, rutBias]) => {
+    const wetGate = smoothstep(float(0.28), float(0.88), uWetness);
+    const macro = vnoise(worldXZ.mul(0.11));
+    const detail = vnoise(worldXZ.mul(0.37).add(vec2(17.3, 9.1)));
+    const basin = macro.mul(0.68).add(detail.mul(0.32)).add(rutBias.mul(0.26));
+    return smoothstep(float(0.56), float(0.78), basin.mul(wetGate.mul(0.58).add(0.48))).mul(wetGate);
+  });
+
+  // Animated raindrop ripple micro-perturbation inside standing water puddles
+  const evalRainRipple = Fn(([worldXZ]) => {
+    const cellA = length(fract(worldXZ.mul(1.75)).sub(0.5));
+    const cellB = length(fract(worldXZ.mul(2.35).add(vec2(0.37, 0.61))).sub(0.5));
+    const ringA = sin(cellA.mul(28.0).sub(time.mul(9.2))).mul(0.5).add(0.5);
+    const ringB = sin(cellB.mul(24.0).sub(time.mul(7.6))).mul(0.5).add(0.5);
+    return mix(ringA, ringB, float(0.45));
+  });
 
   const texLoader = new THREE.TextureLoader();
   const asphaltNormalTex = texLoader.load('./assets/textures/pbr/asphalt-normal.png');
@@ -313,16 +354,20 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     });
+    const evalWheelWear = Fn(() => {
+      const u = uv().x;
+      const trackA = smoothstep(0.16, 0.0, abs(u.sub(0.26)));
+      const trackB = smoothstep(0.16, 0.0, abs(u.sub(0.74)));
+      return clamp(trackA.add(trackB), 0.0, 1.0);
+    });
     mat.colorNode = Fn(() => {
       const u = uv().x;
       const v = uv().y;
       const grain = sin(positionWorld.x.mul(3.4).add(positionWorld.z.mul(2.9))).mul(0.015).add(
         sin(positionWorld.x.mul(13.5).sub(positionWorld.z.mul(11.2))).mul(0.012)
       );
-      // Darker tire-wear tracks in the two wheel lanes (u ~ 0.25 and 0.75)
-      const trackA = smoothstep(0.16, 0.0, abs(u.sub(0.26)));
-      const trackB = smoothstep(0.16, 0.0, abs(u.sub(0.74)));
-      const wear = clamp(trackA.add(trackB), 0.0, 1.0);
+      // Darker tire-wear tracks in the two wheel lanes (u ~ 0.26 and 0.74)
+      const wear = evalWheelWear();
       let col = mix(vec3(0.115, 0.120, 0.126), vec3(0.082, 0.086, 0.091), wear.mul(0.55)).add(grain);
 
       if (withLaneMarkings) {
@@ -336,11 +381,24 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
         // Slightly weathered thermoplastic road paint
         col = mix(col, vec3(0.68, 0.69, 0.66), paintMask.mul(0.86));
       }
-      // Subtle edge feathering into grass/curb
-      return col.mul(mix(float(1.0), float(0.52), uWetness.mul(0.82)));
+      // Damp asphalt darkening + deepened rainwater puddle albedo in tire ruts
+      col = col.mul(mix(float(1.0), float(0.52), uWetness.mul(0.82)));
+      const roadPuddle = evalRoadPuddle(positionWorld.xz, wear);
+      return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
     })();
-    mat.normalNode = normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.55)), vec2(0.85, 0.85));
-    mat.roughnessNode = Fn(() => mix(float(0.88), float(0.22), uWetness.mul(0.85)))();
+    mat.normalNode = Fn(() => {
+      const roadPuddle = evalRoadPuddle(positionWorld.xz, evalWheelWear());
+      const nScale = float(0.85).mul(float(1.0).sub(roadPuddle.mul(0.88)));
+      return normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.55)).rgb, vec2(nScale, nScale));
+    })();
+    mat.roughnessNode = Fn(() => {
+      const roadPuddle = evalRoadPuddle(positionWorld.xz, evalWheelWear());
+      const baseRough = mix(float(0.88), float(0.24), uWetness.mul(0.82));
+      const rainRipple = evalRainRipple(positionWorld.xz);
+      const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
+      return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+    })();
+    mat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, evalWheelWear()).mul(0.14))();
     return mat;
   }
 
@@ -377,6 +435,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
+  const evalCycleRut = Fn(() => smoothstep(0.24, 0.0, abs(uv().x.sub(0.5))).mul(0.35));
   redCycleMat.colorNode = Fn(() => {
     const brickU = fract(uv().x.mul(7.0));
     const brickV = fract(uv().y.mul(4.5));
@@ -385,10 +444,23 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     // Authentic muted Bremen terracotta-red brick pavers
     const brickCol = vec3(0.27, 0.125, 0.095).add(tone);
     const jointCol = vec3(0.11, 0.095, 0.088);
-    return mix(jointCol, brickCol, mortar.mul(0.78).add(0.22)).mul(mix(float(1.0), float(0.60), uWetness.mul(0.75)));
+    const col = mix(jointCol, brickCol, mortar.mul(0.78).add(0.22)).mul(mix(float(1.0), float(0.60), uWetness.mul(0.75)));
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
+    return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
   })();
-  redCycleMat.normalNode = normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.95)), vec2(0.55, 0.55));
-  redCycleMat.roughnessNode = Fn(() => mix(float(0.90), float(0.42), uWetness.mul(0.75)))();
+  redCycleMat.normalNode = Fn(() => {
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
+    const nScale = float(0.55).mul(float(1.0).sub(roadPuddle.mul(0.88)));
+    return normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.95)).rgb, vec2(nScale, nScale));
+  })();
+  redCycleMat.roughnessNode = Fn(() => {
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
+    const baseRough = mix(float(0.90), float(0.42), uWetness.mul(0.75));
+    const rainRipple = evalRainRipple(positionWorld.xz);
+    const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
+    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+  })();
+  redCycleMat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, evalCycleRut()).mul(0.14))();
 
   if (redCycleways.length > 0) {
     const g = buildMergedRibbonGeometry(redCycleways, sampleTerrainHeight, 0.13, 5.0);
@@ -412,10 +484,23 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     const warm = sin(positionWorld.x.mul(0.6).sub(positionWorld.z.mul(0.5))).mul(0.015);
     const slab = vec3(0.285, 0.278, 0.258).add(warm);
     const joint = vec3(0.145, 0.142, 0.135);
-    return mix(joint, slab, seam.mul(0.72).add(0.28)).mul(mix(float(1.0), float(0.58), uWetness.mul(0.75)));
+    const col = mix(joint, slab, seam.mul(0.72).add(0.28)).mul(mix(float(1.0), float(0.58), uWetness.mul(0.75)));
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
+    return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
   })();
-  paverMat.normalNode = normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.8)), vec2(0.5, 0.5));
-  paverMat.roughnessNode = Fn(() => mix(float(0.91), float(0.38), uWetness.mul(0.75)))();
+  paverMat.normalNode = Fn(() => {
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
+    const nScale = float(0.50).mul(float(1.0).sub(roadPuddle.mul(0.88)));
+    return normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.8)).rgb, vec2(nScale, nScale));
+  })();
+  paverMat.roughnessNode = Fn(() => {
+    const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
+    const baseRough = mix(float(0.91), float(0.38), uWetness.mul(0.75));
+    const rainRipple = evalRainRipple(positionWorld.xz);
+    const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
+    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+  })();
+  paverMat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, float(0.0)).mul(0.14))();
 
   if (stoneFootpaths.length > 0) {
     const g = buildMergedRibbonGeometry(stoneFootpaths, sampleTerrainHeight, 0.125, 5.0);
@@ -561,7 +646,6 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
   }
   addBox(busStopGroup, [4.3, 2.25, 0.04], [0, 1.32, -0.82], glassShelterMat);
   addBox(busStopGroup, [0.04, 2.25, 1.55], [-2.15, 1.32, -0.05], glassShelterMat);
-  addBox(busStopGroup, [2.8, 0.08, 0.44], [0.4, 0.48, -0.52], woodBenchMat);
   // Official German yellow/green circular "H" Haltestelle sign on pole!
   addBox(busStopGroup, [0.07, 2.9, 0.07], [2.7, 1.45, 0.45], galvSteelMat);
   const hSignCanvas = document.createElement('canvas');
@@ -789,18 +873,139 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     addBox(rootGroup, [8.8, 0.82, 0.09], [wx, wy + 0.45, wz], mat, [0, TRACK_ROTATION, 0]);
   }
 
-  // Classic wooden park benches along the Grandstand lawn apron & Sattelplatz promenade
+  // Real Draco GLB street furniture: Victorian park benches (`park_bench.glb`, 1.85m wide, seat faces +Z)
+  // and urban trash bins (`trash_bin.glb`, 0.95m tall) placed cleanly across Grandstand lawn,
+  // Sattelplatz promenade, ATLANTIC Hotel forecourt, and Bus 25 waiting zone.
+  const furnitureGroup = new THREE.Group();
+  furnitureGroup.name = 'Street furniture (park benches & urban trash bins)';
+  rootGroup.add(furnitureGroup);
+
+  const benchSlots = [];
+  const binSlots = [];
+
+  const registerFurnitureSlot = (slotList, parent, pos, yaw, label) => {
+    const anchor = new THREE.Group();
+    anchor.name = label;
+    anchor.position.set(pos[0], pos[1], pos[2]);
+    anchor.rotation.y = yaw;
+    parent.add(anchor);
+    slotList.push(anchor);
+    return anchor;
+  };
+
+  const cosBs = Math.cos(0.142);
+  const sinBs = Math.sin(0.142);
+  const busLocalToWorld = (lx, lz) => [
+    bsX + lx * cosBs + lz * sinBs,
+    bsZ - lx * sinBs + lz * cosBs,
+  ];
+
+  // 10 benches along the Grandstand lawn apron (facing -Z in towerLocal -> straight onto the racecourse)
   for (let i = 0; i < 10; i++) {
     const [wx, wz] = towerToWorld(8 + i * 5.8, -5.2);
-    const wy = sampleTerrainHeight(wx, wz);
-    const bg = new THREE.Group();
-    bg.position.set(wx, wy, wz);
-    bg.rotation.y = TOWER_ROTATION;
-    addBox(bg, [1.85, 0.08, 0.46], [0, 0.46, 0], woodBenchMat);
-    addBox(bg, [1.85, 0.42, 0.07], [0, 0.78, 0.22], woodBenchMat, [-0.14, 0, 0]);
-    addBox(bg, [0.08, 0.46, 0.42], [-0.76, 0.23, 0], darkSteelMat);
-    addBox(bg, [0.08, 0.46, 0.42], [0.76, 0.23, 0], darkSteelMat);
-    rootGroup.add(bg);
+    registerFurnitureSlot(
+      benchSlots,
+      furnitureGroup,
+      [wx, sampleTerrainHeight(wx, wz), wz],
+      TOWER_ROTATION + Math.PI,
+      `Park Bench (Grandstand apron #${i + 1})`
+    );
+  }
+
+  // 4 benches along the Sattelplatz promenade under the glass conservatory (centered between canopy columns,
+  // seated facing +Z in towerLocal toward the Führring parade ring & plaza)
+  for (const [idx, lx] of [29.4, 39.0, 48.7, 58.4].entries()) {
+    const [wx, wz] = towerToWorld(lx, 29.0);
+    registerFurnitureSlot(
+      benchSlots,
+      furnitureGroup,
+      [wx, sampleTerrainHeight(wx, wz) + 0.12, wz],
+      TOWER_ROTATION,
+      `Park Bench (Sattelplatz promenade #${idx + 1})`
+    );
+  }
+
+  // 2 benches at the BSAG Bus 25 "Rennplatz" waiting zone (facing +Z toward Ludwig-Roselius-Allee)
+  registerFurnitureSlot(
+    benchSlots,
+    busStopGroup,
+    [0.35, 0, -0.34],
+    0,
+    'Park Bench (Bus 25 shelter)'
+  );
+  {
+    const [wx, wz] = busLocalToWorld(6.1, -0.15);
+    registerFurnitureSlot(
+      benchSlots,
+      furnitureGroup,
+      [wx, sampleTerrainHeight(wx, wz) + 0.125, wz],
+      0.142,
+      'Park Bench (Bus 25 waiting promenade)'
+    );
+  }
+
+  // 9 urban trash bins beside key benches, ATLANTIC Hotel forecourt edge, Sattelplatz, and Bus 25 shelter
+  const towerBinSpecs = [
+    { lx: 6.4, lz: -5.2, yOff: 0.0, yaw: TOWER_ROTATION + Math.PI, label: 'Trash Bin (Grandstand west)' },
+    { lx: 34.1, lz: -5.2, yOff: 0.0, yaw: TOWER_ROTATION + Math.PI, label: 'Trash Bin (Grandstand center)' },
+    { lx: 61.8, lz: -5.2, yOff: 0.0, yaw: TOWER_ROTATION + Math.PI, label: 'Trash Bin (Grandstand east)' },
+    { lx: 27.6, lz: 29.0, yOff: 0.12, yaw: TOWER_ROTATION, label: 'Trash Bin (Sattelplatz west)' },
+    { lx: 60.2, lz: 29.0, yOff: 0.12, yaw: TOWER_ROTATION, label: 'Trash Bin (Sattelplatz east)' },
+    { lx: -17.5, lz: 22.2, yOff: 0.12, yaw: TOWER_ROTATION, label: 'Trash Bin (ATLANTIC Hotel forecourt east)' },
+    { lx: -37.5, lz: 22.5, yOff: 0.12, yaw: TOWER_ROTATION, label: 'Trash Bin (ATLANTIC Hotel forecourt west)' },
+  ];
+  for (const spec of towerBinSpecs) {
+    const [wx, wz] = towerToWorld(spec.lx, spec.lz);
+    registerFurnitureSlot(
+      binSlots,
+      furnitureGroup,
+      [wx, sampleTerrainHeight(wx, wz) + spec.yOff, wz],
+      spec.yaw,
+      spec.label
+    );
+  }
+  registerFurnitureSlot(
+    binSlots,
+    busStopGroup,
+    [2.28, 0, -0.34],
+    0,
+    'Trash Bin (Bus 25 shelter)'
+  );
+  {
+    const [wx, wz] = busLocalToWorld(7.7, -0.15);
+    registerFurnitureSlot(
+      binSlots,
+      furnitureGroup,
+      [wx, sampleTerrainHeight(wx, wz) + 0.125, wz],
+      0.142,
+      'Trash Bin (Bus 25 waiting zone)'
+    );
+  }
+
+  let furnitureHydratePromise = null;
+  function hydrateAssets() {
+    if (furnitureHydratePromise) return furnitureHydratePromise;
+    furnitureHydratePromise = Promise.all([
+      loadCachedGltf(FURNITURE_MODEL_URLS.park_bench)
+        .then((gltf) => {
+          for (const slot of benchSlots) {
+            if (slot.children.length === 0) slot.add(cloneStaticGltf(gltf));
+          }
+        })
+        .catch(() => {}),
+      loadCachedGltf(FURNITURE_MODEL_URLS.trash_bin)
+        .then((gltf) => {
+          for (const slot of binSlots) {
+            if (slot.children.length === 0) slot.add(cloneStaticGltf(gltf));
+          }
+        })
+        .catch(() => {}),
+    ]);
+    return furnitureHydratePromise;
+  }
+
+  if (!deferAssets) {
+    hydrateAssets();
   }
 
   // --- 4F. Parked & Moving 2026 Modern Bremen Vehicles handled by src/world/bremen2026.js ---
@@ -885,6 +1090,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
 
   function updateFromWeather(state) {
     uWetness.value = state.wetness;
+    uRainStrength.value = state.rainStrength ?? 0;
     uDaylight.value = state.daylight;
     uLampGlow.value = THREE.MathUtils.smoothstep(1 - state.daylight, 0.35, 0.85);
   }
@@ -893,6 +1099,10 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem) {
     rootGroup,
     roadCount: majorRoads.length + minorRoads.length,
     pathCount: redCycleways.length + stoneFootpaths.length + gravelPaths.length,
+    benchCount: benchSlots.length,
+    binCount: binSlots.length,
+    hydrateAssets,
+    hydrateFurniture: hydrateAssets,
     isOnHardInfrastructure,
     updateFromWeather,
   };
