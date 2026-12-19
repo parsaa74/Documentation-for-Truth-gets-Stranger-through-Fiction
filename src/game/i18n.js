@@ -265,6 +265,8 @@ export const UI_STRINGS = {
     'prompt.landmarkLogLabel': 'Log field note: {title}',
     'prompt.landmarkPhoto': '{title} · Press C to photograph',
     'prompt.landmarkPhotoLabel': 'Photograph {title}',
+    'prompt.jumpFence': 'Jump over fence',
+    'prompt.spaceKey': 'Space',
 
     // Toasts
     'toast.questComplete': 'Quest Complete — {title}',
@@ -477,6 +479,8 @@ export const UI_STRINGS = {
     'prompt.landmarkLogLabel': 'Feldnotiz eintragen: {title}',
     'prompt.landmarkPhoto': '{title} · C drücken zum Fotografieren',
     'prompt.landmarkPhotoLabel': '{title} fotografieren',
+    'prompt.jumpFence': 'Über Zaun springen',
+    'prompt.spaceKey': 'Leertaste',
 
     // Toasts
     'toast.questComplete': 'Spurensuche abgeschlossen — {title}',

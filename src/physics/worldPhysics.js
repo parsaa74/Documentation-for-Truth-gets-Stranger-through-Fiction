@@ -2,20 +2,10 @@ import * as THREE from 'three/webgpu';
 import {
   GROUND_DEPTH,
   GROUND_WIDTH,
-  PHOTO_STAIR_CENTER_X,
-  PHOTO_STAIR_LANDING_Y,
-  PHOTO_STAIR_LOWER_Z,
-  PHOTO_STAIR_RISE,
-  PHOTO_STAIR_STEP_COUNT,
-  PHOTO_STAIR_UPPER_Z,
-  PHOTO_STAIR_WIDTH,
   REAR_STAIR_CENTER,
-  REAR_STAIR_INNER_RADIUS,
-  REAR_STAIR_LEVELS,
-  REAR_STAIR_OUTER_RADIUS,
-  REAR_STAIR_START_ANGLE,
   TOWER_POSITION,
   TOWER_ROTATION,
+  TOWER_STAIR_SPEC,
   TOWER_STORY_FLOORS,
   UP_AXIS,
   towerLocalToWorld,
@@ -56,16 +46,165 @@ const SURFACE_TRACTION = {
 };
 
 export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors, options = {}) {
-  const { deferRapier = false } = options;
+  const { deferRapier = false, extraColliders = [] } = options;
 
   let rapierReady = false;
   let rapierInitPromise = null;
+  let RAPIER_REF = null;
   let world = null;
   let controller = null;
   let playerBody = null;
   let playerCollider = null;
   let hasTeleported = false;
   const doorColliders = new Map();
+  const pendingStaticColliders = [...extraColliders];
+  const pendingTrimeshObjects = [];
+  const vaultableFences = [];
+  let dynamicObstaclesProvider = null;
+  let totalStaticColliders = 0;
+
+  function registerVaultableFence(item, collider = null) {
+    if (!item || !item.vaultable || item.type === 'cylinder') return;
+    const sx = Math.max(0.04, item.sx || 0.2);
+    const sy = Math.max(0.04, item.sy || 0.2);
+    const sz = Math.max(0.04, item.sz || 0.2);
+    const yaw = item.yaw || 0;
+    const hx = sx * 0.5;
+    const hy = sy * 0.5;
+    const hz = sz * 0.5;
+    vaultableFences.push({
+      x: item.x,
+      y: item.y,
+      z: item.z,
+      hx,
+      hy,
+      hz,
+      topY: item.y + hy,
+      bottomY: item.y - hy,
+      yaw,
+      cosY: Math.cos(yaw),
+      sinY: Math.sin(yaw),
+      thinAxis: hz <= hx ? 'z' : 'x',
+      collider,
+    });
+  }
+
+  function createSingleStaticCollider(item) {
+    if (!world || !RAPIER_REF || !item) return;
+    const RAPIER = RAPIER_REF;
+    if (item.type === 'cylinder') {
+      const r = Math.max(0.06, item.r ?? item.radius ?? 0.3);
+      const h = Math.max(0.1, item.h ?? item.height ?? 1.8);
+      const c = RAPIER.ColliderDesc.cylinder(h * 0.5, r).setTranslation(item.x, item.y, item.z);
+      world.createCollider(c);
+      totalStaticColliders++;
+      return;
+    }
+    const sx = Math.max(0.04, item.sx || 0.2);
+    const sy = Math.max(0.04, item.sy || 0.2);
+    const sz = Math.max(0.04, item.sz || 0.2);
+    const q = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, item.yaw || 0);
+    if (item.pitchX) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), item.pitchX));
+    if (item.rollZ) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), item.rollZ));
+    const c = RAPIER.ColliderDesc.cuboid(sx * 0.5, sy * 0.5, sz * 0.5)
+      .setTranslation(item.x, item.y, item.z)
+      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+    const col = world.createCollider(c);
+    totalStaticColliders++;
+    if (item.vaultable) registerVaultableFence(item, col);
+  }
+
+  function buildStaticTrimeshFromObject(object3D, opts = {}) {
+    if (!world || !RAPIER_REF || !object3D) return 0;
+    const RAPIER = RAPIER_REF;
+    const { excludeTowerBox = true, excludeGroundMat = true } = opts;
+    object3D.updateMatrixWorld(true);
+
+    const verts = [];
+    const indices = [];
+    const vA = new THREE.Vector3();
+    const vB = new THREE.Vector3();
+    const vC = new THREE.Vector3();
+    const mid = new THREE.Vector3();
+    const locMid = new THREE.Vector3();
+
+    const shouldSkipTri = () => {
+      if (!excludeTowerBox) return false;
+      mid.addVectors(vA, vB).add(vC).multiplyScalar(1 / 3);
+      worldToTowerLocal(mid, locMid);
+      return (
+        locMid.x > -3.7 &&
+        locMid.x < 5.0 &&
+        locMid.z > -3.8 &&
+        locMid.z < 7.0
+      );
+    };
+
+    object3D.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+      if (excludeGroundMat) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        if (mats.every((m) => m?.name && (m.name.includes('Ground') || m.name.includes('Base')))) return;
+      }
+      const pos = obj.geometry.attributes.position;
+      const idx = obj.geometry.index;
+      const matW = obj.matrixWorld;
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        vA.fromBufferAttribute(pos, i0).applyMatrix4(matW);
+        vB.fromBufferAttribute(pos, i1).applyMatrix4(matW);
+        vC.fromBufferAttribute(pos, i2).applyMatrix4(matW);
+        // Skip degenerate slivers
+        const abx = vB.x - vA.x, aby = vB.y - vA.y, abz = vB.z - vA.z;
+        const acx = vC.x - vA.x, acy = vC.y - vA.y, acz = vC.z - vA.z;
+        const cx = aby * acz - abz * acy;
+        const cy = abz * acx - abx * acz;
+        const cz = abx * acy - aby * acx;
+        if (cx * cx + cy * cy + cz * cz < 1e-6) continue;
+        if (shouldSkipTri()) continue;
+        const base = verts.length / 3;
+        verts.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+        // Double-sided winding guarantees reliable collision against single-sided LoD2 wall faces
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 1);
+      }
+    });
+
+    if (indices.length < 3) return 0;
+    try {
+      const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(indices));
+      world.createCollider(desc);
+      totalStaticColliders++;
+      return indices.length / 6;
+    } catch (err) {
+      console.warn('Failed to create static trimesh collider:', err);
+      return 0;
+    }
+  }
+
+  function addStaticColliders(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    if (rapierReady && world && RAPIER_REF) {
+      for (const item of list) createSingleStaticCollider(item);
+    } else {
+      for (const item of list) pendingStaticColliders.push(item);
+    }
+  }
+
+  function addStaticTrimeshFromObject(object3D, opts = {}) {
+    if (!object3D) return;
+    if (rapierReady && world && RAPIER_REF) {
+      buildStaticTrimeshFromObject(object3D, opts);
+    } else {
+      pendingTrimeshObjects.push({ object3D, opts });
+    }
+  }
+
+  function setDynamicObstaclesProvider(fn) {
+    dynamicObstaclesProvider = typeof fn === 'function' ? fn : null;
+  }
 
   // Player kinematic motion state
   const state = {
@@ -100,6 +239,20 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     bikeSteer: 0,
     bikeLean: 0,
     bikeSpeed: 0,
+    // Athletic hand-planted fence-vault state
+    vaulting: false,
+    vaultProgress: 0,
+    vaultDuration: 0.60,
+    vaultYaw: 0,
+    vaultHeight: 1.1,
+    vaultStart: new THREE.Vector3(),
+    vaultEnd: new THREE.Vector3(),
+    vaultRailPos: new THREE.Vector3(),
+    vaultRailRight: new THREE.Vector3(1, 0, 0),
+    vaultRailT: 0.48,
+    vaultPeakFootY: 0,
+    vaultExitSpeed: 1.5,
+    vaultCooldown: 0,
   };
 
   function syncDoorColliders() {
@@ -119,6 +272,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         const mod = await import('@dimforge/rapier3d-compat');
         const RAPIER = mod.default || mod;
         await RAPIER.init();
+        RAPIER_REF = RAPIER;
         world = new RAPIER.World({ x: 0, y: GRAVITY, z: 0 });
 
         // 1. Surveyed DGM1 heightfield collider (129x129 sampled directly from real Bremen LiDAR!)
@@ -142,12 +296,16 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         );
         world.createCollider(hfDesc);
 
-        // Helper: place an oriented box collider in tower-local space
+        // Helper: place an oriented box collider in tower-local space (supports yaw, X pitch & Z roll for ramps!)
         const towerQuat = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, TOWER_ROTATION);
-        const addTowerBoxCollider = (sx, sy, sz, lx, ly, lz, extraYaw = 0) => {
+        const X_AXIS = new THREE.Vector3(1, 0, 0);
+        const Z_AXIS = new THREE.Vector3(0, 0, 1);
+        const addTowerBoxCollider = (sx, sy, sz, lx, ly, lz, extraYaw = 0, extraPitchX = 0, extraRollZ = 0) => {
           const pos = towerLocalToWorld(lx, ly, lz);
           const q = towerQuat.clone();
           if (extraYaw !== 0) q.multiply(new THREE.Quaternion().setFromAxisAngle(UP_AXIS, extraYaw));
+          if (extraPitchX !== 0) q.multiply(new THREE.Quaternion().setFromAxisAngle(X_AXIS, extraPitchX));
+          if (extraRollZ !== 0) q.multiply(new THREE.Quaternion().setFromAxisAngle(Z_AXIS, extraRollZ));
           const desc = RAPIER.ColliderDesc.cuboid(sx * 0.5, sy * 0.5, sz * 0.5)
             .setTranslation(pos.x, pos.y, pos.z)
             .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
@@ -180,49 +338,100 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
           doorColliders.set(door.index, col);
         });
 
-        // Photo-aligned straight side stair treads + top landing + bridge to rear landing
-        const run = PHOTO_STAIR_UPPER_Z - PHOTO_STAIR_LOWER_Z;
-        for (let i = 0; i < PHOTO_STAIR_STEP_COUNT; i++) {
-          const p = i / (PHOTO_STAIR_STEP_COUNT - 1);
-          addTowerBoxCollider(
-            PHOTO_STAIR_WIDTH + 0.12,
-            0.14,
-            0.38,
-            PHOTO_STAIR_CENTER_X,
-            0.09 + p * PHOTO_STAIR_RISE,
-            PHOTO_STAIR_LOWER_Z + p * run
-          );
+        // Solid architectural concrete foundation plinth + rear apron access ramp
+        const pl = TOWER_STAIR_SPEC.plinth;
+        addTowerBoxCollider(
+          pl.x1 - pl.x0,
+          0.32,
+          pl.z1 - pl.z0,
+          (pl.x0 + pl.x1) * 0.5,
+          pl.topY - 0.16,
+          (pl.z0 + pl.z1) * 0.5
+        );
+        const ra = TOWER_STAIR_SPEC.rearApronRamp;
+        {
+          const raZ0 = ra.z0 - 0.10;
+          const raZ1 = ra.z1 + 0.18;
+          const raY0 = ra.y0;
+          const raY1 = ra.y1 - 0.06;
+          const dz = raZ1 - raZ0;
+          const dy = raY1 - raY0; // negative (slopes down toward +Z)
+          const len = Math.hypot(dz, dy);
+          const pitch = Math.atan2(dy, dz); // negative -> -pitch tilts +Z downward!
+          const thick = 0.24;
+          const midZ = (raZ0 + raZ1) * 0.5 + Math.sin(pitch) * (thick * 0.5);
+          const midY = (raY0 + raY1) * 0.5 - Math.cos(pitch) * (thick * 0.5);
+          addTowerBoxCollider(ra.x1 - ra.x0, thick, len, (ra.x0 + ra.x1) * 0.5, midY, midZ, 0, -pitch, 0);
         }
-        addTowerBoxCollider(1.12, 0.16, 1.12, PHOTO_STAIR_CENTER_X, PHOTO_STAIR_LANDING_Y - 0.08, 2.3);
-        addTowerBoxCollider(1.56, 0.16, 0.92, 3.08, 4.24, 2.72);
 
-        // Rear spiral landings & walkable helical steps
-        REAR_STAIR_LEVELS.forEach((lvl) => {
-          addTowerBoxCollider(2.26, 0.16, 0.9, REAR_STAIR_CENTER.x, lvl - 0.04, 2.72);
-        });
-        const treadCenterR = (REAR_STAIR_OUTER_RADIUS + REAR_STAIR_INNER_RADIUS) * 0.5;
-        const treadLen = REAR_STAIR_OUTER_RADIUS - REAR_STAIR_INNER_RADIUS;
-        for (let seg = 0; seg < REAR_STAIR_LEVELS.length - 1; seg++) {
-          const y0 = REAR_STAIR_LEVELS[seg];
-          const y1 = REAR_STAIR_LEVELS[seg + 1];
-          const steps = Math.max(12, Math.round((y1 - y0) / 0.17));
-          for (let s = 0; s < steps; s++) {
-            const p = s / steps;
-            const angle = REAR_STAIR_START_ANGLE + (seg + p) * Math.PI * 2;
-            addTowerBoxCollider(
-              treadLen + 0.08,
-              0.1,
-              0.4,
-              REAR_STAIR_CENTER.x + Math.cos(angle) * treadCenterR,
-              THREE.MathUtils.lerp(y0, y1, p) - 0.02,
-              REAR_STAIR_CENTER.y + Math.sin(angle) * treadCenterR,
-              -angle
-            );
+        // All 7 straight steel stair flights: continuous inclined ramp colliders + solid side guardrail barriers!
+        for (const fl of TOWER_STAIR_SPEC.flights) {
+          const isZ = fl.axis === 'z';
+          const runSigned = isZ ? fl.z1 - fl.z0 : fl.x1 - fl.x0;
+          const sign = Math.sign(runSigned) || 1;
+          const runAbs = Math.abs(runSigned);
+          const rise = fl.y1 - fl.y0;
+          const pitch = Math.atan2(rise, runAbs);
+          const rampThick = 0.18;
+          // Extend ONLY downward into the lower landing so the upper edge lands 100% flush with y1 (zero lip!)
+          const extBot = 0.22;
+          const extTop = 0.0;
+          const totalLen = Math.hypot(runAbs, rise) + extBot + extTop;
+          const centerShiftAlongRun = (extTop - extBot) * 0.5;
+          const midY0 = (fl.y0 + fl.y1) * 0.5 + centerShiftAlongRun * Math.sin(pitch);
+          const midY = midY0 - Math.cos(pitch) * (rampThick * 0.5);
+          const railOff = fl.width * 0.5 + 0.05;
+          const railH = 1.15;
+
+          if (isZ) {
+            const midZ0 = (fl.z0 + fl.z1) * 0.5 + sign * centerShiftAlongRun * Math.cos(pitch);
+            const midZ = midZ0 + sign * Math.sin(pitch) * (rampThick * 0.5);
+            addTowerBoxCollider(fl.width + 0.08, rampThick, totalLen, fl.centerX, midY, midZ, 0, -sign * pitch, 0);
+            // Solid side guardrail colliders along inclined flight
+            const rLen = Math.hypot(runAbs, rise);
+            const rMidZ = (fl.z0 + fl.z1) * 0.5;
+            const rMidY = (fl.y0 + fl.y1) * 0.5 + railH * 0.5;
+            for (const sOff of [-railOff, railOff]) {
+              addTowerBoxCollider(0.08, railH, rLen, fl.centerX + sOff, rMidY, rMidZ, 0, -sign * pitch, 0);
+            }
+          } else {
+            const midX0 = (fl.x0 + fl.x1) * 0.5 + sign * centerShiftAlongRun * Math.cos(pitch);
+            const midX = midX0 + sign * Math.sin(pitch) * (rampThick * 0.5);
+            addTowerBoxCollider(totalLen, rampThick, fl.width + 0.08, midX, midY, fl.centerZ, 0, 0, sign * pitch);
+            // Solid side guardrail colliders along inclined flight
+            const rLen = Math.hypot(runAbs, rise);
+            const rMidX = (fl.x0 + fl.x1) * 0.5;
+            const rMidY = (fl.y0 + fl.y1) * 0.5 + railH * 0.5;
+            for (const sOff of [-railOff, railOff]) {
+              addTowerBoxCollider(rLen, railH, 0.06, rMidX, rMidY, fl.centerZ + sOff, 0, 0, sign * pitch);
+            }
           }
         }
 
-        // 2b. Neighboring venue colliders (Historic Grandstand & ATLANTIC Hotel Terrace)
-        // Leaves the tower's open arched ground walkway & side stair 100% passable!
+        // Flush balcony & mid-landing slab colliders (top surface exact at ld.y!)
+        for (const ld of TOWER_STAIR_SPEC.landings) {
+          addTowerBoxCollider(
+            ld.x1 - ld.x0,
+            0.14,
+            ld.z1 - ld.z0,
+            (ld.x0 + ld.x1) * 0.5,
+            ld.y - 0.07,
+            (ld.z0 + ld.z1) * 0.5
+          );
+        }
+
+        // Solid perimeter waist-high guardrail colliders on every balcony & mid-landing (100% fall-proof!)
+        for (const [x0, z0, x1, z1, y] of TOWER_STAIR_SPEC.guardrails) {
+          const len = Math.hypot(x1 - x0, z1 - z0);
+          if (len < 0.05) continue;
+          const yaw = -Math.atan2(z1 - z0, x1 - x0);
+          addTowerBoxCollider(len + 0.04, 1.15, 0.08, (x0 + x1) * 0.5, y + 0.58, (z0 + z1) * 0.5, yaw);
+        }
+
+        // 2b. Tower glazed under-arch walls, west glass skybridge & neighboring venue colliders
+        addTowerBoxCollider(5.32, 2.75, 0.16, 0, 1.92, -1.55); // Front under-arch glazed corridor wall
+        addTowerBoxCollider(5.32, 2.75, 0.16, 0, 1.92, 1.55); // Rear under-arch glazed corridor wall
+        addTowerBoxCollider(2.40, 2.60, 3.20, -4.32, 2.00, 0.0); // West glass skybridge to ATLANTIC Hotel
         addTowerBoxCollider(58.0, 9.5, 21.0, 33.8, 4.7, 8.6); // Historic Grandstand
         addTowerBoxCollider(27.5, 7.0, 22.0, -19.1, 3.5, 8.8); // ATLANTIC Hotel Restaurant Terrace
         addTowerBoxCollider(64.5, 18.0, 26.0, -65.2, 9.0, 4.0); // ATLANTIC Hotel 4-story wing
@@ -235,6 +444,18 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
             tree.z
           );
           world.createCollider(c);
+          totalStaticColliders++;
+        }
+
+        // 3b. All registered world static colliders (fences, rails, horses, venues, vehicles, NPCs, props)
+        while (pendingStaticColliders.length > 0) {
+          createSingleStaticCollider(pendingStaticColliders.shift());
+        }
+
+        // 3c. Any queued architectural LoD2 / OSM building trimesh colliders
+        while (pendingTrimeshObjects.length > 0) {
+          const entry = pendingTrimeshObjects.shift();
+          buildStaticTrimeshFromObject(entry.object3D, entry.opts);
         }
 
         // 4. Kinematic character controller + player capsule synced to current worldPos
@@ -249,10 +470,10 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
           playerBody
         );
         controller = world.createCharacterController(0.03);
-        controller.enableAutostep(0.42, 0.22, true);
-        controller.enableSnapToGround(0.38);
-        controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(50));
-        controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(56));
+        controller.enableAutostep(0.45, 0.08, true);
+        controller.enableSnapToGround(0.55);
+        controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(58));
+        controller.setMinSlopeSlideAngle(THREE.MathUtils.degToRad(62));
         controller.setApplyImpulsesToDynamicBodies(true);
 
         rapierReady = true;
@@ -306,6 +527,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     state.bikeSpeed = 0;
     state.bikeSteer = 0;
     state.bikeLean = 0;
+    state.vaulting = false;
+    state.vaultProgress = 0;
+    state.vaultCooldown = 0;
 
     if (lookTarget) {
       const dummyCam = new THREE.PerspectiveCamera();
@@ -317,19 +541,333 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     }
   }
 
+  const surfLocTmp = new THREE.Vector3();
+
+  /**
+   * Exact analytical sampler for Commentator Tower stairs, landings, concrete plinth & interior floors.
+   * Returns continuous mean tread-top height (zero capsule-on-ramp hover!) and exact step-flight state.
+   */
+  function sampleTowerSurface(worldPos = state.worldPos) {
+    worldToTowerLocal(worldPos, surfLocTmp);
+    const lx = surfLocTmp.x;
+    const lz = surfLocTmp.z;
+    const footY = worldPos.y - FOOT_OFFSET;
+
+    let best = null;
+    let bestErr = Infinity;
+
+    // 1. Check all 7 engineered straight steel flights
+    for (let i = 0; i < TOWER_STAIR_SPEC.flights.length; i++) {
+      const fl = TOWER_STAIR_SPEC.flights[i];
+      const halfW = fl.width * 0.5 + 0.16;
+      let tRaw = -99;
+      if (fl.axis === 'z') {
+        if (Math.abs(lx - fl.centerX) <= halfW) {
+          tRaw = (lz - fl.z0) / (fl.z1 - fl.z0);
+        }
+      } else {
+        if (Math.abs(lz - fl.centerZ) <= halfW) {
+          tRaw = (lx - fl.x0) / (fl.x1 - fl.x0);
+        }
+      }
+      if (tRaw >= -0.04 && tRaw <= 1.03) {
+        const tClamped = THREE.MathUtils.clamp(tRaw, 0, 1);
+        const rampTopY = THREE.MathUtils.lerp(fl.y0, fl.y1, tClamped);
+        const err = Math.abs(footY - rampTopY);
+        if (err < 0.78 && err < bestErr) {
+          const stepRise = (fl.y1 - fl.y0) / fl.steps;
+          const u = tRaw * fl.steps;
+          const continuousY =
+            u < 0.5
+              ? fl.y0 + stepRise * THREE.MathUtils.smoothstep(u, -0.45, 0.5)
+              : fl.y0 + Math.min(fl.steps, u + 0.5) * stepRise;
+          bestErr = err;
+          best = {
+            onTowerSurface: true,
+            onFlight: tRaw >= -0.02 && tRaw <= 1.01,
+            flight: fl,
+            rampTopY,
+            continuousY,
+          };
+        }
+      }
+    }
+
+    // 2. Check all 9 flush steel balconies & turnaround mid-landings
+    for (let i = 0; i < TOWER_STAIR_SPEC.landings.length; i++) {
+      const ld = TOWER_STAIR_SPEC.landings[i];
+      if (lx >= ld.x0 - 0.08 && lx <= ld.x1 + 0.08 && lz >= ld.z0 - 0.08 && lz <= ld.z1 + 0.08) {
+        const err = Math.abs(footY - ld.y);
+        // Prefer flight on the tiny overlap strip only when still clearly ascending/descending
+        const penalty = best && best.onFlight ? 0.14 : 0;
+        if (err < 0.65 && err + penalty < bestErr) {
+          bestErr = err;
+          best = {
+            onTowerSurface: true,
+            onFlight: false,
+            flight: null,
+            rampTopY: ld.y,
+            continuousY: ld.y,
+          };
+        }
+      }
+    }
+
+    // 3. Interior concrete floor slabs
+    if (Math.abs(lx) < 3.05 && lz > -2.18 && lz < 2.22) {
+      for (let i = 0; i < TOWER_STORY_FLOORS.length; i++) {
+        const fy = TOWER_STORY_FLOORS[i];
+        const err = Math.abs(footY - fy);
+        if (err < 0.55 && err < bestErr) {
+          bestErr = err;
+          best = {
+            onTowerSurface: true,
+            onFlight: false,
+            flight: null,
+            rampTopY: fy,
+            continuousY: fy,
+          };
+        }
+      }
+    }
+
+    // 4. Concrete foundation plinth
+    const pl = TOWER_STAIR_SPEC.plinth;
+    if (lx >= pl.x0 - 0.05 && lx <= pl.x1 + 0.05 && lz >= pl.z0 - 0.05 && lz <= pl.z1 + 0.05) {
+      const err = Math.abs(footY - pl.topY);
+      const penalty = best && best.onFlight ? 0.20 : 0;
+      if (err < 0.45 && err + penalty < bestErr) {
+        bestErr = err;
+        best = {
+          onTowerSurface: true,
+          onFlight: false,
+          flight: null,
+          rampTopY: pl.topY,
+          continuousY: pl.topY,
+        };
+      }
+    }
+
+    return best;
+  }
+
+  /**
+   * Find the closest jumpable/vaultable fence directly ahead of the player along `(dirX, dirZ)`.
+   * Tall walls, stair guardrails, horses, cars & buildings are intentionally excluded (`vaultable !== true`).
+   */
+  function findVaultableFence(pos = state.worldPos, dirX = null, dirZ = null, maxApproachDist = 1.75) {
+    if (!vaultableFences.length || state.locomotionMode === 'bike') return null;
+    if (isInsideTowerOrStairs(pos)) return null;
+
+    let ax = dirX;
+    let az = dirZ;
+    if (ax === null || az === null) {
+      const spd = state.velocityXZ.length();
+      if (spd > 0.25) {
+        ax = state.velocityXZ.x / spd;
+        az = state.velocityXZ.y / spd;
+      } else {
+        ax = -Math.sin(state.viewYaw);
+        az = -Math.cos(state.viewYaw);
+      }
+    }
+    const aLen = Math.hypot(ax, az);
+    if (aLen < 1e-4) return null;
+    ax /= aLen;
+    az /= aLen;
+
+    const footY = pos.y - FOOT_OFFSET;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < vaultableFences.length; i++) {
+      const f = vaultableFences[i];
+      const maxSpan = (f.hx > f.hz ? f.hx : f.hz) + maxApproachDist + 0.8;
+      const dx = pos.x - f.x;
+      const dz = pos.z - f.z;
+      if (Math.abs(dx) > maxSpan || Math.abs(dz) > maxSpan) continue;
+
+      const fenceH = f.topY - footY;
+      if (fenceH < 0.22 || fenceH > 1.58) continue;
+
+      // World -> fence-local rotation by -yaw
+      const lx = dx * f.cosY - dz * f.sinY;
+      const lz = dx * f.sinY + dz * f.cosY;
+      const ldx = ax * f.cosY - az * f.sinY;
+      const ldz = ax * f.sinY + az * f.cosY;
+
+      const thinZ = f.thinAxis === 'z';
+      const lc = thinZ ? lz : lx;
+      const la = thinZ ? lx : lz;
+      const ldc = thinZ ? ldz : ldx;
+      const lda = thinZ ? ldx : ldz;
+      const hc = thinZ ? f.hz : f.hx;
+      const ha = thinZ ? f.hx : f.hz;
+
+      // Must align horizontally along the fence span
+      if (Math.abs(la) > ha + 0.26) continue;
+
+      const distToFace = Math.abs(lc) - hc;
+      if (distToFace < -0.18 || distToFace > maxApproachDist) continue;
+
+      const sideSign = lc >= 0 ? 1 : -1;
+      const approachDot = ldc * -sideSign;
+      if (approachDot < 0.26) continue;
+
+      const score = Math.max(0, distToFace) + (1.0 - approachDot) * 0.65;
+      if (score >= bestScore) continue;
+
+      // Compute compact, grounded landing position on the far side of the fence
+      const endLc = -sideSign * (hc + CAPSULE_RADIUS + 0.44);
+      const crossTravel = Math.abs(endLc - lc);
+      const alongShift = THREE.MathUtils.clamp(
+        (lda / Math.max(0.45, Math.abs(ldc))) * crossTravel,
+        -0.75,
+        0.75
+      );
+      const endLa = la + alongShift;
+      const endLx = thinZ ? endLa : endLc;
+      const endLz = thinZ ? endLc : endLa;
+
+      // Exact 3D point directly on top of the fence top rail along the player's crossing line (for hand-plant IK!)
+      const crossFrac = THREE.MathUtils.clamp(Math.abs(lc) / Math.max(0.15, crossTravel), 0.22, 0.72);
+      const railLa = THREE.MathUtils.clamp(la + alongShift * crossFrac, -ha + 0.12, ha - 0.12);
+      const railLx = thinZ ? railLa : 0;
+      const railLz = thinZ ? 0 : railLa;
+      const railWorldX = f.x + railLx * f.cosY + railLz * f.sinY;
+      const railWorldZ = f.z - railLx * f.sinY + railLz * f.cosY;
+      const railWorldY = f.topY;
+
+      // Fence-local -> world rotation by +yaw
+      let endX = THREE.MathUtils.clamp(
+        f.x + endLx * f.cosY + endLz * f.sinY,
+        -GROUND_WIDTH * 0.5 + 4,
+        GROUND_WIDTH * 0.5 - 4
+      );
+      let endZ = THREE.MathUtils.clamp(
+        f.z - endLx * f.sinY + endLz * f.cosY,
+        -GROUND_DEPTH * 0.5 + 4,
+        GROUND_DEPTH * 0.5 - 4
+      );
+      let peakTopY = f.topY;
+
+      // Double-barrier clearance: if a second parallel vaultable barrier (e.g. sponsor board + inner running rail
+      // 0.65 m apart) sits right at the landing zone, extend the vault cleanly past the second barrier too!
+      const vDirX = endX - pos.x;
+      const vDirZ = endZ - pos.z;
+      const vLen = Math.hypot(vDirX, vDirZ) || 1;
+      const vnx = vDirX / vLen;
+      const vnz = vDirZ / vLen;
+      let isDoubleBarrier = false;
+      for (let j = 0; j < vaultableFences.length; j++) {
+        if (j === i) continue;
+        const f2 = vaultableFences[j];
+        const dx2 = endX - f2.x;
+        const dz2 = endZ - f2.z;
+        const maxS2 = (f2.hx > f2.hz ? f2.hx : f2.hz) + 1.2;
+        if (Math.abs(dx2) > maxS2 || Math.abs(dz2) > maxS2) continue;
+        const lx2 = dx2 * f2.cosY - dz2 * f2.sinY;
+        const lz2 = dx2 * f2.sinY + dz2 * f2.cosY;
+        const thinZ2 = f2.thinAxis === 'z';
+        const lc2 = thinZ2 ? lz2 : lx2;
+        const la2 = thinZ2 ? lx2 : lz2;
+        const hc2 = thinZ2 ? f2.hz : f2.hx;
+        const ha2 = thinZ2 ? f2.hx : f2.hz;
+        if (Math.abs(la2) <= ha2 + 0.35 && Math.abs(lc2) <= hc2 + CAPSULE_RADIUS + 0.30) {
+          endX = THREE.MathUtils.clamp(endX + vnx * 0.80, -GROUND_WIDTH * 0.5 + 4, GROUND_WIDTH * 0.5 - 4);
+          endZ = THREE.MathUtils.clamp(endZ + vnz * 0.80, -GROUND_DEPTH * 0.5 + 4, GROUND_DEPTH * 0.5 - 4);
+          peakTopY = Math.max(peakTopY, f2.topY);
+          isDoubleBarrier = true;
+          break;
+        }
+      }
+
+      const endGroundY = terrainSystem.sampleTerrainHeight(endX, endZ);
+      if (Math.abs(endGroundY - footY) > 1.35) continue;
+      if (isInsideTowerOrStairs(nextPosTmp.set(endX, endGroundY + FOOT_OFFSET, endZ))) continue;
+
+      const vaultYaw = Math.atan2(endX - pos.x, endZ - pos.z);
+      // Unit vector along the fence top rail aligned with character's right side (-cos(yaw), sin(yaw))
+      let railRightX = thinZ ? f.cosY : f.sinY;
+      let railRightZ = thinZ ? -f.sinY : f.cosY;
+      const charRightX = -Math.cos(vaultYaw);
+      const charRightZ = Math.sin(vaultYaw);
+      if (railRightX * charRightX + railRightZ * charRightZ < 0) {
+        railRightX = -railRightX;
+        railRightZ = -railRightZ;
+      }
+
+      // Low, realistic hand-planted vault apex: pelvis stands at +0.95 m above rootY, so lifting rootY by
+      // ONLY ~0.42 m places pelvis ~0.26 m over a 1.12 m rail while hands press firmly onto the top bar,
+      // tucked boots clear cleanly above the bar, and head stays near standing eye height!
+      const baseAvgY = (footY + endGroundY) * 0.5;
+      const peakFootY = Math.max(baseAvgY + 0.28, peakTopY - 0.69);
+      const finalCrossFrac = isDoubleBarrier
+        ? THREE.MathUtils.clamp(Math.hypot(railWorldX - pos.x, railWorldZ - pos.z) / Math.max(0.4, Math.hypot(endX - pos.x, endZ - pos.z)), 0.22, 0.58)
+        : crossFrac;
+
+      bestScore = score;
+      best = {
+        fence: f,
+        distToFace: Math.max(0, distToFace),
+        fenceHeight: fenceH,
+        endX,
+        endZ,
+        endGroundY,
+        railWorldX,
+        railWorldY,
+        railWorldZ,
+        railRightX,
+        railRightZ,
+        railT: finalCrossFrac,
+        peakFootY,
+        vaultYaw,
+      };
+    }
+
+    return best;
+  }
+
+  function startVault(candidate) {
+    if (!candidate) return false;
+    const curSpeed = state.velocityXZ.length();
+    const sprintMix = THREE.MathUtils.smoothstep(curSpeed, WALK_SPEED, RUN_SPEED);
+    state.vaulting = true;
+    state.vaultProgress = 0;
+    state.vaultDuration = THREE.MathUtils.lerp(0.64, 0.50, sprintMix);
+    state.vaultYaw = candidate.vaultYaw;
+    state.vaultHeight = candidate.fenceHeight;
+    state.vaultStart.set(state.worldPos.x, state.worldPos.y - FOOT_OFFSET, state.worldPos.z);
+    state.vaultEnd.set(candidate.endX, candidate.endGroundY, candidate.endZ);
+    state.vaultRailPos.set(candidate.railWorldX, candidate.railWorldY, candidate.railWorldZ);
+    state.vaultRailRight.set(candidate.railRightX, 0, candidate.railRightZ).normalize();
+    state.vaultRailT = candidate.railT ?? 0.48;
+    state.vaultPeakFootY = candidate.peakFootY;
+    state.vaultExitSpeed = Math.max(WALK_SPEED * 0.85, Math.min(RUN_SPEED, curSpeed * 0.92));
+    state.grounded = false;
+    state.verticalVelocity = 0;
+    state.coyoteTimer = 0;
+    state.jumpBufferTimer = 0;
+    state.pendingJustJumped = false;
+    state.landingRecoveryTimer = 0;
+    state.airborneTime = 0;
+    state.fallSpeed = 0;
+    return true;
+  }
+
+  function getNearbyVaultableFence() {
+    if (state.vaulting || state.locomotionMode === 'bike' || !state.grounded) return null;
+    return findVaultableFence(state.worldPos, null, null, 1.65);
+  }
+
   function isInsideTowerOrStairs(worldPos = state.worldPos) {
     worldToTowerLocal(worldPos, localTmp);
     const inTowerFootprint =
-      Math.abs(localTmp.x) < 3.45 &&
-      localTmp.z > -2.55 &&
-      localTmp.z < 2.55;
-    const onSideStair =
-      Math.abs(localTmp.x - PHOTO_STAIR_CENTER_X) < 0.95 &&
-      localTmp.z > PHOTO_STAIR_LOWER_Z - 0.6 &&
-      localTmp.z < 3.4;
-    const onRearStair =
-      Math.hypot(localTmp.x - REAR_STAIR_CENTER.x, localTmp.z - REAR_STAIR_CENTER.y) < 1.8;
-    return inTowerFootprint || onSideStair || onRearStair;
+      localTmp.x > -3.55 &&
+      localTmp.x < 4.85 &&
+      localTmp.z > -3.65 &&
+      localTmp.z < 6.85;
+    return inTowerFootprint;
   }
 
   function setLocomotionMode(mode, headingYaw = null) {
@@ -386,6 +924,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       bikeSteer: state.bikeSteer,
       bikeLean: state.bikeLean,
       bikeSpeed: state.bikeSpeed,
+      vaulting: state.vaulting,
+      vaultProgress: state.vaultProgress,
+      vaultYaw: state.vaultYaw,
       rapierReady,
     };
   }
@@ -402,7 +943,15 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
   }
 
   function jump() {
-    if (state.locomotionMode === 'bike') return;
+    if (state.locomotionMode === 'bike' || state.vaulting) return;
+    // Check if facing/approaching any jumpable fence/rail/hurdle -> trigger clean athletic fence vault!
+    if (state.vaultCooldown <= 0) {
+      const candidate = findVaultableFence(state.worldPos, null, null, 1.75);
+      if (candidate && (state.grounded || state.coyoteTimer > 0 || state.airborneTime < 0.28)) {
+        startVault(candidate);
+        return;
+      }
+    }
     if (state.grounded || state.coyoteTimer > 0) {
       executeJump();
     } else {
@@ -422,12 +971,18 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       return 'concrete_interior';
     }
     const onSideStair =
-      Math.abs(localTmp.x - PHOTO_STAIR_CENTER_X) < 0.72 &&
-      localTmp.z > PHOTO_STAIR_LOWER_Z - 0.4 &&
-      localTmp.z < 3.2;
-    const onRearStair =
-      Math.hypot(localTmp.x - REAR_STAIR_CENTER.x, localTmp.z - REAR_STAIR_CENTER.y) < 1.6;
-    if (onSideStair || onRearStair) return 'metal_stair';
+      localTmp.x >= 3.35 &&
+      localTmp.x <= 4.72 &&
+      localTmp.z >= -3.2 &&
+      localTmp.z <= 3.95 &&
+      footY > 0.08;
+    const onRearStairTower =
+      localTmp.x >= -2.98 &&
+      localTmp.x <= 2.95 &&
+      localTmp.z >= 2.28 &&
+      localTmp.z <= 6.35 &&
+      footY > 0.08;
+    if (onSideStair || onRearStairTower) return 'metal_stair';
 
     // 1907 Grandstand timber terrace & steps
     if (localTmp.x >= 6 && localTmp.x <= 66 && localTmp.z >= -5 && localTmp.z <= 16) {
@@ -484,9 +1039,108 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     if (state.landingRecoveryTimer > 0) {
       state.landingRecoveryTimer = Math.max(0, state.landingRecoveryTimer - delta);
     }
+    if (state.vaultCooldown > 0) {
+      state.vaultCooldown = Math.max(0, state.vaultCooldown - delta);
+    }
+
+    const stepActiveVault = () => {
+      const lookBlendV = 1 - Math.exp(-delta * 28);
+      state.viewYaw += (state.yaw - state.viewYaw) * lookBlendV;
+      state.viewPitch += (state.pitch - state.viewPitch) * lookBlendV;
+
+      state.vaultProgress = Math.min(1.0, state.vaultProgress + delta / Math.max(0.25, state.vaultDuration));
+      const p = state.vaultProgress;
+      // Smooth athletic horizontal ease (fast takeoff & mid-air carry, crisp cushioned landing)
+      const hEase = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) * 0.5;
+      const horizT = THREE.MathUtils.lerp(p, hEase, 0.42);
+      const nx = THREE.MathUtils.lerp(state.vaultStart.x, state.vaultEnd.x, horizT);
+      const nz = THREE.MathUtils.lerp(state.vaultStart.z, state.vaultEnd.z, horizT);
+
+      // Low, smooth hand-planted vault vertical arc peaking right over the fence rail (NOT sky-high!)
+      const baseFootY = THREE.MathUtils.lerp(state.vaultStart.y, state.vaultEnd.y, horizT);
+      const baseAvgY = (state.vaultStart.y + state.vaultEnd.y) * 0.5;
+      const arcBoost = Math.max(0.22, state.vaultPeakFootY - baseAvgY);
+      // Skew vertical bell curve smoothly so peak occurs right over vaultRailT (the fence rail!)
+      const rt = THREE.MathUtils.clamp(state.vaultRailT, 0.25, 0.75);
+      const phaseY = horizT <= rt ? (horizT / rt) * 0.5 : 0.5 + ((horizT - rt) / (1.0 - rt)) * 0.5;
+      const arcEnv = Math.sin(THREE.MathUtils.clamp(phaseY, 0, 1) * Math.PI);
+      const footYV = baseFootY + arcEnv * arcBoost;
+      const ny = footYV + FOOT_OFFSET;
+
+      const distHoriz = Math.hypot(state.vaultEnd.x - state.vaultStart.x, state.vaultEnd.z - state.vaultStart.z);
+      const vaultHorizSpeed = distHoriz / Math.max(0.25, state.vaultDuration);
+      state.velocityXZ.set(Math.sin(state.vaultYaw) * vaultHorizSpeed, Math.cos(state.vaultYaw) * vaultHorizSpeed);
+      state.speed = vaultHorizSpeed;
+      state.worldPos.set(nx, ny, nz);
+      if (rapierReady && playerBody) {
+        playerBody.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
+        world.step();
+      }
+
+      if (p >= 1.0) {
+        state.vaulting = false;
+        state.vaultProgress = 0;
+        state.vaultCooldown = 0.22;
+        state.grounded = true;
+        state.verticalVelocity = 0;
+        state.landingImpact = 0.36;
+        state.landingRecoveryTimer = LANDING_RECOVERY_TIME * 0.55;
+        state.landingRecoveryIntensity = 0.35;
+        const exitSpd = hasInput ? state.vaultExitSpeed : Math.min(0.9, state.vaultExitSpeed * 0.45);
+        state.velocityXZ.set(Math.sin(state.vaultYaw) * exitSpd, Math.cos(state.vaultYaw) * exitSpd);
+        state.speed = exitSpd;
+        if (onFootstep) onFootstep(state.surfaceType, 0.72);
+      }
+
+      state.eyePos.set(state.worldPos.x, state.worldPos.y + (EYE_HEIGHT - FOOT_OFFSET), state.worldPos.z);
+      camera.position.copy(state.eyePos);
+      camera.rotation.set(state.viewPitch, state.viewYaw, 0, 'YXZ');
+
+      return {
+        speed: state.speed,
+        runMix: THREE.MathUtils.smoothstep(state.speed, WALK_SPEED + 0.3, RUN_SPEED),
+        grounded: state.grounded,
+        surfaceType: state.surfaceType,
+        landingImpact: state.landingImpact,
+        slopeGrade: 0,
+        traction: state.traction,
+        isSlowWalk: false,
+        stridePhase: state.stride * Math.PI * 2,
+        reduceMotion: Boolean(reduceMotion),
+        locomotionMode: state.locomotionMode,
+        bikeHeading: state.bikeHeading,
+        bikeSteer: state.bikeSteer,
+        bikeLean: state.bikeLean,
+        bikeSpeed: state.bikeSpeed,
+        worldPos: state.worldPos,
+        eyePos: state.eyePos,
+        vaulting: state.vaulting,
+        vaultProgress: p,
+        vaultHorizT: horizT,
+        vaultYaw: state.vaultYaw,
+        vaultHeight: state.vaultHeight,
+        vaultRailPos: state.vaultRailPos,
+        vaultRailRight: state.vaultRailRight,
+        vaultRailT: state.vaultRailT,
+        exactStairY: null,
+        onStairFlight: false,
+        onTowerSurface: false,
+        movementState: 'Vaulting',
+      };
+    };
+
+    // Active athletic fence-vault parabolic arc execution (clears fence cleanly & lands grounded on far side!)
+    if (state.vaulting) {
+      return stepActiveVault();
+    }
 
     if (!isBike) {
       if (!justJumped && state.jumpBufferTimer > 0 && (state.grounded || state.coyoteTimer > 0)) {
+        const bufFence = state.vaultCooldown <= 0 ? findVaultableFence(state.worldPos, null, null, 1.75) : null;
+        if (bufFence) {
+          startVault(bufFence);
+          return stepActiveVault();
+        }
         executeJump();
         justJumped = true;
         state.pendingJustJumped = false;
@@ -560,13 +1214,13 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     right2.set(Math.cos(state.viewYaw), -Math.sin(state.viewYaw));
 
     if (!isBike) {
-      // Slow down gracefully on stairs so high-speed sprinting feels physically grounded
+      // Slow down gracefully on inclined stair flights so sprinting feels physically grounded
       worldToTowerLocal(state.worldPos, localTmp);
+      const footYNow = state.worldPos.y - FOOT_OFFSET;
       const onStairs =
-        (Math.abs(localTmp.x - PHOTO_STAIR_CENTER_X) < 0.7 &&
-          localTmp.z > PHOTO_STAIR_LOWER_Z - 0.3 &&
-          localTmp.z < 3.1) ||
-        Math.hypot(localTmp.x - REAR_STAIR_CENTER.x, localTmp.z - REAR_STAIR_CENTER.y) < 1.45;
+        footYNow > 0.08 &&
+        ((localTmp.x >= 3.35 && localTmp.x <= 4.72 && localTmp.z >= -3.15 && localTmp.z <= 2.45) ||
+          (localTmp.x >= -1.75 && localTmp.x <= 1.25 && localTmp.z >= 3.80 && localTmp.z <= 6.28));
       const inStructure = isInsideTowerOrStairs(state.worldPos);
 
       const altHeld = keys.has('AltLeft') || keys.has('AltRight');
@@ -627,9 +1281,26 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         targetSpeed *= 1.0 - recDip;
       }
 
-      if (onStairs) targetSpeed = Math.min(targetSpeed, 2.05);
+      // Mid-air hurdle assist: if player pressed Space slightly early while approaching a jumpable fence,
+      // seamlessly convert into a clean vault over the rail instead of bonking the top bar!
+      if (
+        !state.grounded &&
+        !state.vaulting &&
+        state.vaultCooldown <= 0 &&
+        state.verticalVelocity > -2.4 &&
+        state.airborneTime > 0.02 &&
+        state.airborneTime < 0.38
+      ) {
+        const airFence = findVaultableFence(state.worldPos, dirX, dirZ, 1.05);
+        if (airFence) {
+          startVault(airFence);
+          return stepActiveVault();
+        }
+      }
 
-      const controlScale = state.grounded ? state.traction : AIR_CONTROL;
+      if (onStairs) targetSpeed = Math.min(targetSpeed, 2.35);
+
+      const controlScale = state.grounded ? (onStairs ? 0.98 : state.traction) : AIR_CONTROL;
       if (hasInput && targetSpeed > 1e-4) {
         desiredVel.set(dirX * targetSpeed, dirZ * targetSpeed);
         const alignDot =
@@ -695,13 +1366,23 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       let ny = curT.y + corrected.y;
       let nz = THREE.MathUtils.clamp(curT.z + corrected.z, -GROUND_DEPTH * 0.5 + 4, GROUND_DEPTH * 0.5 - 4);
 
-      // Safety floor against surveyed DGM1 terrain + smooth downhill ground adhesion on slopes
+      // Safety floor against surveyed DGM1 terrain + smooth downhill ground adhesion + jitter-free stair grounding
       const minCenterY = terrainSystem.sampleTerrainHeight(nx, nz) + FOOT_OFFSET;
       const nextInStructure = isInsideTowerOrStairs(nextPosTmp.set(nx, ny, nz));
+      const nextTowerSurf = nextInStructure ? sampleTowerSurface(nextPosTmp) : null;
       if (ny < minCenterY) {
         ny = minCenterY;
         state.verticalVelocity = 0;
         state.grounded = true;
+      } else if (
+        nextTowerSurf &&
+        !justJumped &&
+        state.verticalVelocity <= 0.25 &&
+        Math.abs(ny - FOOT_OFFSET - nextTowerSurf.rampTopY) < 0.44
+      ) {
+        // Keep stairs & flush landings 100% continuously grounded (eliminates Rapier ramp micro-airborne lag!)
+        state.grounded = true;
+        if (state.verticalVelocity < 0) state.verticalVelocity = 0;
       } else if (
         wasGrounded &&
         !justJumped &&
@@ -719,6 +1400,74 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         state.grounded = !justJumped && state.verticalVelocity <= 0.15 && controller.computedGrounded();
         if (state.grounded && state.verticalVelocity < 0) state.verticalVelocity = 0;
       }
+      // Resolve smooth horizontal separation against live dynamic obstacles (moving vehicles, BSAG bus, joggers, cyclists, dog)
+      if (dynamicObstaclesProvider) {
+        const dynList = dynamicObstaclesProvider();
+        const footYDyn = ny - FOOT_OFFSET;
+        const headYDyn = footYDyn + 1.80;
+        const pRad = isBike ? 0.48 : CAPSULE_RADIUS;
+        if (dynList && dynList.length > 0) {
+          for (let i = 0; i < dynList.length; i++) {
+            const obs = dynList[i];
+            if (!obs) continue;
+            const yMin = obs.yMin ?? -999;
+            const yMax = obs.yMax ?? 999;
+            if (headYDyn < yMin || footYDyn > yMax) continue;
+            if (obs.hx && obs.hz) {
+              // Oriented rectangle (moving car / articulated bus)
+              const dx = nx - obs.x;
+              const dz = nz - obs.z;
+              const maxR = obs.hx + obs.hz + pRad + 0.2;
+              if (Math.abs(dx) > maxR || Math.abs(dz) > maxR) continue;
+              const cy = Math.cos(-(obs.yaw || 0));
+              const sy = Math.sin(-(obs.yaw || 0));
+              const lx = dx * cy + dz * sy;
+              const lz = -dx * sy + dz * cy;
+              const clx = THREE.MathUtils.clamp(lx, -obs.hx, obs.hx);
+              const clz = THREE.MathUtils.clamp(lz, -obs.hz, obs.hz);
+              let ox = lx - clx;
+              let oz = lz - clz;
+              const dSq = ox * ox + oz * oz;
+              if (dSq < pRad * pRad) {
+                let pushLx = 0;
+                let pushLz = 0;
+                if (dSq > 1e-6) {
+                  const d = Math.sqrt(dSq);
+                  const pen = pRad - d;
+                  pushLx = (ox / d) * pen;
+                  pushLz = (oz / d) * pen;
+                } else {
+                  const px = obs.hx - Math.abs(lx);
+                  const pz = obs.hz - Math.abs(lz);
+                  if (px < pz) pushLx = (lx >= 0 ? 1 : -1) * (px + pRad);
+                  else pushLz = (lz >= 0 ? 1 : -1) * (pz + pRad);
+                }
+                const fcy = Math.cos(obs.yaw || 0);
+                const fsy = Math.sin(obs.yaw || 0);
+                nx += pushLx * fcy + pushLz * fsy;
+                nz += -pushLx * fsy + pushLz * fcy;
+              }
+            } else {
+              // Circle obstacle (moving NPC, cyclist, dog)
+              const dx = nx - obs.x;
+              const dz = nz - obs.z;
+              const minD = pRad + (obs.r || 0.30);
+              const dSq = dx * dx + dz * dz;
+              if (dSq < minD * minD) {
+                const d = Math.sqrt(dSq);
+                if (d > 1e-4) {
+                  const pen = minD - d;
+                  nx += (dx / d) * pen;
+                  nz += (dz / d) * pen;
+                } else {
+                  nx += minD;
+                }
+              }
+            }
+          }
+        }
+      }
+
       state.worldPos.set(nx, ny, nz);
       playerBody.setNextKinematicTranslation({ x: nx, y: ny, z: nz });
       world.step();
@@ -839,6 +1588,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       camera.updateProjectionMatrix();
     }
 
+    const finalTowerSurf = isInsideTowerOrStairs(state.worldPos) ? sampleTowerSurface(state.worldPos) : null;
+
     return {
       speed: actualSpeed,
       runMix,
@@ -857,6 +1608,13 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       bikeSpeed: state.bikeSpeed,
       worldPos: state.worldPos,
       eyePos: state.eyePos,
+      vaulting: false,
+      vaultProgress: 0,
+      vaultYaw: state.vaultYaw,
+      vaultHeight: state.vaultHeight,
+      exactStairY: finalTowerSurf ? finalTowerSurf.continuousY : null,
+      onStairFlight: Boolean(finalTowerSurf?.onFlight),
+      onTowerSurface: Boolean(finalTowerSurf?.onTowerSurface),
       movementState: isBike
         ? actualSpeed < 0.12
           ? 'Cycling (Stopped)'
@@ -896,8 +1654,18 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     get rapierReady() {
       return rapierReady;
     },
+    get staticColliderCount() {
+      return totalStaticColliders;
+    },
+    get vaultableFenceCount() {
+      return vaultableFences.length;
+    },
     isRapierReady: () => rapierReady,
     initRapier,
+    addStaticColliders,
+    addStaticTrimeshFromObject,
+    setDynamicObstaclesProvider,
+    getNearbyVaultableFence,
     state,
     getState,
     setLocomotionMode,

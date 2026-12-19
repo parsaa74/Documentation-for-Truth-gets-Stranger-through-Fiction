@@ -28,8 +28,8 @@ export function formatScoreToPar(diff) {
   return diff > 0 ? `+${diff}` : `${diff}`;
 }
 
-export function createGolfGame(scene, terrainSystem, natureSystem, soundscape) {
-  const visuals = createGolfCourseVisuals(scene, terrainSystem);
+export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, options = {}) {
+  const visuals = createGolfCourseVisuals(scene, terrainSystem, options);
   const ball = new GolfBallPhysics(terrainSystem, natureSystem);
 
   let active = false;

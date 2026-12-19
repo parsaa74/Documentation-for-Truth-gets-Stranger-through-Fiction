@@ -578,6 +578,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   const railSegments = [];
   const railPosts = [];
   const railPostWorldPositions = [];
+  const railColliders = [];
   const cosTk = Math.cos(TRACK_ROTATION);
   const sinTk = Math.sin(TRACK_ROTATION);
 
@@ -604,12 +605,30 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const wx = TOWER_POSITION.x + x0 * cosTk + z0 * sinTk;
       const wz = TOWER_POSITION.z - x0 * sinTk + z0 * cosTk;
       railPostWorldPositions.push([wx, wz]);
+      // Exact 1:1 solid physics collider (vaultable by pressing Space!) matching visual top rail surface (mh + 1.115 m)
+      const mwx = TOWER_POSITION.x + mx * cosTk + mz * sinTk;
+      const mwz = TOWER_POSITION.z - mx * sinTk + mz * cosTk;
+      railColliders.push({
+        x: mwx,
+        y: mh + 0.56,
+        z: mwz,
+        sx: segLen + 0.08,
+        sy: 1.12,
+        sz: 0.16,
+        yaw: yaw + TRACK_ROTATION,
+        vaultable: true,
+      });
     }
   }
 
-  const publicPathGap = (mx, mz) => mz > -55 && mz < -16 && mx > 246 && mx < 268;
+  // Real pedestrian crossings (east Flatterweg axis + central Commentator Tower/Grandstand crossing)
+  const centralTowerCrossing = (mx, mz) => mz > -65 && mz < 5 && mx > 6 && mx < 16;
+  const publicPathGap = (mx, mz) =>
+    (mz > -55 && mz < -16 && mx > 246 && mx < 268) || centralTowerCrossing(mx, mz);
+  const innerRailGap = (mx, mz) =>
+    publicPathGap(mx, mz) || (mx < -68 && mz > -222 && mz < -124); // Opens west bend for Bremer Golf-Point Driving Range!
   addCurvedRailLoop(sampleOvalLoop(OVAL_SPEC.rOuter, 5.2), true, publicPathGap);
-  addCurvedRailLoop(sampleOvalLoop(OVAL_SPEC.rInner, 5.2), true, publicPathGap);
+  addCurvedRailLoop(sampleOvalLoop(OVAL_SPEC.rInner, 5.2), true, innerRailGap);
 
   const sandBoundaryLoop = sampleOvalLoop(OVAL_SPEC.rSandOuter, 5.2);
   const sandSouthArc = sandBoundaryLoop.filter(([x, z]) => z > -92 && x > -95 && x < 245);
@@ -834,6 +853,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     racecourseGroup,
     waterGroup,
     railPostWorldPositions,
+    getColliders: () => railColliders,
     sampleTerrainHeight,
     terrainAtTowerLocal,
     terrainAtTrackLocal,

@@ -149,7 +149,8 @@ function createGolfBallTextures() {
   return { albedo, normal };
 }
 
-export function createGolfCourseVisuals(scene, terrainSystem) {
+export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
+  const { hasPermanentDrivingRange = false } = options;
   const { sampleTerrainHeight } = terrainSystem;
   const courseGroup = new THREE.Group();
   courseGroup.name = 'Bremen Galopprennbahn 9-Hole Golf Course';
@@ -347,8 +348,9 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
   }
 
   // -------------------------------------------------------------------------
-  // 4. Real Covered Bremen Driving Range Pavilion (x=-246, z=-80) + Distance Targets!
+  // 4. Real Covered Bremen Driving Range Pavilion (skipped if already mounted permanently by realSiteElements.js)
   // -------------------------------------------------------------------------
+  if (!hasPermanentDrivingRange) {
   const rangeGroup = new THREE.Group();
   rangeGroup.name = 'Bremen Galopprennbahn Covered Driving Range';
   const [rcx, rcz] = DRIVING_RANGE.shelterCenter;
@@ -416,6 +418,7 @@ export function createGolfCourseVisuals(scene, terrainSystem) {
     }
   }
   courseGroup.add(rangeGroup);
+  }
 
   // Driving Range Distance Target Flags (50 m / 100 m / 150 m / 200 m)
   const rangeFlagColors = ['#3c8d64', '#d8a642', '#cc5a3b', '#3a6f9c'];

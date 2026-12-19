@@ -1102,6 +1102,33 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
     return { nearestWalker, nearestCyclist };
   }
 
+  const dynamicObstacles = [];
+  function getDynamicObstacles() {
+    dynamicObstacles.length = 0;
+    for (let i = 0; i < namedNpcs.length; i++) {
+      const n = namedNpcs[i];
+      const pos = n.agent.root.position;
+      dynamicObstacles.push({ x: pos.x, z: pos.z, r: 0.30, yMin: pos.y - 0.2, yMax: pos.y + 1.85 });
+    }
+    for (let i = 0; i < ambientWalkers.length; i++) {
+      const w = ambientWalkers[i];
+      if (!w.agent.root.visible) continue;
+      const pos = w.agent.root.position;
+      dynamicObstacles.push({ x: pos.x, z: pos.z, r: 0.30, yMin: pos.y - 0.2, yMax: pos.y + 1.85 });
+      if (w.dog?.root?.visible) {
+        const dp = w.dog.root.position;
+        dynamicObstacles.push({ x: dp.x, z: dp.z, r: 0.36, yMin: dp.y - 0.2, yMax: dp.y + 1.0 });
+      }
+    }
+    for (let i = 0; i < cyclists.length; i++) {
+      const c = cyclists[i];
+      if (!c.bike.root.visible) continue;
+      const pos = c.bike.root.position;
+      dynamicObstacles.push({ x: pos.x, z: pos.z, r: 0.56, yMin: pos.y - 0.2, yMax: pos.y + 1.85 });
+    }
+    return dynamicObstacles;
+  }
+
   return {
     root,
     namedNpcs,
@@ -1109,6 +1136,7 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
     findNearestNpc,
     getNpcById,
     getAudioSnapshot,
+    getDynamicObstacles,
     hydrateAssets,
     isHydrated: () => hydrated,
     setQualityTier,

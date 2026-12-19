@@ -58,6 +58,8 @@ Note: `bus_bsag.glb` (BSAG eCitaro G Line 25), `dhl_packstation.glb` (DHL Packst
 
 The playable visitor (`visitor.glb`) and five Bremen NPCs (`npc_maren.glb`, `npc_hannes.glb`, `npc_lina.glb`, `npc_tarek.glb`, `npc_svenja.glb`) are built from [MakeHuman / MPFB2](http://www.makehumancommunity.org/) CC0 base human meshes and PBR clothing/skin/eye textures.
 
+The playable visitor's optical-mocap `Idle`, `Walk`, and `Run` locomotion curves in `assets/models/character/visitor.glb` are retargeted via `scripts/upgrade_visitor_mocap_and_materials.py` from Three.js's official example asset [`Xbot.glb`](https://github.com/mrdoob/three.js/blob/dev/examples/models/gltf/Xbot.glb) (MIT License, Copyright © 2010–2026 three.js authors).
+
 ## Bremen Field-Recording Foley Audio (assets/audio/foley/)
 
 The following open-licensed field recordings were sourced from [Wikimedia Commons](https://commons.wikimedia.org/) and normalized/encoded to Opus (`.ogg`, 48 kHz, 48 kbps VBR, highpass 35 Hz, EBU R128 −18 LUFS) via `scripts/fetch_bremen_foley.py`:

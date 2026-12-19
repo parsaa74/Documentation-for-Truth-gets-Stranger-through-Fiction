@@ -45,17 +45,27 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
   // Key real-world landmarks for dynamic location readout & quiet map pins
   const LANDMARKS = [
     { name: 'Zielrichterturm', pos: [TOWER_POSITION.x, TOWER_POSITION.z], radius: 18 },
+    { name: 'Zielpfosten & Zielgerade', pos: towerToWorld(0, -36), radius: 22 },
     { name: 'Alte Tribüne (1907)', pos: towerToWorld(34, 4), radius: 34 },
-    { name: 'Sattelplatz & Führring', pos: towerToWorld(46, 42), radius: 38 },
-    { name: 'ATLANTIC Hotel', pos: towerToWorld(-48, 8), radius: 46 },
+    { name: 'Biergarten & Kinderspielplatz', pos: [-226, 162], radius: 36 },
+    { name: 'Kassenhäuschen · Haupteingang', pos: [-278, 170], radius: 26 },
+    { name: 'Sattelplatz & Führring', pos: towerToWorld(46, 42), radius: 34 },
+    { name: 'ATLANTIC Hotel', pos: towerToWorld(-48, 8), radius: 42 },
     { name: 'Totalisator & Eventzelt', pos: towerToWorld(108, 22), radius: 42 },
     { name: 'Stallungen & Führmaschinen', pos: towerToWorld(-124, 48), radius: 48 },
+    { name: 'Reitplätze & Dressurviereck', pos: [-376, -155], radius: 68 },
+    { name: 'Bremer Golf-Point · Driving Range', pos: [-242, -76], radius: 55 },
+    { name: 'GaloppGarten · Sportgarten e.V.', pos: [176, -98], radius: 42 },
+    { name: 'Flatterweg · Galop de Porc', pos: [88, -16], radius: 55 },
+    { name: 'Draußenschule · Schulgarten', pos: [315, 29], radius: 48 },
+    { name: 'Draußenschule · Schule am See', pos: [388, 98], radius: 46 },
+    { name: 'Holzsteg am Ostsee', pos: [472, 78], radius: 28 },
+    { name: 'BogenErfahrung · Bogenplatz', pos: [408, -46], radius: 40 },
     { name: 'Ludwig-Roselius-Allee · Bus 25', pos: [-110, 212], radius: 68 },
     { name: 'Ludwig-Roselius-Allee', pos: [120, 215], radius: 85 },
     { name: 'Vahrer Straße', pos: [-485, 190], radius: 85 },
-    { name: 'Driving Range', pos: [-215, -75], radius: 55 },
     { name: 'Mittelkampsfleet', pos: [140, -10], radius: 75 },
-    { name: 'Ostsee & Heidefeld', pos: [380, 35], radius: 110 },
+    { name: 'Ostsee & Heidefeld', pos: [425, 30], radius: 110 },
     { name: 'Zielgerade · Galopprennbahn', pos: trackToWorld(110, OVAL_SPEC.cz + OVAL_SPEC.rOuter - 12), radius: 95 },
   ];
 
@@ -190,6 +200,34 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     drawFootprint(34, 8, 58, 18, 'rgba(236, 232, 220, 0.72)');   // Alte Tribüne
     drawFootprint(-52, 8, 66, 22, 'rgba(240, 242, 236, 0.78)');  // ATLANTIC Hotel
     drawFootprint(0, 0, 7.5, 6.0, '#e2c577');                     // Commentator Tower (gold accent)
+
+    // 6. Real-today (2025/2026) Galopprennbahn site overlays (subtle cartographic markers)
+    const drawWorldRect = (wx, wz, w, d, rotRad, fill, stroke = null) => {
+      bctx.save();
+      bctx.translate(worldToMapX(wx), worldToMapY(wz));
+      bctx.rotate(-rotRad);
+      const pw = (w / GROUND_WIDTH) * MAP_RES;
+      const pd = (d / GROUND_DEPTH) * MAP_RES;
+      if (fill) {
+        bctx.fillStyle = fill;
+        bctx.fillRect(-pw * 0.5, -pd * 0.5, pw, pd);
+      }
+      if (stroke) {
+        bctx.strokeStyle = stroke;
+        bctx.lineWidth = 1.4;
+        bctx.strokeRect(-pw * 0.5, -pd * 0.5, pw, pd);
+      }
+      bctx.restore();
+    };
+    drawWorldRect(-244.2, -76.0, 9, 76, -0.183, 'rgba(222, 234, 228, 0.65)');                       // Bremer Golf-Point Driving Range
+    drawWorldRect(168.0, -96.0, 14, 9, -0.18, 'rgba(66, 166, 98, 0.65)', 'rgba(235, 222, 168, 0.7)'); // GaloppGarten Soccercourt
+    drawWorldRect(183.5, -104.0, 8, 3, -0.18, 'rgba(224, 174, 72, 0.85)');                           // GaloppGarten Zirkuswagen
+    drawWorldRect(315.0, 29.0, 38, 22, -0.26, 'rgba(116, 134, 78, 0.48)', 'rgba(182, 198, 136, 0.55)'); // Draußenschule Schulgarten
+    drawWorldRect(378.0, 91.0, 9, 6, -0.52, 'rgba(218, 184, 128, 0.78)');                            // Draußenschule Cabin
+    drawWorldRect(473.5, 78.5, 9, 2.8, 0, 'rgba(214, 182, 130, 0.82)');                              // Ostsee Wooden Jetty
+    drawWorldRect(408.0, -46.0, 18, 12, 0.24, 'rgba(196, 152, 82, 0.40)', 'rgba(232, 192, 112, 0.65)'); // BogenErfahrung
+    drawWorldRect(-255.0, 162.0, 11, 7.5, 0.18, 'rgba(214, 192, 142, 0.62)');                        // Kinderspielplatz
+    drawWorldRect(-376.0, -180.0, 30, 62, 0, 'rgba(220, 206, 168, 0.45)', 'rgba(240, 236, 224, 0.65)'); // Dressage Arena
   }
 
   drawBaseVectors(null);

@@ -45,6 +45,7 @@ import {
   TOWER_HEIGHT,
   TOWER_POSITION,
   TOWER_ROTATION,
+  TOWER_STAIR_SPEC,
   TOWER_STORY_CEILINGS,
   TOWER_STORY_FLOORS,
   TOWER_UTM_ORIGIN,
@@ -285,8 +286,6 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   addBox(exteriorShellGroup, [0.78, 4.25, 0.72], [-shellW * 0.5 + 0.39, 2.125, backZ - 0.2], concrete);
   addBox(exteriorShellGroup, [0.78, 4.25, 0.72], [shellW * 0.5 - 0.39, 2.125, backZ - 0.2], concrete);
   addBox(exteriorShellGroup, [shellW, 0.52, shellD], [0, 4.18, 0], concreteDark);
-  // Concrete ground apron / plinth beneath the arch
-  addBox(exteriorShellGroup, [shellW + 0.8, 0.18, shellD + 1.1], [0, 0.04, 0.1], concreteDark);
 
   // Recessed glazed ground-floor corridor with steel mullions & diagonal X-bracing (from photo)
   const linkGlassPane = new THREE.Mesh(new THREE.PlaneGeometry(5.32, 2.75), archLinkGlass);
@@ -770,137 +769,188 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   tower.add(interior);
 
   // -------------------------------------------------------------------------
-  // 3. Photo-Aligned Straight Lower Side Stair + Connected Rear Spiral Stair + Doors
+  // 3. Engineered Concrete Foundation Plinth + Photo-Aligned Galvanized Side Stair
+  //    + Industrial Rear Switchback Stair Tower & Operable Access Doors
   // -------------------------------------------------------------------------
   const sideStair = new THREE.Group();
   sideStair.name = 'Photo-aligned lower side stair';
-  const run = PHOTO_STAIR_UPPER_Z - PHOTO_STAIR_LOWER_Z;
-  for (let i = 0; i < PHOTO_STAIR_STEP_COUNT; i++) {
-    const p = i / (PHOTO_STAIR_STEP_COUNT - 1);
-    const y = 0.12 + p * PHOTO_STAIR_RISE;
-    const z = PHOTO_STAIR_LOWER_Z + p * run;
-    addBox(sideStair, [PHOTO_STAIR_WIDTH, 0.06, 0.34], [PHOTO_STAIR_CENTER_X, y, z], stairSteel);
-    if (i % 3 === 0) {
-      for (const x of [PHOTO_STAIR_CENTER_X - 0.48, PHOTO_STAIR_CENTER_X + 0.48]) {
-        addBox(sideStair, [0.035, 0.86, 0.035], [x, y + 0.44, z], steel);
-      }
-    }
-  }
-  addBox(sideStair, [1.02, 0.1, 1.04], [PHOTO_STAIR_CENTER_X, PHOTO_STAIR_LANDING_Y - 0.05, 2.3], stairSteel);
-  // Bridge connecting side landing to first rear landing
-  addBox(sideStair, [1.5, 0.11, 0.84], [3.08, 4.27, 2.72], stairSteel);
-  for (const x of [2.34, 3.82]) addBox(sideStair, [0.035, 0.88, 0.035], [x, 4.72, 3.14], steel);
+
+  const rearStair = new THREE.Group();
+  rearStair.name = 'Rear industrial switchback staircase & operable doors';
+
   const addTube = (parent, from, to, r, m) => {
-    const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 18, r, 7, false), m);
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 12, r, 7, false), m);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
   };
-  addTube(sideStair, new THREE.Vector3(2.34, 5.16, 3.14), new THREE.Vector3(3.82, 5.16, 3.14), 0.032, steel);
-  for (const xOff of [-0.48, 0.48]) {
-    addTube(
-      sideStair,
-      new THREE.Vector3(PHOTO_STAIR_CENTER_X + xOff, 0.08, PHOTO_STAIR_LOWER_Z - 0.1),
-      new THREE.Vector3(PHOTO_STAIR_CENTER_X + xOff, PHOTO_STAIR_RISE + 0.14, PHOTO_STAIR_UPPER_Z + 0.07),
-      0.036,
-      steel
-    );
-    addTube(
-      sideStair,
-      new THREE.Vector3(PHOTO_STAIR_CENTER_X + xOff, 0.98, PHOTO_STAIR_LOWER_Z - 0.1),
-      new THREE.Vector3(PHOTO_STAIR_CENTER_X + xOff, PHOTO_STAIR_RISE + 1.04, PHOTO_STAIR_UPPER_Z + 0.07),
-      0.032,
-      steel
-    );
+
+  // Solid architectural concrete plinth beneath the tower & rear stair bay (eliminates floating columns & steep mud gaps)
+  const pl = TOWER_STAIR_SPEC.plinth;
+  const plinthW = pl.x1 - pl.x0;
+  const plinthD = pl.z1 - pl.z0;
+  const plinthCx = (pl.x0 + pl.x1) * 0.5;
+  const plinthCz = (pl.z0 + pl.z1) * 0.5;
+  // Top deck slab flush at pl.topY + deep retaining skirt extending cleanly into DGM1 terrain below
+  addBox(exteriorShellGroup, [plinthW, 0.16, plinthD], [plinthCx, pl.topY - 0.08, plinthCz], concrete);
+  addBox(exteriorShellGroup, [plinthW - 0.12, 1.95, plinthD - 0.12], [plinthCx, pl.topY - 1.10, plinthCz], concreteDark);
+
+  // Rear concrete apron steps descending smoothly from rear plinth down into courtyard slope (deep cast-in-place base)
+  const ra = TOWER_STAIR_SPEC.rearApronRamp;
+  const raW = ra.x1 - ra.x0;
+  const raCx = (ra.x0 + ra.x1) * 0.5;
+  const raSteps = 4;
+  for (let s = 0; s < raSteps; s++) {
+    const t0 = s / raSteps;
+    const t1 = (s + 1) / raSteps;
+    const sy = THREE.MathUtils.lerp(ra.y0, ra.y1, t1);
+    const sz = THREE.MathUtils.lerp(ra.z0, ra.z1, (t0 + t1) * 0.5);
+    const sd = (ra.z1 - ra.z0) / raSteps + 0.05;
+    const stepH = Math.max(0.4, sy - -1.45);
+    addBox(rearStair, [raW, stepH, sd], [raCx, sy - stepH * 0.5, sz], concrete);
+  }
+
+  // Helper: build a clean galvanized-steel straight flight with twin C-channel stringers,
+  // anti-slip grating treads, front nosing bars, and industrial vertical picket guardrails
+  const buildSteelFlight = (parent, fl) => {
+    const halfW = fl.width * 0.5;
+    const isZ = fl.axis === 'z';
+    const runSigned = isZ ? fl.z1 - fl.z0 : fl.x1 - fl.x0;
+    const runAbs = Math.abs(runSigned);
+    const rise = fl.y1 - fl.y0;
+    const slopeLen = Math.hypot(runAbs, rise);
+    const pitch = Math.atan2(rise, runAbs);
+    const sign = Math.sign(runSigned) || 1;
+    const treadDepth = Math.min(0.30, (runAbs / fl.steps) * 1.18);
+
+    // Individual steel grating treads + crisp dark anti-slip front nosing bars
+    for (let i = 0; i < fl.steps; i++) {
+      const p = (i + 0.5) / fl.steps;
+      const yTop = THREE.MathUtils.lerp(fl.y0, fl.y1, (i + 1) / fl.steps);
+      if (isZ) {
+        const z = fl.z0 + p * runSigned;
+        addBox(parent, [fl.width - 0.04, 0.042, treadDepth], [fl.centerX, yTop - 0.021, z], stairSteel);
+        addBox(parent, [fl.width - 0.05, 0.018, 0.026], [fl.centerX, yTop - 0.008, z - sign * (treadDepth * 0.5 - 0.013)], stairDarkSteel);
+      } else {
+        const x = fl.x0 + p * runSigned;
+        addBox(parent, [treadDepth, 0.042, fl.width - 0.04], [x, yTop - 0.021, fl.centerZ], stairSteel);
+        addBox(parent, [0.026, 0.018, fl.width - 0.05], [x - sign * (treadDepth * 0.5 - 0.013), yTop - 0.008, fl.centerZ], stairDarkSteel);
+      }
+    }
+
+    // Twin inclined steel C-channel stringers + continuous top handrail, mid knee-rail & vertical pickets
+    const midY = (fl.y0 + fl.y1) * 0.5 - 0.11;
+    for (const sideOff of [-halfW - 0.025, halfW + 0.025]) {
+      if (isZ) {
+        const sx = fl.centerX + sideOff;
+        const midZ = (fl.z0 + fl.z1) * 0.5;
+        addBox(parent, [0.065, 0.22, slopeLen + 0.10], [sx, midY, midZ], stairDarkSteel, [-sign * pitch, 0, 0]);
+        addTube(parent, new THREE.Vector3(sx, fl.y0 + 1.02, fl.z0), new THREE.Vector3(sx, fl.y1 + 1.02, fl.z1), 0.026, stairDarkSteel);
+        addTube(parent, new THREE.Vector3(sx, fl.y0 + 0.54, fl.z0), new THREE.Vector3(sx, fl.y1 + 0.54, fl.z1), 0.016, steel);
+        const postCount = Math.max(4, Math.round(runAbs / 0.34));
+        for (let k = 0; k <= postCount; k++) {
+          const t = k / postCount;
+          const pz = THREE.MathUtils.lerp(fl.z0, fl.z1, t);
+          const py = THREE.MathUtils.lerp(fl.y0, fl.y1, t);
+          const isEnd = k === 0 || k === postCount;
+          addBox(parent, [isEnd ? 0.036 : 0.02, 1.08, isEnd ? 0.036 : 0.02], [sx, py + 0.48, pz], stairDarkSteel);
+        }
+      } else {
+        const sz = fl.centerZ + sideOff;
+        const midX = (fl.x0 + fl.x1) * 0.5;
+        addBox(parent, [slopeLen + 0.10, 0.22, 0.065], [midX, midY, sz], stairDarkSteel, [0, 0, sign * pitch]);
+        addTube(parent, new THREE.Vector3(fl.x0, fl.y0 + 1.02, sz), new THREE.Vector3(fl.x1, fl.y1 + 1.02, sz), 0.026, stairDarkSteel);
+        addTube(parent, new THREE.Vector3(fl.x0, fl.y0 + 0.54, sz), new THREE.Vector3(fl.x1, fl.y1 + 0.54, sz), 0.016, steel);
+        const postCount = Math.max(4, Math.round(runAbs / 0.34));
+        for (let k = 0; k <= postCount; k++) {
+          const t = k / postCount;
+          const px = THREE.MathUtils.lerp(fl.x0, fl.x1, t);
+          const py = THREE.MathUtils.lerp(fl.y0, fl.y1, t);
+          const isEnd = k === 0 || k === postCount;
+          addBox(parent, [isEnd ? 0.036 : 0.02, 1.08, isEnd ? 0.036 : 0.02], [px, py + 0.48, sz], stairDarkSteel);
+        }
+      }
+    }
+  };
+
+  // Build all 7 engineered straight steel flights (1 photo-aligned side flight + 6 rear switchback flights)
+  for (const fl of TOWER_STAIR_SPEC.flights) {
+    buildSteelFlight(fl.group === 'side' ? sideStair : rearStair, fl);
   }
   tower.add(sideStair);
 
-  // Rear spiral stair + operable access doors
-  const rearStair = new THREE.Group();
-  rearStair.name = 'Rear spiral staircase & operable doors';
-  const topY = REAR_STAIR_LEVELS.at(-1);
-  const treadCenterR = (REAR_STAIR_OUTER_RADIUS + REAR_STAIR_INNER_RADIUS) * 0.5;
-  const treadLen = REAR_STAIR_OUTER_RADIUS - REAR_STAIR_INNER_RADIUS;
-  const railPts = [];
-  const treadSamples = [];
+  // Build flush structural steel deck landings & floor balconies with crisp dark steel edge fascia beams
+  for (const ld of TOWER_STAIR_SPEC.landings) {
+    const w = ld.x1 - ld.x0;
+    const d = ld.z1 - ld.z0;
+    const cx = (ld.x0 + ld.x1) * 0.5;
+    const cz = (ld.z0 + ld.z1) * 0.5;
+    // Recessed galvanized deck plate flush at top = ld.y
+    addBox(rearStair, [w, 0.08, d], [cx, ld.y - 0.04, cz], stairSteel);
+    // Dark structural perimeter fascia C-beam under deck edge
+    addBox(rearStair, [w + 0.04, 0.14, 0.055], [cx, ld.y - 0.09, ld.z0 + 0.02], stairDarkSteel);
+    addBox(rearStair, [w + 0.04, 0.14, 0.055], [cx, ld.y - 0.09, ld.z1 - 0.02], stairDarkSteel);
+    addBox(rearStair, [0.055, 0.14, d + 0.04], [ld.x0 + 0.02, ld.y - 0.09, cz], stairDarkSteel);
+    addBox(rearStair, [0.055, 0.14, d + 0.04], [ld.x1 - 0.02, ld.y - 0.09, cz], stairDarkSteel);
+  }
 
-  for (let seg = 0; seg < REAR_STAIR_LEVELS.length - 1; seg++) {
-    const y0 = REAR_STAIR_LEVELS[seg];
-    const y1 = REAR_STAIR_LEVELS[seg + 1];
-    const steps = Math.max(12, Math.round((y1 - y0) / 0.17));
-    for (let s = 0; s < steps; s++) {
-      const p = s / steps;
-      treadSamples.push({
-        y: THREE.MathUtils.lerp(y0, y1, p),
-        angle: REAR_STAIR_START_ANGLE + (seg + p) * Math.PI * 2,
-      });
+  // Build continuous DIN-style industrial perimeter guardrails (top rail, mid rail, toe kickplate & pickets)
+  for (const [x0, z0, x1, z1, y] of TOWER_STAIR_SPEC.guardrails) {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.05) continue;
+    addTube(rearStair, new THREE.Vector3(x0, y + 1.02, z0), new THREE.Vector3(x1, y + 1.02, z1), 0.026, stairDarkSteel);
+    addTube(rearStair, new THREE.Vector3(x0, y + 0.54, z0), new THREE.Vector3(x1, y + 0.54, z1), 0.016, steel);
+    // Galvanized steel toe kickplate (0.11 m tall) along deck edge
+    const kickYaw = -Math.atan2(z1 - z0, x1 - x0);
+    addBox(rearStair, [len, 0.11, 0.024], [(x0 + x1) * 0.5, y + 0.065, (z0 + z1) * 0.5], stairDarkSteel, [0, kickYaw, 0]);
+    const pickets = Math.max(1, Math.round(len / 0.28));
+    for (let k = 0; k <= pickets; k++) {
+      const t = k / pickets;
+      const isCorner = k === 0 || k === pickets;
+      addBox(
+        rearStair,
+        [isCorner ? 0.04 : 0.02, 1.04, isCorner ? 0.04 : 0.02],
+        [THREE.MathUtils.lerp(x0, x1, t), y + 0.52, THREE.MathUtils.lerp(z0, z1, t)],
+        stairDarkSteel
+      );
     }
   }
-  treadSamples.push({ y: topY, angle: REAR_STAIR_START_ANGLE + (REAR_STAIR_LEVELS.length - 1) * Math.PI * 2 });
 
-  const centerPost = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, topY + 0.25, 14), stairDarkSteel);
-  centerPost.position.set(REAR_STAIR_CENTER.x, (topY + 0.25) * 0.5, REAR_STAIR_CENTER.y);
-  centerPost.castShadow = true;
-  rearStair.add(centerPost);
-
-  treadSamples.forEach(({ y, angle }, idx) => {
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    addBox(
-      rearStair,
-      [treadLen, 0.065, 0.34],
-      [REAR_STAIR_CENTER.x + c * treadCenterR, y, REAR_STAIR_CENTER.y + s * treadCenterR],
-      stairSteel,
-      [0, -angle, 0]
-    );
-    railPts.push(new THREE.Vector3(REAR_STAIR_CENTER.x + c * REAR_STAIR_OUTER_RADIUS, y + 0.96, REAR_STAIR_CENTER.y + s * REAR_STAIR_OUTER_RADIUS));
-    if (idx % 3 === 0) {
-      const bal = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.96, 6), stairDarkSteel);
-      bal.position.set(REAR_STAIR_CENTER.x + c * REAR_STAIR_OUTER_RADIUS, y + 0.48, REAR_STAIR_CENTER.y + s * REAR_STAIR_OUTER_RADIUS);
-      rearStair.add(bal);
-    }
-  });
-  const railCurve = new THREE.CatmullRomCurve3(railPts);
-  const railMesh = new THREE.Mesh(new THREE.TubeGeometry(railCurve, railPts.length * 2, 0.036, 7, false), stairDarkSteel);
-  railMesh.castShadow = true;
-  rearStair.add(railMesh);
-
-  REAR_STAIR_LEVELS.forEach((level, idx) => {
-    addBox(rearStair, [2.18, 0.11, 0.82], [REAR_STAIR_CENTER.x, level, 2.72], stairSteel);
-    if (idx > 0 && idx < REAR_STAIR_LEVELS.length - 1) {
-      const doorBottom = level + 0.055;
-      for (const fx of [REAR_STAIR_CENTER.x - 0.55, REAR_STAIR_CENTER.x + 0.55]) {
-        addBox(rearStair, [0.065, 2.02, 0.09], [fx, doorBottom + 1.01, 2.38], stairDarkSteel);
-      }
-      addBox(rearStair, [1.16, 0.065, 0.09], [REAR_STAIR_CENTER.x, doorBottom + 2.02, 2.38], stairDarkSteel);
-
-      const doorGroup = new THREE.Group();
-      doorGroup.position.set(REAR_STAIR_CENTER.x - 0.51, doorBottom, 2.41);
-      addBox(doorGroup, [0.065, 1.94, 0.065], [0.032, 0.97, 0], stairDarkSteel);
-      addBox(doorGroup, [0.065, 1.94, 0.065], [0.988, 0.97, 0], stairDarkSteel);
-      addBox(doorGroup, [1.02, 0.065, 0.065], [0.51, 1.907, 0], stairDarkSteel);
-      addBox(doorGroup, [1.02, 0.065, 0.065], [0.51, 0.033, 0], stairDarkSteel);
-      addBox(doorGroup, [0.89, 0.58, 0.045], [0.51, 0.34, 0], stairSteel);
-      addBox(doorGroup, [0.86, 1.12, 0.035], [0.51, 1.27, 0], rearDoorGlass);
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 8), stairDarkSteel);
-      handle.position.set(0.88, 0.92, 0.075);
-      doorGroup.add(handle);
-      rearStair.add(doorGroup);
-      rearDoors.push({
-        index: idx,
-        group: doorGroup,
-        level: doorBottom,
-        centerX: REAR_STAIR_CENTER.x,
-        open: false,
-        targetAngle: 0,
-      });
-    }
-  });
-  for (const x of [REAR_STAIR_CENTER.x - 0.96, REAR_STAIR_CENTER.x + 0.96]) {
-    const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, topY, 8), stairDarkSteel);
-    sup.position.set(x, topY * 0.5, 2.72);
-    rearStair.add(sup);
+  // Full-height galvanized steel structural H-columns anchored cleanly into bolted base plates on the plinth
+  for (const col of TOWER_STAIR_SPEC.columns) {
+    addBox(rearStair, [0.14, col.topY + 0.06, 0.14], [col.x, (col.topY + 0.06) * 0.5, col.z], stairDarkSteel);
+    addBox(rearStair, [0.28, 0.05, 0.28], [col.x, 0.025, col.z], steel);
   }
+
+  // Operable glass-and-steel rear access doors at Floors 1, 2, and 3 — flush with each story balcony!
+  TOWER_STORY_FLOORS.forEach((floorY, idx) => {
+    const doorBottom = floorY;
+    for (const fx of [REAR_STAIR_CENTER.x - 0.55, REAR_STAIR_CENTER.x + 0.55]) {
+      addBox(rearStair, [0.065, 2.04, 0.10], [fx, doorBottom + 1.02, 2.38], stairDarkSteel);
+    }
+    addBox(rearStair, [1.16, 0.065, 0.10], [REAR_STAIR_CENTER.x, doorBottom + 2.04, 2.38], stairDarkSteel);
+
+    const doorGroup = new THREE.Group();
+    doorGroup.position.set(REAR_STAIR_CENTER.x - 0.51, doorBottom, 2.41);
+    addBox(doorGroup, [0.065, 1.96, 0.065], [0.032, 0.98, 0], stairDarkSteel);
+    addBox(doorGroup, [0.065, 1.96, 0.065], [0.988, 0.98, 0], stairDarkSteel);
+    addBox(doorGroup, [1.02, 0.065, 0.065], [0.51, 1.927, 0], stairDarkSteel);
+    addBox(doorGroup, [1.02, 0.065, 0.065], [0.51, 0.033, 0], stairDarkSteel);
+    addBox(doorGroup, [0.89, 0.58, 0.045], [0.51, 0.34, 0], stairSteel);
+    addBox(doorGroup, [0.86, 1.14, 0.035], [0.51, 1.28, 0], rearDoorGlass);
+    const handle = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), stairDarkSteel);
+    handle.position.set(0.88, 0.94, 0.075);
+    doorGroup.add(handle);
+    rearStair.add(doorGroup);
+    rearDoors.push({
+      index: idx + 1,
+      group: doorGroup,
+      level: doorBottom,
+      centerX: REAR_STAIR_CENTER.x,
+      open: false,
+      targetAngle: 0,
+    });
+  });
   tower.add(rearStair);
 
   // -------------------------------------------------------------------------
@@ -909,6 +959,18 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   // -------------------------------------------------------------------------
   const gltfLoader = new GLTFLoader();
   let officialContext = null;
+  const staticMeshCallbacks = [];
+  const loadedStaticMeshes = [];
+  const notifyStaticMesh = (obj, opts = {}) => {
+    loadedStaticMeshes.push({ obj, opts });
+    for (const cb of staticMeshCallbacks) cb(obj, opts);
+  };
+  const onStaticMeshReady = (cb) => {
+    if (typeof cb !== 'function') return;
+    staticMeshCallbacks.push(cb);
+    for (const entry of loadedStaticMeshes) cb(entry.obj, entry.opts);
+  };
+
   gltfLoader.load(
     './assets/models/commentator-tower-context-lod2.glb',
     (gltf) => {
@@ -944,6 +1006,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
       });
       scene.add(officialContext);
+      notifyStaticMesh(officialContext, { excludeTowerBox: true, excludeGroundMat: true });
     },
     undefined,
     (err) => console.warn('LoD2 context unavailable:', err)
@@ -1210,17 +1273,17 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   addBox(exteriorShellGroup, [TOWER_WIDTH + 0.28, 0.1, TOWER_DEPTH + 0.28], [0, TOWER_HEIGHT + 0.04, 0], agedGalvanized);
   // Slatted dark steel rolling shutter on left half of top observation deck (seen in commentator-tower-ground-2026.jpg)
   addBox(exteriorShellGroup, [TOWER_WIDTH * 0.44, 1.12, 0.10], [-TOWER_WIDTH * 0.24, 11.68, -TOWER_DEPTH * 0.5 - 0.04], steel);
-  // Transparent glass skybridge connecting Tower rear breezeway directly into the ATLANTIC Hotel!
+  // Photo-aligned glass skybridge spanning cleanly between the ATLANTIC Hotel (-5.45) and Tower west breezeway (-3.18)
+  // (stays strictly west of the tower at z = -1.55..+1.55 so it never collides with the rear staircase!)
   const skybridgeGroup = new THREE.Group();
   skybridgeGroup.name = 'Tower-to-ATLANTIC Hotel glass skybridge';
-  addBox(skybridgeGroup, [10.4, 0.18, 2.8], [-1.0, 1.85, 3.2], concreteDark);
-  addBox(skybridgeGroup, [10.4, 0.16, 2.9], [-1.0, 4.18, 3.2], agedGalvanized);
-  addBox(skybridgeGroup, [10.2, 2.25, 0.07], [-1.0, 3.02, 1.82], pergolaGlassMat);
-  addBox(skybridgeGroup, [10.2, 2.25, 0.07], [-1.0, 3.02, 4.58], pergolaGlassMat);
-  for (let i = 0; i <= 5; i++) {
-    const sx = -6.0 + i * 2.0;
-    addBox(skybridgeGroup, [0.08, 2.35, 0.08], [sx, 3.02, 1.82], agedGalvanized);
-    addBox(skybridgeGroup, [0.08, 2.35, 0.08], [sx, 3.02, 4.58], agedGalvanized);
+  addBox(skybridgeGroup, [2.36, 0.22, 3.16], [-4.32, 0.68, 0.0], concreteDark);
+  addBox(skybridgeGroup, [2.40, 0.14, 3.22], [-4.32, 3.30, 0.0], agedGalvanized);
+  addBox(skybridgeGroup, [2.32, 2.48, 0.07], [-4.32, 2.00, -1.55], pergolaGlassMat);
+  addBox(skybridgeGroup, [2.32, 2.48, 0.07], [-4.32, 2.00, 1.55], pergolaGlassMat);
+  for (const sx of [-5.42, -4.32, -3.22]) {
+    addBox(skybridgeGroup, [0.08, 2.58, 0.08], [sx, 2.00, -1.55], agedGalvanized);
+    addBox(skybridgeGroup, [0.08, 2.58, 0.08], [sx, 2.00, 1.55], agedGalvanized);
   }
   tower.add(skybridgeGroup);
 
@@ -1477,6 +1540,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         m.name = name;
         m.receiveShadow = true;
         scene.add(m);
+        notifyStaticMesh(m, { excludeTowerBox: false, excludeGroundMat: false });
       };
       addMerged(northGeos, 'modernist', 'Neue Vahr modernist apartment blocks (2026 facades)');
       addMerged(southGeos, 'klinker', 'Vahr Klinker brick residential neighborhood');
@@ -1525,6 +1589,13 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     });
   }
 
+  // Static venue colliders (Twin-Octagon Historic Tote / Führring Pavilions)
+  const archColliders = [];
+  for (const tc of toteCenters) {
+    const wp = towerLocalToWorld(tc.x, 3.1, tc.z);
+    archColliders.push({ type: 'cylinder', x: wp.x, y: wp.y, z: wp.z, r: tc.r + 0.15, h: 6.2 });
+  }
+
   return {
     tower,
     exteriorShellGroup,
@@ -1534,6 +1605,8 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     rearDoors,
     interiorConsoles,
     interiorPlacards,
+    getColliders: () => archColliders,
+    onStaticMeshReady,
     updateConsoleLeds,
     updateFromWeather,
     setViewMode,

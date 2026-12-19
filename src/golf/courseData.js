@@ -19,19 +19,19 @@ export const GOLF_CLUBS = [
   { id: 'PT', name: 'Putter', loftDeg: 3.5, launchSpeed: 13.8, backspinRpm: 180, carryM: 32, putter: true, color: '#9ec4b5' },
 ];
 
-// Surveyed Covered Driving Range shelter inside the western bend of the oval
+// Surveyed Covered Driving Range shelter inside the western bend of the oval (exact 2025 DOP10 / LoD2 alignment)
 export const DRIVING_RANGE = {
-  shelterCenter: [-228, -78],
-  shelterLength: 74,
-  shelterDepth: 7.2,
-  shelterYawDeg: -9.5,
-  teePosition: [-226.3, -78],
-  aimTarget: [-40, -66],
+  shelterCenter: [-240.0, -76.0],
+  shelterLength: 76,
+  shelterDepth: 6.2,
+  shelterYawDeg: -10.5,
+  teePosition: [-235.27, -72.71],
+  aimTarget: [-40, -62],
   targets: [
-    { distM: 50, pos: [-170, -75], label: '50 m' },
-    { distM: 100, pos: [-120, -71], label: '100 m' },
-    { distM: 150, pos: [-70, -68], label: '150 m' },
-    { distM: 200, pos: [-20, -64], label: '200 m' },
+    { distM: 50, pos: [-190, -74], label: '50 m' },
+    { distM: 100, pos: [-140, -70], label: '100 m' },
+    { distM: 150, pos: [-90, -66], label: '150 m' },
+    { distM: 200, pos: [-40, -62], label: '200 m' },
   ],
 };
 
@@ -252,7 +252,7 @@ export function isShortMowedGolfZone(wx, wz) {
       return true;
     }
   }
-  // Driving range shelter footprint
-  if (wx > -238 && wx < -218 && wz > -118 && wz < -38) return true;
+  // Driving range shelter footprint (aligned to exact 2025 DOP10 LoD2 range)
+  if (wx > -262 && wx < -236 && wz > -120 && wz < -34) return true;
   return false;
 }

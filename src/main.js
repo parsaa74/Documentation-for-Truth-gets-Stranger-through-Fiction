@@ -13,6 +13,7 @@ import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
 import { createNatureSystem } from './world/nature.js';
 import { createRoadsAndPlacesSystem } from './world/roadsAndPlaces.js';
+import { createRealSiteElementsSystem } from './world/realSiteElements.js';
 import { createArchitectureSystem } from './world/architecture.js';
 import { createProjectionSystem } from './world/projection.js';
 import { createCharacterSystem } from './world/character.js';
@@ -221,9 +222,15 @@ async function bootstrap() {
   // 4. Rebuilt Photo-Grounded Roads, Bremen Red-Brick Cycleways, Bus 25, Führring, Stables & Places
   const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain, { deferAssets: isTitleInitial });
 
+  // 4b. Real 2025/2026 Galopprennbahn Site Elements (Zielpfosten, Flatterweg, GaloppGarten, Draußenschule,
+  //     BogenErfahrung, Biergarten & Playground, Kassenhäuschen, Golf-Point Driving Range, Riding Arenas)
+  const realSiteElements = createRealSiteElementsSystem(scene, terrain);
+  const isOnHardOrSiteSurface = (wx, wz) =>
+    roadsAndPlaces.isOnHardInfrastructure(wx, wz) || realSiteElements.isExcludedForGrass(wx, wz);
+
   // 5. Georeferenced Biome Nature (372 trees, 232 scrub, ultra-fast RVT-matched 3D grass, wind, birds)
   const grassScale = initialTier === 'ultra' ? 1.25 : initialTier === 'balanced' ? 0.65 : 1.0;
-  const nature = createNatureSystem(scene, terrain, grassScale, roadsAndPlaces.isOnHardInfrastructure);
+  const nature = createNatureSystem(scene, terrain, grassScale, isOnHardOrSiteSurface);
 
   // 6. Photo-Grounded Commentator Tower + 1907 Alte Tribüne + ATLANTIC Hotel + LoD2 Context
   const architecture = createArchitectureSystem(scene, engine.renderer, terrain);
@@ -250,8 +257,32 @@ async function bootstrap() {
   if (!isTitleInitial && dom.loadingText) {
     dom.loadingText.textContent = 'Starting Rapier3D physics & Bremen telemetry';
   }
+  const allStaticColliders = [
+    ...terrain.getColliders(),
+    ...architecture.getColliders(),
+    ...roadsAndPlaces.getColliders(),
+    ...realSiteElements.getColliders(),
+    ...sleepingHorse.getColliders(),
+    ...projection.getColliders(),
+    ...bremen2026.getColliders(),
+  ];
   const physics = await createPhysicsWorld(terrain, nature, architecture.rearDoors, {
     deferRapier: isTitleInitial,
+    extraColliders: allStaticColliders,
+  });
+  // Register exact Rapier trimesh wall colliders as Bremen LoD2 & OSM building meshes stream in
+  architecture.onStaticMeshReady((meshObj, opts) => {
+    physics.addStaticTrimeshFromObject(meshObj, opts);
+  });
+  // Live dynamic collision against moving vehicles, BSAG Line 25 electric bus, NPCs, joggers, cyclists & dog
+  const combinedDynamicObstacles = [];
+  physics.setDynamicObstaclesProvider(() => {
+    combinedDynamicObstacles.length = 0;
+    const veh = bremen2026.getDynamicObstacles();
+    for (let i = 0; i < veh.length; i++) combinedDynamicObstacles.push(veh[i]);
+    const people = npcs.getDynamicObstacles();
+    for (let i = 0; i < people.length; i++) combinedDynamicObstacles.push(people[i]);
+    return combinedDynamicObstacles;
   });
 
   // 10. Procedural Weather-Coupled Spatial WebAudio (HRTF beds, footsteps, bike, tower projectors)
@@ -369,7 +400,9 @@ async function bootstrap() {
         golfFormatScoreToPar = gameMod.formatScoreToPar;
         golfHoles = dataMod.GOLF_HOLES;
         golfHoleDistanceMeters = dataMod.holeDistanceMeters;
-        golf = gameMod.createGolfGame(scene, terrain, nature, soundscape);
+        golf = gameMod.createGolfGame(scene, terrain, nature, soundscape, {
+          hasPermanentDrivingRange: true,
+        });
         golf.onChange(renderGolfHud);
         return golf;
       })
@@ -871,6 +904,7 @@ async function bootstrap() {
     terrain.updateFromWeather(state);
     nature.updateFromWeather(state);
     roadsAndPlaces.updateFromWeather(state);
+    realSiteElements.updateFromWeather(state);
     architecture.updateFromWeather(state);
     projection.updateFromWeather(state);
 
@@ -2053,6 +2087,7 @@ async function bootstrap() {
     gameplay,
     npcs,
     bremen2026,
+    realSiteElements,
     get golf() {
       return golf;
     },
@@ -2127,12 +2162,19 @@ async function bootstrap() {
         flashlightOn: character.isFlashlightOn(),
         activeGesture: character.getActiveGesture(),
         grounded: physics.state.grounded,
+        vaulting: physics.state.vaulting,
+        vaultableFenceCount: physics.vaultableFenceCount,
+        footTelemetry: character.getFootTelemetry(),
         appState,
         view: currentView,
         treeCount: nature.treeCount,
         grassCount: nature.grassCount,
         roadCount: roadsAndPlaces.roadCount,
         pathCount: roadsAndPlaces.pathCount,
+        realSiteZones: realSiteElements.zoneCount,
+        realSiteFlags: realSiteElements.flagCount,
+        realSiteColliders: realSiteElements.colliderCount,
+        totalStaticColliders: physics.staticColliderCount,
         cameraPosition: camera.position.toArray().map((n) => Math.round(n * 10) / 10),
         playerPosition: physics.state.worldPos.toArray().map((n) => Math.round(n * 10) / 10),
       };
@@ -2264,6 +2306,13 @@ async function bootstrap() {
         ridingBike: bicycle.isRiding(),
         playerFootY: pov.worldPos.y - 0.90,
       });
+      if (!activeInteractCtx && !bicycle.isRiding() && !pov.vaulting && physics.getNearbyVaultableFence()) {
+        activeInteractCtx = {
+          type: 'vault',
+          key: t('prompt.spaceKey'),
+          label: t('prompt.jumpFence'),
+        };
+      }
       setDoorPrompt(activeInteractCtx);
     } else if (currentView === 'golf') {
       if (golf) {
@@ -2352,7 +2401,7 @@ async function bootstrap() {
       overlayOpen: Boolean(
         optionsOpen || journalOpen || projectorDeskOpen || activePlacard || gameplay.isDialogueOpen()
       ),
-      interactContext: activeInteractCtx,
+      interactContext: activeInteractCtx?.type === 'vault' ? null : activeInteractCtx,
       bikeActive: bicycle.isRiding(),
       flashlightOn: character.isFlashlightOn(),
     });

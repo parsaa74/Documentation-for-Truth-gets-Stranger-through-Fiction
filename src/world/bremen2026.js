@@ -454,8 +454,19 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
     parkedSpecs.push({ wx, wz, yaw: TOWER_ROTATION + Math.PI * 0.5, idx: i + 16 });
   }
 
+  const staticColliders = [];
   const parkedEntries = [];
   parkedSpecs.forEach((p, idx) => {
+    const wy = sampleH(p.wx, p.wz);
+    staticColliders.push({
+      x: p.wx,
+      y: wy + 0.78,
+      z: p.wz,
+      sx: 2.02,
+      sy: 1.56,
+      sz: 4.58,
+      yaw: p.yaw,
+    });
     const modelKey = modernFleetPool[p.idx % modernFleetPool.length];
     const y = sampleH(p.wx, p.wz);
     const entry = {
@@ -521,6 +532,7 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
       cg.add(bollard);
     }
     root.add(cg);
+    staticColliders.push({ x: cx, y: cy + 1.05, z: cz, sx: 1.5, sy: 2.1, sz: 1.15, yaw: TOWER_ROTATION });
   }
 
   // =========================================================================
@@ -530,9 +542,11 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
   {
     const dfiX = -100.2;
     const dfiZ = 197.8;
+    const dfiY = sampleH(dfiX, dfiZ) + 0.10;
     const dfiG = new THREE.Group();
-    dfiG.position.set(dfiX, sampleH(dfiX, dfiZ) + 0.10, dfiZ);
+    dfiG.position.set(dfiX, dfiY, dfiZ);
     dfiG.rotation.y = 0.142;
+    staticColliders.push({ x: dfiX, y: dfiY + 1.55, z: dfiZ, sx: 0.45, sy: 3.1, sz: 0.35, yaw: 0.142 });
     const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.15, 0.18), chargerBodyMat);
     pylon.position.y = 1.58;
     pylon.castShadow = true;
@@ -601,17 +615,30 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
       cg.add(sc);
     }
     root.add(cg);
+    const rackSpan = cl.bikes * 1.18 + cl.scooters * 1.15 + 0.6;
+    const midOff = rackSpan * 0.5 - 0.3;
+    staticColliders.push({
+      x: cx + midOff * Math.cos(cl.yaw),
+      y: cy + 0.65,
+      z: cz - midOff * Math.sin(cl.yaw),
+      sx: rackSpan,
+      sy: 1.25,
+      sz: 1.75,
+      yaw: cl.yaw,
+    });
   });
 
   // DHL Packstation 142 (Real Draco GLB, grounded flush on terrain at exact position & yaw)
   {
     const px = -12.5;
     const pz = 238.0;
+    const py = sampleH(px, pz) + 0.06;
     const pg = createRealPropSlot('dhl_packstation', { batch: 1, groundFlush: true });
     pg.name = 'DHL Packstation 142 (2026)';
-    pg.position.set(px, sampleH(px, pz) + 0.06, pz);
+    pg.position.set(px, py, pz);
     pg.rotation.y = Math.PI + 0.12;
     root.add(pg);
+    staticColliders.push({ x: px, y: py + 1.15, z: pz, sx: 4.4, sy: 2.3, sz: 1.05, yaw: Math.PI + 0.12 });
   }
 
   // 2026 Rooftop Solar PV Arrays on the Eventzelt service annex & stables
@@ -1064,12 +1091,44 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
     lodStats.culledVehicles = culledParkedCount + culledDynamic;
   }
 
+  const dynamicObstacles = [];
+  function getDynamicObstacles() {
+    dynamicObstacles.length = 0;
+    for (let i = 0; i < trafficAgents.length; i++) {
+      const a = trafficAgents[i];
+      if (!a.mesh?.visible) continue;
+      dynamicObstacles.push({
+        x: a.x,
+        z: a.z,
+        hx: 1.02,
+        hz: 2.32,
+        yaw: a.mesh.rotation.y,
+        yMin: a.y - 0.3,
+        yMax: a.y + 1.85,
+      });
+    }
+    if (busRoot.visible) {
+      dynamicObstacles.push({
+        x: busRoot.position.x,
+        z: busRoot.position.z,
+        hx: 1.32,
+        hz: 8.85,
+        yaw: busRoot.rotation.y,
+        yMin: busRoot.position.y - 0.3,
+        yMax: busRoot.position.y + 3.2,
+      });
+    }
+    return dynamicObstacles;
+  }
+
   return {
     root,
     parkedCarCount: parkedSpecs.length,
     trafficCount: trafficAgents.length + 1,
     busRoot,
     bikeRackPositions,
+    getColliders: () => staticColliders,
+    getDynamicObstacles,
     update,
     getAudioSnapshot,
     hydrateAssets,

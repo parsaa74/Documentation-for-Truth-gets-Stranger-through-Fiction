@@ -119,20 +119,170 @@ export const WINDOW_ROWS = [5.8, 8.65, 11.65];
 export const TOWER_STORY_FLOORS = [4.34, 7.22, 10.16];
 export const TOWER_STORY_CEILINGS = [7.05, 9.99, 12.69];
 
-// Stair geometry constants (matches photo-aligned side stair + rear spiral circulation)
+// Unified Commentator Tower staircase specification (single source of truth for visuals, Rapier physics & Leg IK)
+// Combines the photo-aligned straight side stair (front -> Level 1) with an engineered galvanized-steel
+// rear switchback staircase tower serving Ground (0.00) <-> F1 (4.34) <-> F2 (7.22) <-> F3 (10.16).
 export const REAR_STAIR_CENTER = new THREE.Vector2(1.82, 3.48);
-export const REAR_STAIR_LEVELS = [0.18, 4.27, 7.14, 10.08, 12.72];
+export const REAR_STAIR_LEVELS = [0.0, 4.34, 7.22, 10.16];
 export const REAR_STAIR_INNER_RADIUS = 0.14;
 export const REAR_STAIR_OUTER_RADIUS = 1.18;
 export const REAR_STAIR_START_ANGLE = -Math.PI * 0.5;
 
-export const PHOTO_STAIR_CENTER_X = 4.0;
+export const PHOTO_STAIR_CENTER_X = 4.02;
 export const PHOTO_STAIR_LOWER_Z = -3.05;
-export const PHOTO_STAIR_UPPER_Z = 2.07;
-export const PHOTO_STAIR_RISE = 4.02;
+export const PHOTO_STAIR_UPPER_Z = 2.35;
+export const PHOTO_STAIR_RISE = 4.34;
 export const PHOTO_STAIR_STEP_COUNT = 24;
-export const PHOTO_STAIR_WIDTH = 0.92;
-export const PHOTO_STAIR_LANDING_Y = 4.23;
+export const PHOTO_STAIR_WIDTH = 1.08;
+export const PHOTO_STAIR_LANDING_Y = 4.34;
+
+export const TOWER_STAIR_SPEC = {
+  plinth: { x0: -3.32, x1: 4.74, z0: -3.55, z1: 6.62, topY: 0.04 },
+  rearApronRamp: { x0: -1.65, x1: 2.86, z0: 6.60, z1: 7.80, y0: 0.04, y1: -0.72 },
+  flights: [
+    // Photo-aligned straight lower side stair (Front promenade -> Level 1 Balcony)
+    {
+      id: 'side_ground_f1',
+      group: 'side',
+      axis: 'z',
+      centerX: 4.02,
+      z0: -3.05,
+      z1: 2.35,
+      y0: 0.04,
+      y1: 4.34,
+      width: 1.08,
+      steps: 24,
+    },
+    // Rear switchback stair tower: Ground (0.04) -> Mid 0.5 (2.19) -> F1 (4.34)
+    {
+      id: 'rear_0a',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 4.44,
+      x0: 1.15,
+      x1: -1.65,
+      y0: 0.04,
+      y1: 2.19,
+      width: 1.14,
+      steps: 12,
+    },
+    {
+      id: 'rear_0b',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 5.64,
+      x0: -1.65,
+      x1: 1.15,
+      y0: 2.19,
+      y1: 4.34,
+      width: 1.14,
+      steps: 12,
+    },
+    // F1 (4.34) -> Mid 1.5 (5.78) -> F2 (7.22)
+    {
+      id: 'rear_1a',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 4.44,
+      x0: 1.15,
+      x1: -1.65,
+      y0: 4.34,
+      y1: 5.78,
+      width: 1.14,
+      steps: 9,
+    },
+    {
+      id: 'rear_1b',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 5.64,
+      x0: -1.65,
+      x1: 1.15,
+      y0: 5.78,
+      y1: 7.22,
+      width: 1.14,
+      steps: 9,
+    },
+    // F2 (7.22) -> Mid 2.5 (8.69) -> F3 (10.16)
+    {
+      id: 'rear_2a',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 4.44,
+      x0: 1.15,
+      x1: -1.65,
+      y0: 7.22,
+      y1: 8.69,
+      width: 1.14,
+      steps: 9,
+    },
+    {
+      id: 'rear_2b',
+      group: 'rear',
+      axis: 'x',
+      centerZ: 5.64,
+      x0: -1.65,
+      x1: 1.15,
+      y0: 8.69,
+      y1: 10.16,
+      width: 1.14,
+      steps: 9,
+    },
+  ],
+  landings: [
+    // Level 1 flush balcony (receives photo side stair + Floor 1 Door + connects cleanly into rear stair tower)
+    { id: 'balcony_f1', x0: 1.15, x1: 4.66, z0: 2.18, z1: 3.86, y: 4.34 },
+    { id: 'east_turn_f1', x0: 1.15, x1: 2.86, z0: 3.86, z1: 6.24, y: 4.34 },
+    // Level 2 flush balcony + East turn landing (straight 1.71 m wide passage, zero corner jog!)
+    { id: 'balcony_f2', x0: 1.15, x1: 2.86, z0: 2.18, z1: 3.86, y: 7.22 },
+    { id: 'east_turn_f2', x0: 1.15, x1: 2.86, z0: 3.86, z1: 6.24, y: 7.22 },
+    // Level 3 flush balcony + East turn landing
+    { id: 'balcony_f3', x0: 1.15, x1: 2.86, z0: 2.18, z1: 3.86, y: 10.16 },
+    { id: 'east_turn_f3', x0: 1.15, x1: 2.86, z0: 3.86, z1: 6.24, y: 10.16 },
+    // West turnaround mid-landings
+    { id: 'west_mid_05', x0: -2.88, x1: -1.65, z0: 3.84, z1: 6.24, y: 2.19 },
+    { id: 'west_mid_15', x0: -2.88, x1: -1.65, z0: 3.84, z1: 6.24, y: 5.78 },
+    { id: 'west_mid_25', x0: -2.88, x1: -1.65, z0: 3.84, z1: 6.24, y: 8.69 },
+  ],
+  // Perimeter waist-high guardrails [x0, z0, x1, z1, y] leaving exact openings only for doorways & flight junctions
+  guardrails: [
+    // Level 1 (y = 4.34)
+    [4.64, 2.34, 4.64, 3.84, 4.34],
+    [2.84, 3.84, 4.64, 3.84, 4.34],
+    [2.84, 3.84, 2.84, 6.22, 4.34],
+    [1.15, 6.22, 2.84, 6.22, 4.34],
+    [1.15, 2.34, 1.15, 3.84, 4.34],
+    [3.25, 2.34, 3.48, 2.34, 4.34],
+    // Level 2 (y = 7.22)
+    [2.84, 2.34, 2.84, 6.22, 7.22],
+    [1.15, 6.22, 2.84, 6.22, 7.22],
+    [1.15, 2.34, 1.15, 3.84, 7.22],
+    // Level 3 (y = 10.16) — inner run west edge closed cleanly because no flight ascends above F3
+    [2.84, 2.34, 2.84, 6.22, 10.16],
+    [1.15, 6.22, 2.84, 6.22, 10.16],
+    [1.15, 2.34, 1.15, 5.04, 10.16],
+    // West Mid-Landings (y = 2.19, 5.78, 8.69)
+    [-2.86, 3.86, -1.65, 3.86, 2.19],
+    [-2.86, 3.86, -2.86, 6.22, 2.19],
+    [-2.86, 6.22, -1.65, 6.22, 2.19],
+    [-2.86, 3.86, -1.65, 3.86, 5.78],
+    [-2.86, 3.86, -2.86, 6.22, 5.78],
+    [-2.86, 6.22, -1.65, 6.22, 5.78],
+    [-2.86, 3.86, -1.65, 3.86, 8.69],
+    [-2.86, 3.86, -2.86, 6.22, 8.69],
+    [-2.86, 6.22, -1.65, 6.22, 8.69],
+  ],
+  columns: [
+    { x: -2.84, z: 3.86, topY: 10.16 },
+    { x: -2.84, z: 6.20, topY: 10.16 },
+    { x: 2.82, z: 3.86, topY: 10.16 },
+    { x: 2.82, z: 6.20, topY: 10.16 },
+    { x: 2.82, z: 2.38, topY: 10.16 },
+    { x: 1.15, z: 2.38, topY: 10.16 },
+    { x: 4.62, z: 2.38, topY: 4.34 },
+    { x: 4.62, z: 3.82, topY: 4.34 },
+  ],
+};
 
 // Exhibition schedule (Fri 18 Sep 2026 00:00 -> Thu 24 Sep 2026 23:59 CEST)
 export const EXHIBITION_START_LOCAL_MS = Date.UTC(2026, 8, 18, 0, 0);

@@ -634,10 +634,24 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   addTrafficLight(-130, 225.2, Math.PI * 0.5, false);
 
   // --- 3C. BSAG Bus Stop "Rennplatz" (Line 25) + Iconic Articulated BSAG Blue/White City Bus (aerial-02.jpg!) ---
+  const colliders = [];
+  const regBox = (x, y, z, sx, sy, sz, yaw = 0, pitchX = 0, rollZ = 0, extra = null) => {
+    colliders.push(extra ? { x, y, z, sx, sy, sz, yaw, pitchX, rollZ, ...extra } : { x, y, z, sx, sy, sz, yaw, pitchX, rollZ });
+  };
+  const regCyl = (x, y, z, r, h) => {
+    colliders.push({ type: 'cylinder', x, y, z, r, h });
+  };
+  const groupLocalToWorld = (gx, gy, gz, yaw, lx, ly, lz) => {
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    return [gx + lx * cy + lz * sy, gy + ly, gz - lx * sy + lz * cy];
+  };
+
   const busStopGroup = new THREE.Group();
   const bsX = -104;
   const bsZ = 197.4;
-  busStopGroup.position.set(bsX, sampleTerrainHeight(bsX, bsZ) + 0.10, bsZ);
+  const bsY = sampleTerrainHeight(bsX, bsZ) + 0.10;
+  busStopGroup.position.set(bsX, bsY, bsZ);
   busStopGroup.rotation.y = 0.142;
   // Modern German glass-and-anthracite bus shelter
   addBox(busStopGroup, [4.6, 0.11, 1.85], [0, 2.58, 0], darkSteelMat);
@@ -646,6 +660,15 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   }
   addBox(busStopGroup, [4.3, 2.25, 0.04], [0, 1.32, -0.82], glassShelterMat);
   addBox(busStopGroup, [0.04, 2.25, 1.55], [-2.15, 1.32, -0.05], glassShelterMat);
+  // Solid colliders for bus shelter glass walls & signpost
+  {
+    const [bx1, by1, bz1] = groupLocalToWorld(bsX, bsY, bsZ, 0.142, 0, 1.32, -0.82);
+    regBox(bx1, by1, bz1, 4.45, 2.5, 0.16, 0.142);
+    const [bx2, by2, bz2] = groupLocalToWorld(bsX, bsY, bsZ, 0.142, -2.15, 1.32, -0.05);
+    regBox(bx2, by2, bz2, 0.16, 2.5, 1.65, 0.142);
+    const [bx3, by3, bz3] = groupLocalToWorld(bsX, bsY, bsZ, 0.142, 2.7, 1.45, 0.45);
+    regCyl(bx3, by3, bz3, 0.14, 2.9);
+  }
   // Official German yellow/green circular "H" Haltestelle sign on pole!
   addBox(busStopGroup, [0.07, 2.9, 0.07], [2.7, 1.45, 0.45], galvSteelMat);
   const hSignCanvas = document.createElement('canvas');
@@ -704,6 +727,22 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   addBox(fuelGroup, [1.2, 6.2, 0.38], [-15.2, 3.1, -9.5], fuelYellowMat);
   addBox(fuelGroup, [1.24, 1.1, 0.42], [-15.2, 5.4, -9.5], fuelRedMat);
   rootGroup.add(fuelGroup);
+  // Solid colliders for Shell petrol station shop, canopy columns, fuel pump islands & price totem
+  {
+    const fY = sampleTerrainHeight(fX, fZ);
+    const [sx, sy, sz] = groupLocalToWorld(fX, fY, fZ, 0.02, 0, 1.8, 12.2);
+    regBox(sx, sy, sz, 15.6, 3.6, 8.6, 0.02);
+    const [tx, ty, tz] = groupLocalToWorld(fX, fY, fZ, 0.02, -15.2, 3.1, -9.5);
+    regBox(tx, ty, tz, 1.3, 6.2, 0.5, 0.02);
+    for (const cx of [-6.5, 6.5]) {
+      for (const pz of [-3.2, 3.2]) {
+        const [px, py, pzW] = groupLocalToWorld(fX, fY, fZ, 0.02, cx, 2.32, pz);
+        regBox(px, py, pzW, 0.5, 4.65, 0.5, 0.02);
+        const [ix, iy, iz] = groupLocalToWorld(fX, fY, fZ, 0.02, cx, 0.88, pz + 1.3);
+        regBox(ix, iy, iz, 1.1, 1.65, 0.72, 0.02);
+      }
+    }
+  }
 
   // =========================================================================
   // 4. ICONIC GALOPPRENNBAHN PLACES (GROUNDED DIRECTLY IN AERIAL-02/03 & GRANDSTAND.JPG!)
@@ -763,9 +802,10 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   fhrTrackMesh.receiveShadow = true;
   rootGroup.add(fhrTrackMesh);
 
-  // White parade ring posts & rails + iconic stepped boxwood hedges seen in aerial-02.jpg!
+  // White parade ring posts & rails (leaving 2 pedestrian entry gates at i=10 & i=30) + stepped boxwood hedges!
   const whiteRailMat = new THREE.MeshStandardNodeMaterial({ color: 0xe6e8e2, roughness: 0.56 });
   for (let i = 0; i < fhrSegs; i++) {
+    if (i === 10 || i === 30) continue;
     const [x0, z0] = fhrPtsInner[i];
     const [x1, z1] = fhrPtsInner[(i + 1) % fhrSegs];
     const mx = (x0 + x1) * 0.5;
@@ -774,6 +814,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const yaw = -Math.atan2(z1 - z0, x1 - x0);
     const h = sampleTerrainHeight(mx, mz);
     addBox(rootGroup, [len + 0.06, 0.08, 0.06], [mx, h + 1.02, mz], whiteRailMat, [0, yaw, 0]);
+    regBox(mx, h + 0.56, mz, len + 0.08, 1.12, 0.16, yaw, 0, 0, { vaultable: true });
     if (i % 2 === 0) {
       addBox(rootGroup, [0.09, 1.08, 0.09], [x0, sampleTerrainHeight(x0, z0) + 0.54, z0], whiteRailMat);
     }
@@ -783,6 +824,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const [hx, hz] = towerToWorld(42 + k * 4.4, 58 + k * 0.8);
     const hh = sampleTerrainHeight(hx, hz);
     addBox(rootGroup, [2.6, 1.15, 1.1], [hx, hh + 0.56, hz], hedgeDarkMat, [0, TOWER_ROTATION, 0]);
+    regBox(hx, hh + 0.62, hz, 2.65, 1.25, 1.15, TOWER_ROTATION);
   }
 
   // --- 4C. Iconic White Event Tent (Eventzelt / Festzelt) + East Lawn Picnic Planters (aerial-02/03!) ---
@@ -815,6 +857,12 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     addBox(tentGroup, [1.85, 2.1, 0.08], [i * 2.95, 1.65, 6.72], tentWindowMat);
   }
   rootGroup.add(tentGroup);
+  // Solid Eventzelt main hall + octagonal apse end colliders
+  regBox(tX, tY + 1.85, tZ, 22.2, 3.7, 13.6, TOWER_ROTATION + 0.06);
+  for (const ex of [-11.0, 11.0]) {
+    const [ax, ay, az] = groupLocalToWorld(tX, tY, tZ, TOWER_ROTATION + 0.06, ex, 1.85, 0);
+    regCyl(ax, ay, az, 6.75, 3.7);
+  }
 
   // 6 Square Wooden Picnic/Planter Tables on the East Lawn (exactly as seen in aerial-02.jpg & aerial-03.jpg!)
   for (const [plx, plz] of [[86, -8], [94, -14], [102, -6], [88, -19], [98, -21], [107, -15]]) {
@@ -822,6 +870,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const wy = sampleTerrainHeight(wx, wz);
     addBox(rootGroup, [2.4, 0.45, 2.4], [wx, wy + 0.22, wz], woodBenchMat, [0, TOWER_ROTATION, 0]);
     addBox(rootGroup, [1.5, 0.55, 1.5], [wx, wy + 0.42, wz], hedgeDarkMat, [0, TOWER_ROTATION, 0]);
+    regBox(wx, wy + 0.45, wz, 2.45, 0.90, 2.45, TOWER_ROTATION);
   }
 
   // --- 4D. Historic Horse Stables (Stallungen) & Circular Covered Horse Walkers (Führmaschinen, aerial-03.jpg!) ---
@@ -844,6 +893,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     coneRoof.castShadow = true;
     wg.add(coneRoof);
     rootGroup.add(wg);
+    regCyl(wx, wy + 1.5, wz, wr + 0.1, 3.0);
   }
   // Long terracotta-roofed stable wings around the southwest stable yard
   for (const [slx, slz, sw, sd, rotOff] of [
@@ -860,6 +910,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     addBox(sg, [sw + 0.8, 0.28, sd * 0.58], [0, 3.85, -sd * 0.24], terracottaRoofMat, [0.34, 0, 0]);
     addBox(sg, [sw + 0.8, 0.28, sd * 0.58], [0, 3.85, sd * 0.24], terracottaRoofMat, [-0.34, 0, 0]);
     rootGroup.add(sg);
+    regBox(wx, wy + 1.8, wz, sw + 0.2, 3.6, sd + 0.2, TOWER_ROTATION + rotOff);
   }
 
   // --- 4E. Home-Straight Heritage Track Sponsor Boards & Grandstand Terrace Park Benches (grandstand.jpg!) ---
@@ -871,6 +922,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const wy = sampleTerrainHeight(wx, wz);
     const mat = new THREE.MeshStandardNodeMaterial({ color: boardColors[i % boardColors.length], roughness: 0.68 });
     addBox(rootGroup, [8.8, 0.82, 0.09], [wx, wy + 0.45, wz], mat, [0, TRACK_ROTATION, 0]);
+    regBox(wx, wy + 0.45, wz, 8.85, 0.90, 0.18, TRACK_ROTATION, 0, 0, { vaultable: true });
   }
 
   // Real Draco GLB street furniture: Victorian park benches (`park_bench.glb`, 1.85m wide, seat faces +Z)
@@ -890,6 +942,17 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     anchor.rotation.y = yaw;
     parent.add(anchor);
     slotList.push(anchor);
+    // Register solid world-space physics collider for every bench & trash bin
+    let wx = pos[0], wy = pos[1], wz = pos[2], wYaw = yaw;
+    if (parent === busStopGroup) {
+      [wx, wy, wz] = groupLocalToWorld(bsX, bsY, bsZ, 0.142, pos[0], pos[1], pos[2]);
+      wYaw = yaw + 0.142;
+    }
+    if (slotList === benchSlots) {
+      regBox(wx, wy + 0.48, wz, 1.85, 0.96, 0.72, wYaw);
+    } else {
+      regCyl(wx, wy + 0.50, wz, 0.30, 1.0);
+    }
     return anchor;
   };
 
@@ -1029,6 +1092,16 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       }
     }
     rootGroup.add(bg);
+    // Walkable bridge deck + gentle approach ramps + solid side guardrails
+    regBox(bx, by + 0.28, bz, 5.6, 0.14, 2.1, byaw);
+    for (const endSign of [-1, 1]) {
+      const [rx, ry, rz] = groupLocalToWorld(bx, by + 0.12, bz, byaw, endSign * 3.15, 0, 0);
+      regBox(rx, ry, rz, 0.95, 0.14, 2.1, byaw, 0, -endSign * 0.28);
+    }
+    for (const rz of [-0.98, 0.98]) {
+      const [gx, gy, gz] = groupLocalToWorld(bx, by + 0.28, bz, byaw, 0, 0.56, rz);
+      regBox(gx, gy, gz, 5.65, 1.12, 0.14, byaw);
+    }
   }
 
   // =========================================================================
@@ -1101,6 +1174,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     pathCount: redCycleways.length + stoneFootpaths.length + gravelPaths.length,
     benchCount: benchSlots.length,
     binCount: binSlots.length,
+    getColliders: () => colliders,
     hydrateAssets,
     hydrateFurniture: hydrateAssets,
     isOnHardInfrastructure,

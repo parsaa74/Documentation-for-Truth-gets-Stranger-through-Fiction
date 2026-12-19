@@ -3,6 +3,9 @@ import {
   Fn,
   uv,
   uniform,
+  texture,
+  positionLocal,
+  positionGeometry,
   positionWorld,
   normalWorld,
   cameraPosition,
@@ -10,17 +13,26 @@ import {
   dot,
   abs,
   pow,
+  mix,
+  clamp,
   smoothstep,
   sin,
+  cos,
+  vec2,
   vec3,
   float,
   time,
 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  TOWER_STAIR_SPEC,
+  TOWER_STORY_FLOORS,
+  worldToTowerLocal,
+} from '../config/site.js';
 
 const FOOT_OFFSET = 0.90; // Matches worldPhysics CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS
-const NATURAL_WALK_SPEED = 1.45; // m/s matched to 36-frame clinical gait cycle
-const NATURAL_RUN_SPEED = 4.65;  // m/s matched to 22-frame athletic run cycle
+const NATURAL_WALK_SPEED = 1.523; // m/s exact measured stance velocity of optical-mocap Walk clip
+const NATURAL_RUN_SPEED = 3.430;  // m/s exact measured stance velocity of optical-mocap Run clip
 
 function shortestAngleDiff(a, b) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -108,6 +120,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
+      opacity: 0.65,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -116,6 +129,65 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.025;
   root.add(contactShadow);
+
+  // Dual boot-tracked contact AO shadows (ground each boot crisply on grass, asphalt & stairs!)
+  const bootShadowGeo = new THREE.PlaneGeometry(0.28, 0.42);
+  bootShadowGeo.rotateX(-Math.PI / 2);
+  const makeBootShadow = () => {
+    const mat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    });
+    const m = new THREE.Mesh(bootShadowGeo, mat);
+    m.visible = false;
+    scene.add(m);
+    return m;
+  };
+  const leftBootShadow = makeBootShadow();
+  const rightBootShadow = makeBootShadow();
+
+  // Soft feathered radial puff texture for subtle translucent footstep dust/dew wisps (zero geometric pebbles!)
+  const puffCanvas = document.createElement('canvas');
+  puffCanvas.width = puffCanvas.height = 64;
+  const pctx = puffCanvas.getContext('2d');
+  const pgrad = pctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  pgrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+  pgrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.28)');
+  pgrad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  pctx.fillStyle = pgrad;
+  pctx.fillRect(0, 0, 64, 64);
+  const puffTex = new THREE.CanvasTexture(puffCanvas);
+
+  // Lightweight pooled surface-aware footstep dust/dew wisps
+  const STEP_PARTICLE_MAX = 36;
+  const stepParticleGeo = new THREE.PlaneGeometry(0.16, 0.16);
+  const stepParticleMat = new THREE.MeshBasicMaterial({
+    map: puffTex,
+    color: 0xc8bfae,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const stepParticlesInst = new THREE.InstancedMesh(stepParticleGeo, stepParticleMat, STEP_PARTICLE_MAX);
+  stepParticlesInst.count = 0;
+  stepParticlesInst.frustumCulled = false;
+  scene.add(stepParticlesInst);
+  const stepParticles = [];
+  const stepParticleDummy = new THREE.Object3D();
+
+  // Live weather & physics-driven motion uniforms for fabric wetness & Werder scarf trailing dynamics!
+  const uCharWetness = uniform(0.2);
+  const uScarfWind = uniform(new THREE.Vector2(0.45, 0.0));
+  const uScarfSpeed = uniform(0.0);
+  const uScarfStride = uniform(0.0);
+  const uScarfSwing = uniform(0.0);
+  const jacketMaterials = [];
+  const bootMaterials = [];
 
   // =========================================================================
   // Cinematic Night Flashlight System (Dual-Optic SpotLight + Shadows + TSL Volumetric Cone!)
@@ -252,7 +324,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   const smoothCamTarget = new THREE.Vector3();
   const camPosVel = new THREE.Vector3();
   const camTargetVel = new THREE.Vector3();
-  let smoothCamDist = 3.15;
+  let smoothCamDist = 3.42;
   let smoothCamSlope = 0;
   let fpBobAmount = 0;
   let lastGroundedFootY = 0;
@@ -262,6 +334,62 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   const smoothBeamOrigin = new THREE.Vector3();
   let beamInitialized = false;
   const appliedPelvisLocalDelta = new THREE.Vector3();
+
+  // Analytical Exact 3D Two-Bone Leg IK & stair-tread boot-contact state
+  let legThighLen = 0.443;
+  let legCalfLen = 0.437;
+  let restAnkleHeight = 0.073;
+  let smoothVisualFootY = 0;
+  let hasVisualFootY = false;
+  let smoothIkPelvisDrop = 0;
+  let smoothStairClimb = 0;
+  let smoothScarfSwing = 0;
+  let smoothFootGroundL = 0;
+  let smoothFootGroundR = 0;
+  let hasFootGroundInit = false;
+  let prevLeftStance = true;
+  let prevRightStance = true;
+  const restFootUpLocalL = new THREE.Vector3(0, 1, 0);
+  const restFootUpLocalR = new THREE.Vector3(0, 1, 0);
+  let hasRestFootUp = false;
+  const tmpHipPos = new THREE.Vector3();
+  const tmpKneePos = new THREE.Vector3();
+  const tmpAnklePos = new THREE.Vector3();
+  const tmpBallPos = new THREE.Vector3();
+  const tmpAnklePosL = new THREE.Vector3();
+  const tmpAnklePosR = new THREE.Vector3();
+  const tmpMidPosL = new THREE.Vector3();
+  const tmpMidPosR = new THREE.Vector3();
+  const tmpTargetAnkleL = new THREE.Vector3();
+  const tmpTargetAnkleR = new THREE.Vector3();
+  const tmpSoleUpL = new THREE.Vector3(0, 1, 0);
+  const tmpSoleUpR = new THREE.Vector3(0, 1, 0);
+  const tmpIkHT = new THREE.Vector3();
+  const tmpIkU = new THREE.Vector3();
+  const tmpIkPole = new THREE.Vector3();
+  const tmpIkV = new THREE.Vector3();
+  const tmpIkKneeNew = new THREE.Vector3();
+  const tmpIkDirOld = new THREE.Vector3();
+  const tmpIkDirNew = new THREE.Vector3();
+  const tmpIkFootUp = new THREE.Vector3();
+  const tmpIkCurPole = new THREE.Vector3();
+  const tmpIkTarget = new THREE.Vector3();
+  const tmpIkSlerpQ = new THREE.Quaternion();
+  const tmpArmTargetL = new THREE.Vector3();
+  const tmpArmTargetR = new THREE.Vector3();
+  const tmpArmPoleL = new THREE.Vector3();
+  const tmpArmPoleR = new THREE.Vector3();
+  const tmpVaultRailPos = new THREE.Vector3();
+  const tmpVaultRailRight = new THREE.Vector3(1, 0, 0);
+  const tmpLegRightRolled = new THREE.Vector3();
+  const tmpLegKneeRolled = new THREE.Vector3();
+  const tmpLegVec1 = new THREE.Vector3();
+  const tmpLegVec2 = new THREE.Vector3();
+  const tmpTowerLoc = new THREE.Vector3();
+  const tmpBootSupL = { y: 0, isFlatStep: false, onFlight: false, stepRise: 0 };
+  const tmpBootSupR = { y: 0, isFlatStep: false, onFlight: false, stepRise: 0 };
+  const tmpBootSupAhead = { y: 0, isFlatStep: false, onFlight: false, stepRise: 0 };
+  const tmpBootSupBehind = { y: 0, isFlatStep: false, onFlight: false, stepRise: 0 };
 
   const loader = new GLTFLoader();
   function loadModel() {
@@ -282,9 +410,10 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
             obj.receiveShadow = true;
             obj.frustumCulled = false;
 
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              if (!m) continue;
+            const isArray = Array.isArray(obj.material);
+            const mats = isArray ? obj.material : [obj.material];
+            const upgradedMats = mats.map((m) => {
+              if (!m) return m;
               if (m.map) m.map.anisotropy = maxAniso;
               if (m.normalMap) m.normalMap.anisotropy = maxAniso;
 
@@ -293,7 +422,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
                 m.side = THREE.DoubleSide;
                 m.transparent = false;
                 m.alphaTest = 0.36;
-                m.roughness = 0.56;
+                m.roughness = 0.58;
+                m.envMapIntensity = 0.45;
                 m.depthWrite = true;
               } else if (n.includes('eyebrow') || n.includes('eyelash')) {
                 m.side = THREE.DoubleSide;
@@ -307,28 +437,125 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
                 m.roughness = 0.05;
                 m.metalness = 0.02;
               } else if (n.includes('body')) {
-                m.roughness = 0.48;
+                m.roughness = 0.52;
                 m.metalness = 0.0;
-                if (m.normalScale) m.normalScale.set(0.35, 0.35);
+                m.envMapIntensity = 0.38;
+                if (m.normalScale) m.normalScale.set(0.32, 0.32);
               } else if (n.includes('shoe')) {
-                m.roughness = 0.34;
-                m.metalness = 0.06;
+                m.roughness = 0.38;
+                m.metalness = 0.08;
+                m.envMapIntensity = 0.55;
+                bootMaterials.push(m);
               } else if (n.includes('casualsuit') || n.includes('suit')) {
-                m.roughness = 0.82;
-                m.metalness = 0.0;
-                if (m.normalScale) m.normalScale.set(1.1, 1.1);
-              } else if (n.includes('beanie') || n.includes('scarf')) {
-                // Soft matte knitted wool (ribbed Bremen beanie & SV Werder Bremen Fanschal)
-                m.roughness = 0.91;
-                m.metalness = 0.0;
-                m.envMapIntensity = 0.45;
-                if (m.normalScale) m.normalScale.set(0.85, 0.85);
+                // Tactile raw selvedge indigo denim & Nordic waxed-cotton field jacket shading:
+                // strong sculpted normal folds, natural woven sheen, weather wetness & subtle backlit sky-rim depth!
+                const clothMat = new THREE.MeshPhysicalNodeMaterial({
+                  map: m.map || null,
+                  normalMap: m.normalMap || null,
+                  normalScale: new THREE.Vector2(1.48, 1.48),
+                  roughness: 0.86,
+                  metalness: 0.0,
+                  sheen: 0.48,
+                  sheenRoughness: 0.72,
+                  sheenColor: new THREE.Color(0x9aa89c),
+                  envMapIntensity: 0.48,
+                });
+                if (m.map) {
+                  clothMat.colorNode = Fn(() => {
+                    const base = texture(m.map, uv()).rgb;
+                    const weave = sin(uv().x.mul(480.0)).mul(sin(uv().y.mul(480.0))).mul(0.014);
+                    const wetDark = mix(float(1.0), float(0.76), uCharWetness.mul(0.75));
+                    // Subtle grazing sky-light fabric rim lifts shoulder/sleeve folds in backlit shade
+                    const vDir = normalize(cameraPosition.sub(positionWorld));
+                    const rim = pow(clamp(float(1.0).sub(abs(dot(normalize(normalWorld), vDir))), 0.0, 1.0), 3.4);
+                    const skyRim = vec3(0.76, 0.84, 0.90).mul(rim).mul(0.085);
+                    return base.add(weave).max(vec3(0.014)).mul(wetDark).add(skyRim);
+                  })();
+                }
+                clothMat.roughnessNode = Fn(() => mix(float(0.87), float(0.54), uCharWetness.mul(0.68)))();
+                jacketMaterials.push(clothMat);
+                return clothMat;
+              } else if (n.includes('beanie')) {
+                const woolMat = new THREE.MeshPhysicalNodeMaterial({
+                  map: m.map || null,
+                  normalMap: m.normalMap || null,
+                  normalScale: new THREE.Vector2(1.35, 1.35),
+                  roughness: 0.94,
+                  metalness: 0.0,
+                  sheen: 0.68,
+                  sheenRoughness: 0.84,
+                  sheenColor: new THREE.Color(0xc2ccc6),
+                  envMapIntensity: 0.42,
+                });
+                return woolMat;
+              } else if (n.includes('scarf')) {
+                // Physics-coupled SV Werder Bremen knitted wool scarf!
+                // Free-hanging back & front tails (bind-pose Y < 1.43) visibly billow, sway on turns & bounce with footsteps!
+                const scarfMat = new THREE.MeshPhysicalNodeMaterial({
+                  map: m.map || null,
+                  normalMap: m.normalMap || null,
+                  normalScale: new THREE.Vector2(1.22, 1.22),
+                  roughness: 0.92,
+                  metalness: 0.0,
+                  sheen: 0.70,
+                  sheenRoughness: 0.82,
+                  sheenColor: new THREE.Color(0xd8ece0),
+                  envMapIntensity: 0.44,
+                });
+                scarfMat.positionNode = Fn(() => {
+                  const pos = positionLocal.toVar();
+                  // Bind-pose height mask: 0 around neck collar (y >= 1.43), smoothly ramps to 1 at fringed tip (y = 1.08)
+                  const hang = smoothstep(1.43, 1.08, positionGeometry.y);
+                  const hangSq = hang.mul(hang);
+                  const isBackTail = smoothstep(0.02, -0.08, positionGeometry.z);
+                  const speedNorm = clamp(uScarfSpeed.div(4.6), 0.0, 1.0);
+                  const walkNorm = clamp(uScarfSpeed.div(1.6), 0.0, 1.0);
+                  const flutterFreq = float(4.6).add(uScarfSpeed.mul(1.75));
+                  const waveA = sin(time.mul(flutterFreq).sub(positionGeometry.y.mul(15.0)));
+                  const waveB = cos(time.mul(flutterFreq.mul(1.38)).add(positionGeometry.x.mul(16.0)));
+                  // Stride-locked sway & vertical bounce (clearly readable from behind while walking!)
+                  const strideSway = sin(uScarfStride).mul(0.026).mul(walkNorm);
+                  const strideBounce = cos(uScarfStride.mul(2.0)).mul(0.018).mul(walkNorm);
+                  const dragBack = walkNorm.mul(0.032).add(speedNorm.mul(0.082));
+                  const windAmt = clamp(uScarfWind.x, 0.15, 1.6);
+                  const swayX = waveA.mul(float(0.014).add(windAmt.mul(0.026)))
+                    .add(waveB.mul(0.008))
+                    .add(strideSway)
+                    .add(uScarfSwing.mul(0.075));
+                  const liftZ = dragBack.mul(isBackTail.mul(1.35).add(0.42))
+                    .add(waveB.mul(0.014).mul(windAmt));
+                  pos.x.addAssign(swayX.mul(hangSq));
+                  pos.y.addAssign(strideBounce.mul(hang).add(dragBack.mul(0.36).mul(hangSq)));
+                  pos.z.subAssign(liftZ.mul(hangSq));
+                  return pos;
+                })();
+                return scarfMat;
               }
               m.needsUpdate = true;
-            }
+              return m;
+            });
+            obj.material = isArray ? upgradedMats : upgradedMats[0];
           });
 
           root.add(model);
+          // Calibrate exact anatomical leg bone lengths & ankle sole clearance directly from loaded rest skeleton
+          root.updateMatrixWorld(true);
+          if (bones.thigh_l && bones.calf_l && bones.foot_l) {
+            bones.thigh_l.getWorldPosition(tmpHipPos);
+            bones.calf_l.getWorldPosition(tmpKneePos);
+            bones.foot_l.getWorldPosition(tmpAnklePos);
+            legThighLen = Math.max(0.30, tmpHipPos.distanceTo(tmpKneePos));
+            legCalfLen = Math.max(0.30, tmpKneePos.distanceTo(tmpAnklePos));
+            restAnkleHeight = THREE.MathUtils.clamp(tmpAnklePos.y - root.position.y, 0.06, 0.16);
+          }
+          // Capture exact bind-pose world-up sole normals in foot_l / foot_r local space (for dead-flat stair treads!)
+          if (bones.foot_l && bones.foot_r) {
+            bones.foot_l.getWorldQuaternion(tmpBoneWorldQ);
+            restFootUpLocalL.copy(tmpWorldUp).applyQuaternion(tmpBoneWorldQ.clone().invert()).normalize();
+            bones.foot_r.getWorldQuaternion(tmpBoneWorldQ);
+            restFootUpLocalR.copy(tmpWorldUp).applyQuaternion(tmpBoneWorldQ.clone().invert()).normalize();
+            hasRestFootUp = true;
+          }
           mixer = new THREE.AnimationMixer(model);
 
           // Register locomotion + gesture clips, and extract exact Blender-verified FlashlightArm bone quaternions!
@@ -507,6 +734,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   function setPoseAt(worldX, worldZ, yaw = 0, terrainYOverride = null) {
     const y = terrainYOverride ?? terrainSystem.sampleTerrainHeight(worldX, worldZ);
     root.position.set(worldX, y, worldZ);
+    smoothVisualFootY = y;
+    hasVisualFootY = true;
+    hasFootGroundInit = false;
     facingYaw = yaw;
     root.rotation.set(0, facingYaw, 0);
   }
@@ -519,7 +749,372 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   }
 
   function setVisible(v) {
-    root.visible = Boolean(v);
+    const show = Boolean(v);
+    root.visible = show;
+    if (!show) {
+      leftBootShadow.visible = false;
+      rightBootShadow.visible = false;
+    }
+  }
+
+  /**
+   * Sample exact walkable ground or step-quantized horizontal steel stair tread / balcony height beneath a boot XZ.
+   * Matches the exact rendered steel tread plates in architecture.js to the millimeter!
+   */
+  function sampleBootSupport(wx, wz, refFootY, inStructure, out = tmpBootSupAhead) {
+    if (!inStructure) {
+      out.y = terrainSystem.sampleTerrainHeight(wx, wz);
+      out.isFlatStep = false;
+      out.onFlight = false;
+      out.stepRise = 0;
+      return out;
+    }
+    tmpTowerLoc.set(wx, refFootY, wz);
+    worldToTowerLocal(tmpTowerLoc, tmpTowerLoc);
+    const lx = tmpTowerLoc.x;
+    const lz = tmpTowerLoc.z;
+
+    let bestY = refFootY;
+    let bestErr = 0.92;
+    let bestFlat = true;
+    let bestFlight = false;
+    let bestRise = 0;
+
+    // 1. Check all 7 engineered straight steel flights (exact horizontal tread tops!)
+    for (let i = 0; i < TOWER_STAIR_SPEC.flights.length; i++) {
+      const fl = TOWER_STAIR_SPEC.flights[i];
+      const halfW = fl.width * 0.5 + 0.18;
+      let tRaw = -99;
+      if (fl.axis === 'z') {
+        if (Math.abs(lx - fl.centerX) <= halfW) {
+          tRaw = (lz - fl.z0) / (fl.z1 - fl.z0);
+        }
+      } else {
+        if (Math.abs(lz - fl.centerZ) <= halfW) {
+          tRaw = (lx - fl.x0) / (fl.x1 - fl.x0);
+        }
+      }
+      if (tRaw >= -0.04 && tRaw <= 1.03) {
+        const tClamped = THREE.MathUtils.clamp(tRaw, 0, 1);
+        const rampY = THREE.MathUtils.lerp(fl.y0, fl.y1, tClamped);
+        const err = Math.abs(rampY - refFootY);
+        if (err < bestErr) {
+          const stepRise = (fl.y1 - fl.y0) / fl.steps;
+          // Match architecture.js: step i plate spans [(i - 0.09)/steps .. (i + 1.09)/steps], top at y0 + (i+1)*stepRise
+          const uShifted = tRaw * fl.steps + 0.09;
+          let candY;
+          if (uShifted < 0) {
+            candY = fl.y0;
+          } else {
+            const idx = Math.min(fl.steps - 1, Math.floor(uShifted));
+            const frac = uShifted - Math.floor(uShifted);
+            const yCurr = fl.y0 + ((idx + 1) / fl.steps) * (fl.y1 - fl.y0);
+            const yPrev = idx === 0 ? fl.y0 : fl.y0 + (idx / fl.steps) * (fl.y1 - fl.y0);
+            // 88% dead-flat horizontal steel plate + 12% smooth bevel right across front nosing
+            candY = frac < 0.12 ? THREE.MathUtils.lerp(yPrev, yCurr, THREE.MathUtils.smoothstep(frac, 0, 0.12)) : yCurr;
+          }
+          bestErr = err;
+          bestY = candY;
+          bestFlat = true;
+          bestFlight = true;
+          bestRise = stepRise;
+        }
+      }
+    }
+
+    // 2. Flush steel balconies & turnaround mid-landings
+    for (let i = 0; i < TOWER_STAIR_SPEC.landings.length; i++) {
+      const ld = TOWER_STAIR_SPEC.landings[i];
+      if (lx >= ld.x0 - 0.10 && lx <= ld.x1 + 0.10 && lz >= ld.z0 - 0.10 && lz <= ld.z1 + 0.10) {
+        const err = Math.abs(ld.y - refFootY);
+        const penalty = bestFlight ? 0.16 : 0;
+        if (err + penalty < bestErr) {
+          bestErr = err;
+          bestY = ld.y;
+          bestFlat = true;
+          bestFlight = false;
+          bestRise = 0;
+        }
+      }
+    }
+
+    // 3. Interior concrete floor slabs
+    if (Math.abs(lx) < 3.08 && lz > -2.20 && lz < 2.24) {
+      for (let i = 0; i < TOWER_STORY_FLOORS.length; i++) {
+        const fy = TOWER_STORY_FLOORS[i];
+        const err = Math.abs(fy - refFootY);
+        if (err < bestErr) {
+          bestErr = err;
+          bestY = fy;
+          bestFlat = true;
+          bestFlight = false;
+          bestRise = 0;
+        }
+      }
+    }
+
+    // 4. Concrete foundation plinth
+    const pl = TOWER_STAIR_SPEC.plinth;
+    if (lx >= pl.x0 - 0.08 && lx <= pl.x1 + 0.08 && lz >= pl.z0 - 0.08 && lz <= pl.z1 + 0.08) {
+      const err = Math.abs(pl.topY - refFootY);
+      const penalty = bestFlight ? 0.22 : 0;
+      if (err + penalty < bestErr) {
+        bestErr = err;
+        bestY = pl.topY;
+        bestFlat = true;
+        bestFlight = false;
+        bestRise = 0;
+      }
+    }
+
+    out.y = bestY;
+    out.isFlatStep = bestFlat;
+    out.onFlight = bestFlight;
+    out.stepRise = bestRise;
+    return out;
+  }
+
+  /** Sample terrain surface normal at world XZ for slope-conforming outdoor boots. */
+  function sampleTerrainNormal(wx, wz, out) {
+    const hPosX = terrainSystem.sampleTerrainHeight(wx + 0.30, wz);
+    const hNegX = terrainSystem.sampleTerrainHeight(wx - 0.30, wz);
+    const hPosZ = terrainSystem.sampleTerrainHeight(wx, wz + 0.30);
+    const hNegZ = terrainSystem.sampleTerrainHeight(wx, wz - 0.30);
+    return out.set((hNegX - hPosX) / 0.60, 1.0, (hNegZ - hPosZ) / 0.60).normalize();
+  }
+
+  /** Spawn subtle surface-aware footstep dust/dew wisps at the exact boot world position. */
+  function spawnStepPuff(pos, surfaceType, speedRatio, wetness) {
+    if (surfaceType === 'concrete_interior' || surfaceType === 'metal_stair') return;
+    if (surfaceType === 'asphalt' && wetness < 0.45) return;
+    const isWet = wetness > 0.42 || surfaceType === 'wet_turf';
+    const isSand = surfaceType === 'sand' || surfaceType === 'gravel';
+    if (!isSand && !isWet && speedRatio < 0.52) return;
+    const colHex = isWet ? 0xd0dfe6 : isSand ? 0xbeb39c : 0x8ea07a;
+    stepParticleMat.color.setHex(colHex);
+    const count = isSand ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.18 + Math.random() * 0.36) * (0.55 + speedRatio * 0.65);
+      stepParticles.push({
+        x: pos.x + (Math.random() - 0.5) * 0.08,
+        y: pos.y + 0.05,
+        z: pos.z + (Math.random() - 0.5) * 0.08,
+        vx: Math.cos(ang) * spd,
+        vy: 0.22 + Math.random() * 0.34 * (0.5 + speedRatio * 0.6),
+        vz: Math.sin(ang) * spd,
+        life: 0.36 + Math.random() * 0.22,
+        maxLife: 0.58,
+        scale: isSand ? 1.15 : 0.9,
+      });
+      if (stepParticles.length > STEP_PARTICLE_MAX) stepParticles.shift();
+    }
+  }
+
+  function updateStepParticles(delta, camera = null) {
+    let alive = 0;
+    for (let i = stepParticles.length - 1; i >= 0; i--) {
+      const p = stepParticles[i];
+      p.life -= delta;
+      if (p.life <= 0) {
+        stepParticles.splice(i, 1);
+        continue;
+      }
+      p.vx *= Math.exp(-delta * 3.8);
+      p.vz *= Math.exp(-delta * 3.8);
+      p.vy += (0.08 - p.vy) * (1 - Math.exp(-delta * 3.5));
+      p.x += p.vx * delta;
+      p.y += p.vy * delta;
+      p.z += p.vz * delta;
+      const age = 1.0 - p.life / p.maxLife;
+      const puffScale = p.scale * (0.45 + age * 1.45) * (1.0 - age * 0.55);
+      stepParticleDummy.position.set(p.x, p.y, p.z);
+      if (camera) {
+        stepParticleDummy.quaternion.copy(camera.quaternion);
+      } else {
+        stepParticleDummy.rotation.set(0, facingYaw, 0);
+      }
+      stepParticleDummy.scale.setScalar(Math.max(0.01, puffScale));
+      stepParticleDummy.updateMatrix();
+      stepParticlesInst.setMatrixAt(alive++, stepParticleDummy.matrix);
+    }
+    stepParticlesInst.count = alive;
+    stepParticlesInst.visible = alive > 0;
+    if (alive > 0) stepParticlesInst.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Apply a world-space quaternion delta cleanly onto a live bone in parent-local space.
+   */
+  function applyWorldBoneQuatDelta(bone, deltaWorldQ) {
+    if (!bone || !bone.parent) return;
+    bone.parent.updateWorldMatrix(true, false);
+    bone.parent.getWorldQuaternion(tmpParentQ);
+    bone.getWorldQuaternion(tmpBoneWorldQ);
+    tmpTargetWorldQ.copy(deltaWorldQ).multiply(tmpBoneWorldQ);
+    bone.quaternion.copy(tmpParentQ).invert().multiply(tmpTargetWorldQ);
+    bone.updateMatrixWorld(true);
+  }
+
+  /**
+   * Exact 3D Analytical Two-Bone Leg IK Solver (Law of Cosines + World-Space Vector Alignment + Flat Sole Lock).
+   * Places the ankle bone at the exact target millimeter on every horizontal stair tread & rolling hill,
+   * and aligns the boot sole squarely flat (`0°` on steel steps, terrain-normal on grass slopes)!
+   */
+  function solveExactTwoBoneLegIK(
+    thighBone,
+    calfBone,
+    footBone,
+    restFootUpLocal,
+    targetAnkleWorldPos,
+    poleFwdWorld,
+    sideOutSign,
+    charRightAxis,
+    targetSoleUpWorld,
+    ikBlendW,
+    soleAlignW
+  ) {
+    if (!thighBone || !calfBone || !footBone || ikBlendW < 0.01) return;
+    thighBone.getWorldPosition(tmpHipPos);
+    calfBone.getWorldPosition(tmpKneePos);
+    footBone.getWorldPosition(tmpAnklePos);
+
+    const L1 = Math.max(0.22, tmpHipPos.distanceTo(tmpKneePos));
+    const L2 = Math.max(0.22, tmpKneePos.distanceTo(tmpAnklePos));
+
+    tmpIkTarget.lerpVectors(tmpAnklePos, targetAnkleWorldPos, THREE.MathUtils.clamp(ikBlendW, 0, 1));
+    tmpIkHT.subVectors(tmpIkTarget, tmpHipPos);
+    let d = tmpIkHT.length();
+    if (d < 1e-4) return;
+
+    const minReach = Math.abs(L1 - L2) + 0.05;
+    const maxReach = (L1 + L2) * 0.992;
+    if (d > maxReach) {
+      tmpIkHT.multiplyScalar(maxReach / d);
+      d = maxReach;
+    } else if (d < minReach) {
+      tmpIkHT.multiplyScalar(minReach / d);
+      d = minReach;
+    }
+    tmpIkTarget.copy(tmpHipPos).add(tmpIkHT);
+    tmpIkU.copy(tmpIkHT).multiplyScalar(1 / d);
+
+    // Construct natural anatomical forward knee-pole vector
+    tmpIkPole.copy(poleFwdWorld).addScaledVector(charRightAxis, sideOutSign * 0.10).normalize();
+    tmpIkCurPole.subVectors(tmpKneePos, tmpHipPos);
+    tmpIkCurPole.addScaledVector(tmpIkU, -tmpIkCurPole.dot(tmpIkU));
+    if (tmpIkCurPole.lengthSq() > 1e-4 && tmpIkCurPole.dot(poleFwdWorld) > 0.04) {
+      tmpIkCurPole.normalize();
+      tmpIkPole.lerp(tmpIkCurPole, 0.25).normalize();
+    }
+
+    // Orthonormal perpendicular bend axis v in the sagittal plane
+    tmpIkV.copy(tmpIkPole).addScaledVector(tmpIkU, -tmpIkPole.dot(tmpIkU));
+    if (tmpIkV.lengthSq() < 1e-5) {
+      tmpIkV.copy(tmpWorldUp).addScaledVector(tmpIkU, -tmpWorldUp.dot(tmpIkU));
+    }
+    tmpIkV.normalize();
+
+    // Exact Law of Cosines for 3D knee position K_new
+    const x = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const y = Math.sqrt(Math.max(0, L1 * L1 - x * x));
+    tmpIkKneeNew.copy(tmpHipPos).addScaledVector(tmpIkU, x).addScaledVector(tmpIkV, y);
+
+    // 1. Align thigh (Hip -> Knee) exactly onto (Hip -> K_new)
+    tmpIkDirOld.subVectors(tmpKneePos, tmpHipPos).normalize();
+    tmpIkDirNew.subVectors(tmpIkKneeNew, tmpHipPos).normalize();
+    if (tmpIkDirOld.dot(tmpIkDirNew) < 0.99998) {
+      tmpDeltaQ.setFromUnitVectors(tmpIkDirOld, tmpIkDirNew);
+      applyWorldBoneQuatDelta(thighBone, tmpDeltaQ);
+    }
+
+    // 2. Align calf (K_cur -> A_cur) exactly onto (K_cur -> T_clamped)
+    calfBone.getWorldPosition(tmpKneePos);
+    footBone.getWorldPosition(tmpAnklePos);
+    tmpIkDirOld.subVectors(tmpAnklePos, tmpKneePos).normalize();
+    tmpIkDirNew.subVectors(tmpIkTarget, tmpKneePos).normalize();
+    if (tmpIkDirOld.dot(tmpIkDirNew) < 0.99998) {
+      tmpDeltaQ.setFromUnitVectors(tmpIkDirOld, tmpIkDirNew);
+      applyWorldBoneQuatDelta(calfBone, tmpDeltaQ);
+    }
+
+    // 3. Re-level boot sole cleanly onto exact surface normal (dead-flat horizontal on steel stair treads!)
+    if (hasRestFootUp && restFootUpLocal && soleAlignW > 0.01) {
+      footBone.getWorldQuaternion(tmpBoneWorldQ);
+      tmpIkFootUp.copy(restFootUpLocal).applyQuaternion(tmpBoneWorldQ).normalize();
+      if (tmpIkFootUp.dot(targetSoleUpWorld) < 0.99995) {
+        tmpDeltaQ.setFromUnitVectors(tmpIkFootUp, targetSoleUpWorld);
+        tmpIkSlerpQ.identity().slerp(tmpDeltaQ, THREE.MathUtils.clamp(soleAlignW, 0, 1));
+        applyWorldBoneQuatDelta(footBone, tmpIkSlerpQ);
+      }
+    }
+  }
+
+  /**
+   * Exact 3D Analytical Two-Bone Arm IK Solver (Law of Cosines + World-Space Vector Alignment).
+   * Locks the character's hands firmly onto the exact 3D top surface of a fence rail during a hand-planted vault!
+   */
+  function solveExactTwoBoneArmIK(
+    upperArmBone,
+    lowerArmBone,
+    handBone,
+    targetWristWorldPos,
+    elbowPoleWorld,
+    ikBlendW
+  ) {
+    if (!upperArmBone || !lowerArmBone || !handBone || ikBlendW < 0.01) return;
+    upperArmBone.getWorldPosition(tmpHipPos); // shoulder S
+    lowerArmBone.getWorldPosition(tmpKneePos); // elbow E
+    handBone.getWorldPosition(tmpAnklePos); // wrist W
+
+    const L1 = Math.max(0.18, tmpHipPos.distanceTo(tmpKneePos));
+    const L2 = Math.max(0.18, tmpKneePos.distanceTo(tmpAnklePos));
+
+    tmpIkTarget.lerpVectors(tmpAnklePos, targetWristWorldPos, THREE.MathUtils.clamp(ikBlendW, 0, 1));
+    tmpIkHT.subVectors(tmpIkTarget, tmpHipPos);
+    let d = tmpIkHT.length();
+    if (d < 1e-4) return;
+
+    const minReach = Math.abs(L1 - L2) + 0.05;
+    const maxReach = (L1 + L2) * 0.985;
+    if (d > maxReach) {
+      tmpIkHT.multiplyScalar(maxReach / d);
+      d = maxReach;
+    } else if (d < minReach) {
+      tmpIkHT.multiplyScalar(minReach / d);
+      d = minReach;
+    }
+    tmpIkTarget.copy(tmpHipPos).add(tmpIkHT);
+    tmpIkU.copy(tmpIkHT).multiplyScalar(1 / d);
+
+    // Orthonormal perpendicular bend axis pointing elbow backward & slightly outward
+    tmpIkV.copy(elbowPoleWorld).addScaledVector(tmpIkU, -elbowPoleWorld.dot(tmpIkU));
+    if (tmpIkV.lengthSq() < 1e-5) {
+      tmpIkV.copy(tmpWorldUp).addScaledVector(tmpIkU, -tmpWorldUp.dot(tmpIkU));
+    }
+    tmpIkV.normalize();
+
+    const x = (L1 * L1 - L2 * L2 + d * d) / (2 * d);
+    const y = Math.sqrt(Math.max(0, L1 * L1 - x * x));
+    tmpIkKneeNew.copy(tmpHipPos).addScaledVector(tmpIkU, x).addScaledVector(tmpIkV, y);
+
+    // 1. Align upper arm (Shoulder -> Elbow) onto (Shoulder -> E_new)
+    tmpIkDirOld.subVectors(tmpKneePos, tmpHipPos).normalize();
+    tmpIkDirNew.subVectors(tmpIkKneeNew, tmpHipPos).normalize();
+    if (tmpIkDirOld.dot(tmpIkDirNew) < 0.99998) {
+      tmpDeltaQ.setFromUnitVectors(tmpIkDirOld, tmpIkDirNew);
+      applyWorldBoneQuatDelta(upperArmBone, tmpDeltaQ);
+    }
+
+    // 2. Align forearm (E_cur -> W_cur) onto (E_cur -> T_clamped)
+    lowerArmBone.getWorldPosition(tmpKneePos);
+    handBone.getWorldPosition(tmpAnklePos);
+    tmpIkDirOld.subVectors(tmpAnklePos, tmpKneePos).normalize();
+    tmpIkDirNew.subVectors(tmpIkTarget, tmpKneePos).normalize();
+    if (tmpIkDirOld.dot(tmpIkDirNew) < 0.99998) {
+      tmpDeltaQ.setFromUnitVectors(tmpIkDirOld, tmpIkDirNew);
+      applyWorldBoneQuatDelta(lowerArmBone, tmpDeltaQ);
+    }
   }
 
   function setFlashlight(on) {
@@ -672,9 +1267,20 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
    * 3rd-person chase camera, and cinematic volumetric night flashlight.
    */
   function update(delta, physicsStep, physicsState, camera = null, isTitleScreen = false, weatherState = null) {
+    // Update live weather-coupled cloth wetness, leather sheen & Werder scarf breeze uniforms
+    const wetNow = weatherState?.wetness ?? 0.2;
+    uCharWetness.value = wetNow;
+    uScarfWind.value.set(weatherState?.windStrength ?? 0.45, 0);
+    for (let i = 0; i < bootMaterials.length; i++) {
+      bootMaterials[i].roughness = THREE.MathUtils.lerp(0.38, 0.16, wetNow * 0.8);
+    }
+    updateStepParticles(delta, camera);
+
     if (isTitleScreen) {
       // Hide human figure completely on opening & exit screens (Running Thunder sleeping-horse tableau!)
       root.visible = false;
+      leftBootShadow.visible = false;
+      rightBootShadow.visible = false;
       actions.get('Idle')?.setEffectiveWeight(1);
       actions.get('Walk')?.setEffectiveWeight(0);
       actions.get('Run')?.setEffectiveWeight(0);
@@ -692,8 +1298,27 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
     if (physicsStep) {
       const wp = physicsStep.worldPos;
-      const footY = wp.y - FOOT_OFFSET;
+      const rawFootY = wp.y - FOOT_OFFSET;
       const isRidingNow = ridingBike || physicsStep.locomotionMode === 'bike';
+      const isVaultingNow = Boolean(physicsStep.vaulting);
+      const onTowerSurf = Boolean(physicsStep.onTowerSurface);
+
+      // Anchor root cleanly to exact stair tread-center plane / flush deck height (eliminates +13.5 cm capsule-on-ramp float!)
+      const targetVisualFootY =
+        !isRidingNow &&
+        !isVaultingNow &&
+        physicsStep.grounded &&
+        onTowerSurf &&
+        typeof physicsStep.exactStairY === 'number'
+          ? physicsStep.exactStairY
+          : rawFootY;
+      if (!hasVisualFootY || isVaultingNow || isRidingNow || Math.abs(targetVisualFootY - smoothVisualFootY) > 1.25) {
+        smoothVisualFootY = targetVisualFootY;
+        hasVisualFootY = true;
+      } else {
+        smoothVisualFootY += (targetVisualFootY - smoothVisualFootY) * (1 - Math.exp(-delta * 28));
+      }
+      const footY = isRidingNow ? rawFootY : smoothVisualFootY;
 
       const vx = physicsState.velocityXZ.x;
       const vz = physicsState.velocityXZ.y;
@@ -816,7 +1441,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
         // Speed-proportional smooth body heading alignment + centripetal turn velocity tracking
         let targetYaw = facingYaw;
-        if (rawSpeed > 0.12) {
+        if (isVaultingNow) {
+          targetYaw = physicsStep.vaultYaw ?? facingYaw;
+        } else if (rawSpeed > 0.12) {
           targetYaw = Math.atan2(vx, vz);
         } else if (cameraMode === 'first' || flashlightOn) {
           // When aiming the flashlight while standing still, body smoothly squares toward aim direction!
@@ -824,7 +1451,11 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         }
         const yawErr = shortestAngleDiff(facingYaw, targetYaw);
         const speedTurnMix = THREE.MathUtils.smoothstep(smoothSpeed, 0.95, 4.75);
-        const turnRate = flashlightOn && rawSpeed < 0.12 ? 7.2 : THREE.MathUtils.lerp(6.2, 10.5, speedTurnMix);
+        const turnRate = isVaultingNow
+          ? 18.0
+          : flashlightOn && rawSpeed < 0.12
+            ? 7.2
+            : THREE.MathUtils.lerp(6.2, 10.5, speedTurnMix);
         const dYaw = yawErr * (1 - Math.exp(-delta * turnRate));
         facingYaw += dYaw;
         root.rotation.set(0, facingYaw, 0);
@@ -847,7 +1478,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           hasGroundedFootY = true;
         }
         const inStructure =
-          physicsStep.surfaceType === 'concrete_interior' || physicsStep.surfaceType === 'metal_stair';
+          onTowerSurf ||
+          physicsStep.surfaceType === 'concrete_interior' ||
+          physicsStep.surfaceType === 'metal_stair';
         const shadowGroundY = inStructure
           ? physicsStep.grounded
             ? footY
@@ -871,17 +1504,19 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           contactShadow.quaternion.copy(shadowBaseQ);
         }
 
-        // Continuous phase-locked multi-clip weights: Idle <-> Walk <-> Run (wide 1.85..4.15 m/s jog blend!)
-        wMove = THREE.MathUtils.smoothstep(smoothSpeed, 0.06, 1.15);
-        wRun = THREE.MathUtils.smoothstep(smoothSpeed, 1.85, 4.15);
+        // Continuous phase-locked multi-clip weights: Idle <-> Walk (0..1.95 m/s) <-> Run (1.95..3.85 m/s)
+        wMove = THREE.MathUtils.smoothstep(smoothSpeed, 0.05, 1.05);
+        wRun = THREE.MathUtils.smoothstep(smoothSpeed, 1.95, 3.85);
         const wWalk = wMove * (1.0 - wRun);
         const wIdle = 1.0 - wMove;
 
         // Track airborne time with 0.10 s ground hysteresis & drive landingSpring directly from physicsStep.landingImpact
-        if (!physicsStep.grounded) {
+        if (!physicsStep.grounded && !isVaultingNow) {
           airTime = Math.min(1.5, airTime + delta);
+        } else if (isVaultingNow) {
+          airTime = 0;
         }
-        const trulyAirborne = !physicsStep.grounded && airTime > 0.10;
+        const trulyAirborne = !isVaultingNow && !physicsStep.grounded && airTime > 0.10;
         const landingImpact = physicsStep.landingImpact || 0;
         if (landingImpact > 0) {
           landingVel += THREE.MathUtils.lerp(3.4, 10.5, landingImpact);
@@ -951,21 +1586,23 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           idleTimer = Math.max(0, idleTimer - delta * 2.5);
         }
 
-        const groundScale = 1.0 - jumpWeight;
+        const groundScale = isVaultingNow ? 0 : 1.0 - jumpWeight;
         const idleGestureW = activeGestureName ? activeGestureWeight * wIdle * groundScale : 0;
-        idleAct?.setEffectiveWeight(Math.max(0, wIdle * groundScale - idleGestureW));
-        walkAct?.setEffectiveWeight(wWalk * groundScale);
-        runAct?.setEffectiveWeight(wRun * groundScale);
-        jumpAct?.setEffectiveWeight(jumpWeight);
+        idleAct?.setEffectiveWeight(isVaultingNow ? 0.85 : Math.max(0, wIdle * groundScale - idleGestureW));
+        walkAct?.setEffectiveWeight(isVaultingNow ? 0 : wWalk * groundScale);
+        runAct?.setEffectiveWeight(isVaultingNow ? 0.15 : wRun * groundScale);
+        jumpAct?.setEffectiveWeight(isVaultingNow ? 0 : jumpWeight);
         watchAct?.setEffectiveWeight(activeGestureName === 'CheckWatch' ? idleGestureW : 0);
         lookAct?.setEffectiveWeight(activeGestureName === 'LookAround' ? idleGestureW : 0);
 
-        // Speed-locked playback rates & Walk/Run stride phase synchronization -> ZERO foot skating!
+        // Exact 1:1 speed-locked playback rates & heel-strike phase-synced Walk/Run blending -> ZERO foot skating!
+        // On stair flights, scale playback speed by true 3D slope speed (horizontal / cos(slope)) so stride stays brisk!
         if (walkAct && runAct) {
-          const walkDur = walkAct.getClip().duration || 1.2;
-          const runDur = runAct.getClip().duration || 0.73;
+          const walkDur = walkAct.getClip().duration || 0.967;
+          const runDur = runAct.getClip().duration || 0.700;
           const blendedNaturalSpeed = THREE.MathUtils.lerp(NATURAL_WALK_SPEED, NATURAL_RUN_SPEED, wRun);
-          const speedRatio = THREE.MathUtils.clamp(smoothSpeed / Math.max(0.4, blendedNaturalSpeed), 0.42, 1.55);
+          const effectiveSpeed = physicsStep.onStairFlight ? smoothSpeed * 1.18 : smoothSpeed;
+          const speedRatio = THREE.MathUtils.clamp(effectiveSpeed / Math.max(0.35, blendedNaturalSpeed), 0.44, 1.52);
           walkAct.setEffectiveTimeScale(speedRatio);
           runAct.setEffectiveTimeScale(speedRatio * (runDur / walkDur));
           if (wWalk > 0.02 && wRun > 0.02) {
@@ -977,103 +1614,492 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         }
         idleAct?.setEffectiveTimeScale(1.0);
 
-        // Evaluate base Blender mocap & gesture clips first
+        // Evaluate genuine optical-mocap & gesture clips first
         resetPelvisOffsetBeforeMixer();
         if (mixer) mixer.update(delta);
 
         // =====================================================================
-        // Live 60 FPS Procedural Body, Hand & Flashlight Gesture Layer!
+        // Live 60 FPS Physics-Coupled Locomotion Layers on Optical Mocap:
+        // Fence Vault / Hurdle Pose, Centripetal Banking, Exact 3D Two-Bone
+        // Stair-Tread Leg IK, Dynamic Werder Scarf & Footstep Grounding
         // =====================================================================
         root.updateMatrixWorld(true);
         tmpCharFwd.set(Math.sin(facingYaw), 0, Math.cos(facingYaw)).normalize();
         tmpCharRight.set(-Math.cos(facingYaw), 0, Math.sin(facingYaw)).normalize();
+        tmpAxis.copy(tmpCharRight).negate(); // +axis pitches +Y torso forward & flexes knees backward!
 
-        // Grounded anatomical gait weight: subtle pelvis vertical bounce, stance-leg lateral hip shift & landing compression
-        const gaitBounce =
-          Math.abs(Math.sin(stridePhase)) * THREE.MathUtils.lerp(0.018, 0.036, wRun) * wMove * groundScale;
-        const hipWeightShift = Math.sin(stridePhase) * 0.015 * wWalk * groundScale;
-        const landHipDrop = -Math.max(0, landingSpring) * 0.052 * groundScale;
-        addWorldBoneOffset(
-          bones.pelvis,
-          tmpCharRight.x * hipWeightShift,
-          gaitBounce + landHipDrop,
-          tmpCharRight.z * hipWeightShift,
-          appliedPelvisLocalDelta
-        );
+        // Drive Werder Bremen scarf speed, stride cadence & turn-centrifugal swing spring
+        const targetScarfSwing = THREE.MathUtils.clamp(-smoothTurnVel * 0.45, -1.2, 1.2);
+        smoothScarfSwing += (targetScarfSwing - smoothScarfSwing) * (1 - Math.exp(-delta * 7.5));
+        uScarfSpeed.value = smoothSpeed;
+        uScarfStride.value = stridePhase;
+        uScarfSwing.value = smoothScarfSwing;
 
-        // 1. Centripetal Turn Banking + Acceleration Inertia + Slope Lean + Landing Absorb + Stop Settle
-        const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 2.8) * 0.085, -0.22, 0.22);
-        const accelPitchRad = THREE.MathUtils.clamp(smoothAccel * 0.017, -0.10, 0.12);
-        const slopeLeanRad = smoothSlopePitch * 0.36 * wMove;
-        const landFlexRad = landingSpring * 0.22;
-        const stopPitchRad = stopSettle * 0.085;
-        const totalSpinePitch = accelPitchRad + slopeLeanRad + landFlexRad + stopPitchRad;
+        const onStairs = Boolean(physicsStep.onStairFlight) || physicsStep.surfaceType === 'metal_stair';
+        const stairSampleAhead = onStairs
+          ? sampleBootSupport(wp.x + tmpCharFwd.x * 0.38, wp.z + tmpCharFwd.z * 0.38, footY, true, tmpBootSupAhead).y
+          : footY;
+        const stairSampleBehind = onStairs
+          ? sampleBootSupport(wp.x - tmpCharFwd.x * 0.38, wp.z - tmpCharFwd.z * 0.38, footY, true, tmpBootSupBehind).y
+          : footY;
+        const stairSlopeAngle = onStairs
+          ? Math.atan2(stairSampleAhead - stairSampleBehind, 0.76)
+          : smoothSlopePitch;
+        const targetStairClimb = onStairs && wMove > 0.06
+          ? THREE.MathUtils.clamp(stairSlopeAngle / 0.58, -1, 1)
+          : 0;
+        smoothStairClimb += (targetStairClimb - smoothStairClimb) * (1 - Math.exp(-delta * 12));
 
-        addWorldBoneRotation(bones.pelvis, tmpCharFwd, bankRad * 0.38);
-        addWorldBoneRotation(bones.spine_01, tmpCharFwd, bankRad * 0.26);
-        addWorldBoneRotation(bones.spine_02, tmpCharFwd, bankRad * 0.22);
-        addWorldBoneRotation(bones.spine_03, tmpCharFwd, bankRad * 0.16);
+        if (isVaultingNow && loaded) {
+          // Realistic Low Hand-Planted Parkour Side-Vault / Speed-Vault over waist-high fences & rails!
+          // Weight-bearing hand locks via exact 3D Two-Bone Arm IK onto the actual top bar of the fence
+          // while the hips stay low (~26 cm above rail), head stays near standing eye level, off-hand
+          // touches down at takeoff then opens forward for balance, and both tightly tucked legs whip
+          // cleanly sideways ABOVE the white rail bar! Mirrors cleanly when holding the flashlight!
+          const vp = THREE.MathUtils.clamp(physicsStep.vaultProgress || 0, 0, 1);
+          const horizT = THREE.MathUtils.clamp(physicsStep.vaultHorizT ?? vp, 0, 1);
+          const rt = THREE.MathUtils.clamp(physicsStep.vaultRailT ?? 0.48, 0.25, 0.75);
+          const phaseY = horizT <= rt ? (horizT / rt) * 0.5 : 0.5 + ((horizT - rt) / (1.0 - rt)) * 0.5;
 
-        // Pitch torso & hips forward/back around character's right axis (-tmpCharRight pitches +Y forward toward tmpCharFwd!)
-        tmpAxis.copy(tmpCharRight).negate();
-        if (Math.abs(landingSpring) > 0.01) {
-          addWorldBoneRotation(bones.pelvis, tmpAxis, Math.max(0, landingSpring) * 0.12);
-        }
-        addWorldBoneRotation(bones.spine_01, tmpAxis, totalSpinePitch * 0.34);
-        addWorldBoneRotation(bones.spine_02, tmpAxis, totalSpinePitch * 0.40);
-        addWorldBoneRotation(bones.spine_03, tmpAxis, totalSpinePitch * 0.26);
+          // vaultSide = +1: plant RIGHT hand on rail, swing legs LEFT; -1 (with flashlight): plant LEFT hand, swing legs RIGHT!
+          const vaultSide = flashlightBlend > 0.35 ? -1 : 1;
 
-        // Subtle landing hip-absorb & instinctive open-hand counterbalance spread!
-        if (Math.abs(landingSpring) > 0.01) {
-          const ls = THREE.MathUtils.clamp(landingSpring, 0, 1);
-          addLocalBoneEuler(bones.upperarm_l, ls * 0.10, 0, ls * 0.18);
-          addLocalBoneEuler(bones.lowerarm_l, ls * 0.16, 0, 0);
-          addLocalBoneEuler(bones.hand_l, -ls * 0.14, 0, 0);
-          for (const fn of LEFT_FINGER_BONES) {
-            addLocalBoneEuler(bones[fn], -ls * 0.22, 0, 0);
-          }
-          if (flashlightBlend < 0.25) {
-            const rf = 1.0 - flashlightBlend * 4.0;
-            addLocalBoneEuler(bones.upperarm_r, ls * 0.10 * rf, 0, -ls * 0.18 * rf);
-            addLocalBoneEuler(bones.lowerarm_r, ls * 0.16 * rf, 0, 0);
-            addLocalBoneEuler(bones.hand_r, -ls * 0.14 * rf, 0, 0);
-            for (const fn of RIGHT_FINGER_BONES) {
-              addLocalBoneEuler(bones[fn], -ls * 0.22 * rf, 0, 0);
+          const vaultEnv = Math.sin(THREE.MathUtils.clamp(phaseY, 0, 1) * Math.PI);
+          const legSwingEnv = Math.sin(THREE.MathUtils.clamp((phaseY - 0.05) / 0.87, 0, 1) * Math.PI);
+          const outerLegEnv = Math.sin(THREE.MathUtils.clamp((phaseY - 0.02) / 0.86, 0, 1) * Math.PI);
+          const innerLegEnv = Math.sin(THREE.MathUtils.clamp((phaseY - 0.09) / 0.84, 0, 1) * Math.PI);
+
+          // Primary weight-bearing hand plants firmly onto rail (0.03..0.16 -> 0.56..0.72 push-off);
+          // Secondary guide hand touches rail at takeoff (0.04..0.28) then opens cleanly forward/out for balance
+          // as the legs sweep up underneath it (zero arm-thigh clipping!)
+          const primaryHandW =
+            THREE.MathUtils.smoothstep(phaseY, 0.02, 0.16) *
+            (1.0 - THREE.MathUtils.smoothstep(phaseY, 0.56, 0.72));
+          const guideHandW =
+            THREE.MathUtils.smoothstep(phaseY, 0.03, 0.15) *
+            (1.0 - THREE.MathUtils.smoothstep(phaseY, 0.24, 0.38));
+          const balanceArmW =
+            THREE.MathUtils.smoothstep(phaseY, 0.26, 0.44) *
+            (1.0 - THREE.MathUtils.smoothstep(phaseY, 0.74, 0.96));
+
+          smoothIkPelvisDrop = 0;
+          addWorldBoneOffset(bones.pelvis, 0, vaultEnv * 0.05, 0, appliedPelvisLocalDelta);
+
+          // 1. Natural side-vault torso orientation: turn chest ~24 deg toward weight-bearing hand,
+          //    lean forward ~28 deg over the rail, and roll pelvis ~49 deg so legs whip cleanly sideways!
+          const rollAngle = vaultSide * legSwingEnv * 0.86;
+          const twistAngle = vaultSide * legSwingEnv * 0.42;
+          addWorldBoneRotation(bones.pelvis, tmpWorldUp, twistAngle);
+          addWorldBoneRotation(bones.pelvis, tmpAxis, vaultEnv * 0.42);
+          addWorldBoneRotation(bones.pelvis, tmpCharFwd, rollAngle);
+
+          // Counter-roll upper spine partially level & pitch chest over planted hand
+          addWorldBoneRotation(bones.spine_01, tmpCharFwd, -rollAngle * 0.24);
+          addWorldBoneRotation(bones.spine_02, tmpCharFwd, -rollAngle * 0.22);
+          addWorldBoneRotation(bones.spine_03, tmpCharFwd, -rollAngle * 0.14);
+
+          addWorldBoneRotation(bones.spine_01, tmpAxis, vaultEnv * 0.14);
+          addWorldBoneRotation(bones.spine_02, tmpAxis, vaultEnv * 0.12);
+          addWorldBoneRotation(bones.spine_03, tmpAxis, vaultEnv * 0.08);
+          addWorldBoneRotation(bones.head, tmpCharRight, vaultEnv * 0.48);
+          addWorldBoneRotation(bones.head, tmpWorldUp, -twistAngle * 0.65);
+
+          // 2. Exact pelvis-rolled anatomical leg hinge axes: BOTH knees tuck tightly high toward chest
+          //    so BOTH boots clear generously (+12..28 cm) ABOVE the white top rail bar!
+          tmpLegRightRolled
+            .copy(tmpCharRight)
+            .applyAxisAngle(tmpWorldUp, twistAngle)
+            .applyAxisAngle(tmpCharFwd, rollAngle)
+            .normalize();
+          tmpLegKneeRolled.copy(tmpLegRightRolled).negate();
+
+          const landReleaseOut = 1.0 - 0.58 * THREE.MathUtils.smoothstep(phaseY, 0.64, 0.94);
+          const landReleaseIn = 1.0 - 0.58 * THREE.MathUtils.smoothstep(phaseY, 0.68, 0.96);
+
+          const leftEnv = vaultSide > 0 ? outerLegEnv : innerLegEnv;
+          const rightEnv = vaultSide > 0 ? innerLegEnv : outerLegEnv;
+          const leftRel = vaultSide > 0 ? landReleaseOut : landReleaseIn;
+          const rightRel = vaultSide > 0 ? landReleaseIn : landReleaseOut;
+
+          addWorldBoneRotation(bones.thigh_l, tmpLegRightRolled, leftEnv * 1.44);
+          addWorldBoneRotation(bones.thigh_l, tmpCharFwd, vaultSide * leftEnv * 0.24);
+          addWorldBoneRotation(bones.calf_l, tmpLegKneeRolled, leftEnv * 1.85 * leftRel);
+          addWorldBoneRotation(bones.foot_l, tmpLegKneeRolled, leftEnv * 0.34);
+
+          addWorldBoneRotation(bones.thigh_r, tmpLegRightRolled, rightEnv * 1.46);
+          addWorldBoneRotation(bones.thigh_r, tmpCharFwd, vaultSide * rightEnv * 0.28);
+          addWorldBoneRotation(bones.calf_r, tmpLegKneeRolled, rightEnv * 1.92 * rightRel);
+          addWorldBoneRotation(bones.foot_r, tmpLegKneeRolled, rightEnv * 0.36);
+
+          // 3. Counterbalance sweep on the free off-hand as hips clear the rail (authentic parkour speed-vault silhouette!)
+          if (balanceArmW > 0.01) {
+            if (vaultSide > 0) {
+              addWorldBoneRotation(bones.upperarm_l, tmpCharRight, balanceArmW * 0.85);
+              addWorldBoneRotation(bones.upperarm_l, tmpCharFwd, -balanceArmW * 0.58);
+              addWorldBoneRotation(bones.lowerarm_l, tmpCharRight, balanceArmW * 0.45);
+            } else if (flashlightBlend < 0.35) {
+              addWorldBoneRotation(bones.upperarm_r, tmpCharRight, balanceArmW * 0.85);
+              addWorldBoneRotation(bones.upperarm_r, tmpCharFwd, balanceArmW * 0.58);
+              addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, balanceArmW * 0.45);
             }
           }
-        }
 
-        // Weighted stop-settle arm & wrist follow-through when halting from Walk/Run
-        if (Math.abs(stopSettle) > 0.008) {
-          addLocalBoneEuler(bones.upperarm_l, stopSettle * 0.12, 0, 0);
-          addLocalBoneEuler(bones.lowerarm_l, stopSettle * 0.14, 0, 0);
-          addLocalBoneEuler(bones.hand_l, stopSettle * 0.10, 0, 0);
-          if (flashlightBlend < 0.25) {
-            const rf = 1.0 - flashlightBlend * 4.0;
-            addLocalBoneEuler(bones.upperarm_r, stopSettle * 0.10 * rf, 0, 0);
-            addLocalBoneEuler(bones.lowerarm_r, stopSettle * 0.12 * rf, 0, 0);
-            addLocalBoneEuler(bones.hand_r, stopSettle * 0.08 * rf, 0, 0);
+          // 4. Exact 3D Two-Bone Arm IK: plant weight-bearing palm solidly ON TOP of the fence bar!
+          if ((primaryHandW > 0.01 || guideHandW > 0.01) && physicsStep.vaultRailPos) {
+            root.updateMatrixWorld(true);
+            tmpVaultRailPos.copy(physicsStep.vaultRailPos);
+            if (physicsStep.vaultRailRight) {
+              tmpVaultRailRight.copy(physicsStep.vaultRailRight).normalize();
+            } else {
+              tmpVaultRailRight.copy(tmpCharRight);
+            }
+
+            // Plant primary weight-bearing hand directly beneath the leaning shoulder on top of the rail (+0.045 m wrist)
+            const lOff = vaultSide > 0 ? -0.14 : -0.22;
+            const rOff = vaultSide > 0 ? 0.22 : 0.14;
+            tmpArmTargetL
+              .copy(tmpVaultRailPos)
+              .addScaledVector(tmpVaultRailRight, lOff)
+              .addScaledVector(tmpWorldUp, 0.045);
+            tmpArmTargetR
+              .copy(tmpVaultRailPos)
+              .addScaledVector(tmpVaultRailRight, rOff)
+              .addScaledVector(tmpWorldUp, 0.045);
+
+            tmpArmPoleL
+              .copy(tmpCharFwd).multiplyScalar(-0.42)
+              .addScaledVector(tmpCharRight, -0.85)
+              .addScaledVector(tmpWorldUp, 0.35)
+              .normalize();
+            tmpArmPoleR
+              .copy(tmpCharFwd).multiplyScalar(-0.42)
+              .addScaledVector(tmpCharRight, 0.85)
+              .addScaledVector(tmpWorldUp, 0.35)
+              .normalize();
+
+            const leftPlantW = vaultSide > 0 ? guideHandW : primaryHandW;
+            const rightPlantW = vaultSide > 0 ? primaryHandW : guideHandW;
+
+            if (leftPlantW > 0.01) {
+              solveExactTwoBoneArmIK(bones.upperarm_l, bones.lowerarm_l, bones.hand_l, tmpArmTargetL, tmpArmPoleL, leftPlantW);
+              for (const fn of LEFT_FINGER_BONES) {
+                addLocalBoneEuler(bones[fn], leftPlantW * 0.30, 0, 0);
+              }
+            }
+            if (rightPlantW > 0.01 && flashlightBlend < 0.35) {
+              const rf = rightPlantW * (1.0 - flashlightBlend * 2.8);
+              solveExactTwoBoneArmIK(bones.upperarm_r, bones.lowerarm_r, bones.hand_r, tmpArmTargetR, tmpArmPoleR, rf);
+              for (const fn of RIGHT_FINGER_BONES) {
+                addLocalBoneEuler(bones[fn], rf * 0.30, 0, 0);
+              }
+            }
           }
+
+          leftBootShadow.visible = false;
+          rightBootShadow.visible = false;
+          hasFootGroundInit = false;
+        } else {
+          // 1. Exact Step-Quantized Horizontal Tread & Rolling Terrain Sampling for Both Boots!
+          let leftSupportY = footY;
+          let rightSupportY = footY;
+          let leftIsFlat = inStructure;
+          let rightIsFlat = inStructure;
+          let leftOnFlight = false;
+          let rightOnFlight = false;
+          let leftLift = 0;
+          let rightLift = 0;
+          let leftStanceW = 0;
+          let rightStanceW = 0;
+          let desiredPelvisDrop = 0;
+          let needsLegIK = false;
+
+          if (loaded && bones.foot_l && bones.foot_r && !trulyAirborne) {
+            bones.foot_l.getWorldPosition(tmpAnklePosL);
+            bones.foot_r.getWorldPosition(tmpAnklePosR);
+
+            // Sample directly beneath the midfoot (midpoint between ankle & ball_l/r) so entire boot seats squarely on tread!
+            if (bones.ball_l && bones.ball_r) {
+              bones.ball_l.getWorldPosition(tmpBallPos);
+              tmpMidPosL.lerpVectors(tmpAnklePosL, tmpBallPos, 0.52);
+              bones.ball_r.getWorldPosition(tmpBallPos);
+              tmpMidPosR.lerpVectors(tmpAnklePosR, tmpBallPos, 0.52);
+            } else {
+              tmpMidPosL.copy(tmpAnklePosL);
+              tmpMidPosR.copy(tmpAnklePosR);
+            }
+
+            sampleBootSupport(tmpMidPosL.x, tmpMidPosL.z, footY, inStructure, tmpBootSupL);
+            sampleBootSupport(tmpMidPosR.x, tmpMidPosR.z, footY, inStructure, tmpBootSupR);
+
+            leftLift = Math.max(0, tmpAnklePosL.y - restAnkleHeight - footY);
+            rightLift = Math.max(0, tmpAnklePosR.y - restAnkleHeight - footY);
+            leftStanceW = (1.0 - THREE.MathUtils.smoothstep(leftLift, 0.012, 0.095)) * groundScale;
+            rightStanceW = (1.0 - THREE.MathUtils.smoothstep(rightLift, 0.012, 0.095)) * groundScale;
+
+            leftIsFlat = tmpBootSupL.isFlatStep;
+            rightIsFlat = tmpBootSupR.isFlatStep;
+            leftOnFlight = tmpBootSupL.onFlight;
+            rightOnFlight = tmpBootSupR.onFlight;
+
+            // When genuinely mid-swing climbing uphill on stairs, look 8 cm ahead (toe tip) clamped to +1 step
+            // so the swinging boot clears the next step nosing cleanly without ever over-reaching 3 steps ahead!
+            let rawTargetGroundL = tmpBootSupL.y;
+            let rawTargetGroundR = tmpBootSupR.y;
+            const climbingUp = onStairs && stairSlopeAngle > 0.06;
+            if (climbingUp && leftLift > 0.032) {
+              const aheadL = sampleBootSupport(
+                tmpMidPosL.x + tmpCharFwd.x * 0.08,
+                tmpMidPosL.z + tmpCharFwd.z * 0.08,
+                footY,
+                true,
+                tmpBootSupAhead
+              ).y;
+              const maxL = tmpBootSupL.y + (tmpBootSupL.stepRise || 0.18);
+              rawTargetGroundL = Math.max(rawTargetGroundL, Math.min(aheadL, maxL));
+            }
+            if (climbingUp && rightLift > 0.032) {
+              const aheadR = sampleBootSupport(
+                tmpMidPosR.x + tmpCharFwd.x * 0.08,
+                tmpMidPosR.z + tmpCharFwd.z * 0.08,
+                footY,
+                true,
+                tmpBootSupAhead
+              ).y;
+              const maxR = tmpBootSupR.y + (tmpBootSupR.stepRise || 0.18);
+              rawTargetGroundR = Math.max(rawTargetGroundR, Math.min(aheadR, maxR));
+            }
+
+            // Ultra-snappy smoothing on stance (glued to step!) + silky smoothing across mid-air nosing transitions
+            if (
+              !hasFootGroundInit ||
+              Math.abs(rawTargetGroundL - smoothFootGroundL) > 0.85 ||
+              Math.abs(rawTargetGroundR - smoothFootGroundR) > 0.85
+            ) {
+              smoothFootGroundL = rawTargetGroundL;
+              smoothFootGroundR = rawTargetGroundR;
+              hasFootGroundInit = true;
+            } else {
+              const rateL = leftStanceW > 0.65 ? 42 : 20;
+              const rateR = rightStanceW > 0.65 ? 42 : 20;
+              smoothFootGroundL += (rawTargetGroundL - smoothFootGroundL) * (1 - Math.exp(-delta * rateL));
+              smoothFootGroundR += (rawTargetGroundR - smoothFootGroundR) * (1 - Math.exp(-delta * rateR));
+            }
+            leftSupportY = smoothFootGroundL;
+            rightSupportY = smoothFootGroundR;
+
+            // Exact target world ankle positions: planted boot sits 0.0 mm flush on steel tread; swing boot arcs cleanly!
+            const swingScaleL = leftOnFlight ? 0.72 : 1.0;
+            const swingScaleR = rightOnFlight ? 0.72 : 1.0;
+            tmpTargetAnkleL.set(
+              tmpAnklePosL.x,
+              leftSupportY + restAnkleHeight + leftLift * swingScaleL,
+              tmpAnklePosL.z
+            );
+            tmpTargetAnkleR.set(
+              tmpAnklePosR.x,
+              rightSupportY + restAnkleHeight + rightLift * swingScaleR,
+              tmpAnklePosR.z
+            );
+
+            // Compute exact reach-preserving pelvis drop so BOTH downhill & uphill boots stay 100% reachable!
+            const maxReach = (legThighLen + legCalfLen) * 0.962;
+            let neededDrop = 0;
+            if (bones.thigh_l) {
+              bones.thigh_l.getWorldPosition(tmpHipPos);
+              const hSq =
+                (tmpTargetAnkleL.x - tmpHipPos.x) * (tmpTargetAnkleL.x - tmpHipPos.x) +
+                (tmpTargetAnkleL.z - tmpHipPos.z) * (tmpTargetAnkleL.z - tmpHipPos.z);
+              const maxVert = Math.sqrt(Math.max(0.04, maxReach * maxReach - hSq));
+              const req = tmpTargetAnkleL.y + maxVert - tmpHipPos.y;
+              if (req < neededDrop) neededDrop = req;
+            }
+            if (bones.thigh_r) {
+              bones.thigh_r.getWorldPosition(tmpHipPos);
+              const hSq =
+                (tmpTargetAnkleR.x - tmpHipPos.x) * (tmpTargetAnkleR.x - tmpHipPos.x) +
+                (tmpTargetAnkleR.z - tmpHipPos.z) * (tmpTargetAnkleR.z - tmpHipPos.z);
+              const maxVert = Math.sqrt(Math.max(0.04, maxReach * maxReach - hSq));
+              const req = tmpTargetAnkleR.y + maxVert - tmpHipPos.y;
+              if (req < neededDrop) neededDrop = req;
+            }
+            const lowBootDelta = Math.min(0, (leftSupportY - footY) * leftStanceW, (rightSupportY - footY) * rightStanceW);
+            desiredPelvisDrop = THREE.MathUtils.clamp(Math.min(neededDrop, lowBootDelta * 0.45), -0.28, 0.0);
+
+            needsLegIK =
+              inStructure ||
+              onStairs ||
+              Math.abs(stairSlopeAngle) > 0.018 ||
+              Math.abs(desiredPelvisDrop) > 0.005 ||
+              Math.abs(leftSupportY - footY) > 0.012 ||
+              Math.abs(rightSupportY - footY) > 0.012;
+
+            // Spawn surface-aware footstep dust/dew/grass micro-puffs on fresh boot heel-strike!
+            const leftPlantedNow = leftLift < 0.032 && physicsStep.grounded;
+            const rightPlantedNow = rightLift < 0.032 && physicsStep.grounded;
+            if (leftPlantedNow && !prevLeftStance && rawSpeed > 0.35) {
+              tmpAnklePos.set(tmpAnklePosL.x, leftSupportY, tmpAnklePosL.z);
+              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow);
+            }
+            if (rightPlantedNow && !prevRightStance && rawSpeed > 0.35) {
+              tmpAnklePos.set(tmpAnklePosR.x, rightSupportY, tmpAnklePosR.z);
+              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow);
+            }
+            prevLeftStance = leftPlantedNow;
+            prevRightStance = rightPlantedNow;
+          }
+          smoothIkPelvisDrop += (desiredPelvisDrop - smoothIkPelvisDrop) * (1 - Math.exp(-delta * 24));
+
+          const landHipDrop = -Math.max(0, landingSpring) * 0.062 * groundScale;
+          addWorldBoneOffset(
+            bones.pelvis,
+            0,
+            smoothIkPelvisDrop + landHipDrop,
+            0,
+            appliedPelvisLocalDelta
+          );
+
+          // 2. Pure Physics-Driven Spine Banking, Momentum Lean, Slope Posture & Landing Absorb!
+          const bankRad = THREE.MathUtils.clamp(-smoothTurnVel * Math.min(1, smoothSpeed / 2.4) * 0.11, -0.26, 0.26);
+          const stairLeanRad = smoothStairClimb > 0 ? smoothStairClimb * 0.17 : smoothStairClimb * 0.07;
+          const accelPitchRad = THREE.MathUtils.clamp(smoothAccel * 0.022, -0.11, 0.14);
+          const slopeLeanRad = onStairs ? 0 : smoothSlopePitch * 0.34 * wMove;
+          const landFlexRad = landingSpring * 0.24;
+          const stopPitchRad = stopSettle * 0.085;
+          const totalSpinePitch = stairLeanRad + accelPitchRad + slopeLeanRad + landFlexRad + stopPitchRad;
+
+          if (Math.abs(bankRad) > 0.002) {
+            addWorldBoneRotation(bones.pelvis, tmpCharFwd, bankRad * 0.35);
+            addWorldBoneRotation(bones.spine_01, tmpCharFwd, bankRad * 0.25);
+            addWorldBoneRotation(bones.spine_02, tmpCharFwd, bankRad * 0.22);
+            addWorldBoneRotation(bones.spine_03, tmpCharFwd, bankRad * 0.18);
+          }
+
+          if (Math.abs(landingSpring) > 0.01) {
+            addWorldBoneRotation(bones.pelvis, tmpAxis, Math.max(0, landingSpring) * 0.14);
+          }
+          if (Math.abs(totalSpinePitch) > 0.002) {
+            addWorldBoneRotation(bones.spine_01, tmpAxis, totalSpinePitch * 0.32);
+            addWorldBoneRotation(bones.spine_02, tmpAxis, totalSpinePitch * 0.40);
+            addWorldBoneRotation(bones.spine_03, tmpAxis, totalSpinePitch * 0.28);
+          }
+
+          // 3. Exact 3D Two-Bone Analytical Leg IK: plants BOTH boots squarely & horizontally onto exact stair treads!
+          if (loaded && !trulyAirborne && needsLegIK && groundScale > 0.02) {
+            root.updateMatrixWorld(true);
+            if (leftIsFlat) tmpSoleUpL.copy(tmpWorldUp);
+            else sampleTerrainNormal(tmpMidPosL.x, tmpMidPosL.z, tmpSoleUpL);
+
+            if (rightIsFlat) tmpSoleUpR.copy(tmpWorldUp);
+            else sampleTerrainNormal(tmpMidPosR.x, tmpMidPosR.z, tmpSoleUpR);
+
+            // On stairs & landings, solve BOTH stance and swing legs cleanly (100% flat sole in stance, 55% natural level in swing)
+            const ikW_L = (leftOnFlight || inStructure) ? groundScale : leftStanceW;
+            const ikW_R = (rightOnFlight || inStructure) ? groundScale : rightStanceW;
+            const soleW_L = leftIsFlat ? THREE.MathUtils.lerp(0.55, 1.0, leftStanceW) * groundScale : leftStanceW;
+            const soleW_R = rightIsFlat ? THREE.MathUtils.lerp(0.55, 1.0, rightStanceW) * groundScale : rightStanceW;
+
+            solveExactTwoBoneLegIK(
+              bones.thigh_l,
+              bones.calf_l,
+              bones.foot_l,
+              restFootUpLocalL,
+              tmpTargetAnkleL,
+              tmpCharFwd,
+              -1,
+              tmpCharRight,
+              tmpSoleUpL,
+              ikW_L,
+              soleW_L
+            );
+            solveExactTwoBoneLegIK(
+              bones.thigh_r,
+              bones.calf_r,
+              bones.foot_r,
+              restFootUpLocalR,
+              tmpTargetAnkleR,
+              tmpCharFwd,
+              1,
+              tmpCharRight,
+              tmpSoleUpR,
+              ikW_R,
+              soleW_R
+            );
+          }
+
+          // Update crisp dual-boot ground contact AO shadows directly beneath both live boots!
+          if (loaded && bones.foot_l && bones.foot_r && cameraMode === 'third') {
+            root.updateMatrixWorld(true);
+            bones.foot_l.getWorldPosition(tmpAnklePos);
+            const lH = Math.max(0, tmpAnklePos.y - restAnkleHeight - leftSupportY);
+            leftBootShadow.visible = true;
+            leftBootShadow.position.set(tmpAnklePos.x, leftSupportY + 0.012, tmpAnklePos.z);
+            leftBootShadow.rotation.y = facingYaw;
+            leftBootShadow.scale.setScalar(1.0 + Math.min(0.6, lH * 1.4));
+            leftBootShadow.material.opacity = THREE.MathUtils.clamp(0.76 - lH * 2.1, 0.08, 0.76);
+
+            bones.foot_r.getWorldPosition(tmpAnklePos);
+            const rH = Math.max(0, tmpAnklePos.y - restAnkleHeight - rightSupportY);
+            rightBootShadow.visible = true;
+            rightBootShadow.position.set(tmpAnklePos.x, rightSupportY + 0.012, tmpAnklePos.z);
+            rightBootShadow.rotation.y = facingYaw;
+            rightBootShadow.scale.setScalar(1.0 + Math.min(0.6, rH * 1.4));
+            rightBootShadow.material.opacity = THREE.MathUtils.clamp(0.76 - rH * 2.1, 0.08, 0.76);
+          } else {
+            leftBootShadow.visible = false;
+            rightBootShadow.visible = false;
+          }
+
+          // Subtle landing hip-absorb & instinctive open-hand counterbalance spread!
+          if (Math.abs(landingSpring) > 0.01) {
+            const ls = THREE.MathUtils.clamp(landingSpring, 0, 1);
+            addLocalBoneEuler(bones.upperarm_l, ls * 0.10, 0, ls * 0.18);
+            addLocalBoneEuler(bones.lowerarm_l, ls * 0.16, 0, 0);
+            addLocalBoneEuler(bones.hand_l, -ls * 0.14, 0, 0);
+            for (const fn of LEFT_FINGER_BONES) {
+              addLocalBoneEuler(bones[fn], -ls * 0.22, 0, 0);
+            }
+            if (flashlightBlend < 0.25) {
+              const rf = 1.0 - flashlightBlend * 4.0;
+              addLocalBoneEuler(bones.upperarm_r, ls * 0.10 * rf, 0, -ls * 0.18 * rf);
+              addLocalBoneEuler(bones.lowerarm_r, ls * 0.16 * rf, 0, 0);
+              addLocalBoneEuler(bones.hand_r, -ls * 0.14 * rf, 0, 0);
+              for (const fn of RIGHT_FINGER_BONES) {
+                addLocalBoneEuler(bones[fn], -ls * 0.22 * rf, 0, 0);
+              }
+            }
+          }
+
+          // Weighted stop-settle arm & wrist follow-through when halting from Walk/Run
+          if (Math.abs(stopSettle) > 0.008) {
+            addLocalBoneEuler(bones.upperarm_l, stopSettle * 0.12, 0, 0);
+            addLocalBoneEuler(bones.lowerarm_l, stopSettle * 0.14, 0, 0);
+            addLocalBoneEuler(bones.hand_l, stopSettle * 0.10, 0, 0);
+            if (flashlightBlend < 0.25) {
+              const rf = 1.0 - flashlightBlend * 4.0;
+              addLocalBoneEuler(bones.upperarm_r, stopSettle * 0.10 * rf, 0, 0);
+              addLocalBoneEuler(bones.lowerarm_r, stopSettle * 0.12 * rf, 0, 0);
+              addLocalBoneEuler(bones.hand_r, stopSettle * 0.08 * rf, 0, 0);
+            }
+          }
+
+          // 4. Natural Head, Neck & Upper-Torso Look-At + Turn-Anticipation Lead!
+          const camAimYaw = physicsState.viewYaw + Math.PI;
+          const relLookYaw = shortestAngleDiff(facingYaw, camAimYaw);
+          const frontGate = 1.0 - THREE.MathUtils.smoothstep(Math.abs(relLookYaw), 1.35, 2.25);
+          const turnLeadYaw = THREE.MathUtils.clamp(smoothTurnVel * 0.095 * wMove, -0.22, 0.22);
+          const gestureYield = 1.0 - idleGestureW * 0.88;
+          const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw * frontGate + turnLeadYaw, -0.95, 0.95) * gestureYield;
+          const desiredLookPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.44, 0.42) * frontGate * gestureYield;
+          smoothLookYaw += (desiredLookYaw - smoothLookYaw) * (1 - Math.exp(-delta * 9));
+          smoothLookPitch += (desiredLookPitch - smoothLookPitch) * (1 - Math.exp(-delta * 9));
+
+          addWorldBoneRotation(bones.spine_03, tmpWorldUp, smoothLookYaw * 0.22);
+          addWorldBoneRotation(bones.neck_01, tmpWorldUp, smoothLookYaw * 0.34);
+          addWorldBoneRotation(bones.head, tmpWorldUp, smoothLookYaw * 0.44);
+
+          addWorldBoneRotation(bones.neck_01, tmpCharRight, smoothLookPitch * 0.38);
+          addWorldBoneRotation(bones.head, tmpCharRight, smoothLookPitch * 0.56);
         }
-
-        // 2. Natural Head, Neck & Upper-Torso Look-At + Turn-Anticipation Lead!
-        const camAimYaw = physicsState.viewYaw + Math.PI;
-        const relLookYaw = shortestAngleDiff(facingYaw, camAimYaw);
-        const frontGate = 1.0 - THREE.MathUtils.smoothstep(Math.abs(relLookYaw), 1.35, 2.25);
-        // Turn anticipation: eyes & head lead subtly into sharp curves!
-        const turnLeadYaw = THREE.MathUtils.clamp(smoothTurnVel * 0.095 * wMove, -0.22, 0.22);
-        const gestureYield = 1.0 - idleGestureW * 0.88; // Let CheckWatch / LookAround own gaze naturally!
-        const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw * frontGate + turnLeadYaw, -0.95, 0.95) * gestureYield;
-        const desiredLookPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.44, 0.42) * frontGate * gestureYield;
-        smoothLookYaw += (desiredLookYaw - smoothLookYaw) * (1 - Math.exp(-delta * 9));
-        smoothLookPitch += (desiredLookPitch - smoothLookPitch) * (1 - Math.exp(-delta * 9));
-
-        addWorldBoneRotation(bones.spine_03, tmpWorldUp, smoothLookYaw * 0.22);
-        addWorldBoneRotation(bones.neck_01, tmpWorldUp, smoothLookYaw * 0.34);
-        addWorldBoneRotation(bones.head, tmpWorldUp, smoothLookYaw * 0.44);
-
-        addWorldBoneRotation(bones.neck_01, tmpCharRight, smoothLookPitch * 0.38);
-        addWorldBoneRotation(bones.head, tmpCharRight, smoothLookPitch * 0.56);
       }
 
       // 3. Decoupled Blender-Verified Right-Arm & Snug Cylindrical-Grip Flashlight Override!
@@ -1106,16 +2132,20 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       const isThird = cameraMode === 'third';
       const reduceMotion = Boolean(physicsStep.reduceMotion);
       root.visible = isThird;
+      if (!isThird || isRidingNow) {
+        leftBootShadow.visible = false;
+        rightBootShadow.visible = false;
+      }
 
       if (camera && isThird) {
         const yaw = physicsState.viewYaw;
         const rawPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.68, 0.54);
         const bikeSpeedMix = THREE.MathUtils.smoothstep(Math.abs(bikeSpeed), 0.5, 10.4);
 
-        // Adaptive chase distance + uphill/downhill pitch look compensation
-        const walkDist = THREE.MathUtils.lerp(2.96, 3.18, THREE.MathUtils.smoothstep(smoothSpeed, 0.3, 1.55));
-        const sprintPull = THREE.MathUtils.smoothstep(smoothSpeed, 1.85, 4.75) * 0.68;
-        const accelPull = reduceMotion ? 0 : THREE.MathUtils.clamp(smoothAccel * 0.05, -0.16, 0.22);
+        // Full-body cinematic 3rd-person framing with subtle grounded walk cadence (disabled if reduceMotion!)
+        const walkDist = THREE.MathUtils.lerp(3.08, 3.38, THREE.MathUtils.smoothstep(smoothSpeed, 0.25, 1.55));
+        const sprintPull = THREE.MathUtils.smoothstep(smoothSpeed, 1.95, 4.75) * 0.68;
+        const accelPull = reduceMotion ? 0 : THREE.MathUtils.clamp(smoothAccel * 0.055, -0.16, 0.24);
         const targetDist = isRidingNow
           ? THREE.MathUtils.lerp(3.65, 4.35, bikeSpeedMix)
           : walkDist + sprintPull + accelPull;
@@ -1133,9 +2163,13 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const cRightX = Math.cos(yaw);
         const cRightZ = -Math.sin(yaw);
 
-        const shoulderOffset = isRidingNow ? 0.24 : flashlightOn ? 0.52 : 0.44;
+        const camWalkW = !reduceMotion && !isRidingNow && physicsStep.grounded ? wMove : 0;
+        const camBobY = Math.cos(stridePhase * 2.0) * THREE.MathUtils.lerp(0.011, 0.022, wRun) * camWalkW;
+        const camSwayX = Math.sin(stridePhase) * THREE.MathUtils.lerp(0.012, 0.020, wRun) * camWalkW;
+
+        const shoulderOffset = (isRidingNow ? 0.24 : flashlightOn ? 0.48 : 0.36) + camSwayX;
         const landCamDip = reduceMotion || isRidingNow ? 0 : Math.max(0, landingSpring) * 0.065;
-        const headY = footY + (isRidingNow ? 1.68 : 1.56) - landCamDip;
+        const headY = footY + (isRidingNow ? 1.68 : 1.30) - landCamDip + camBobY;
         desiredCamTarget.set(
           wp.x + cRightX * shoulderOffset + cFwdX * 1.45,
           headY + Math.sin(pitch) * 1.2 + slopeTargetY,
@@ -1147,7 +2181,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const cx = wp.x - cFwdX * horizDist + cRightX * shoulderOffset;
         const cz = wp.z - cFwdZ * horizDist + cRightZ * shoulderOffset;
         const groundAtCam = terrainSystem.sampleTerrainHeight(cx, cz);
-        const cy = Math.max(groundAtCam + 0.42, headY + 0.14 + vertOffset);
+        const cy = Math.max(groundAtCam + 0.42, headY + 0.28 + vertOffset);
         desiredCamPos.set(cx, cy, cz);
 
         if (!camInitialized) {
@@ -1239,6 +2273,43 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       beamInitialized = false;
       camPosVel.set(0, 0, 0);
       camTargetVel.set(0, 0, 0);
+    },
+    getFootTelemetry: () => {
+      if (!loaded || !bones.foot_l || !bones.foot_r) return null;
+      root.updateMatrixWorld(true);
+      const lA = new THREE.Vector3();
+      const rA = new THREE.Vector3();
+      const lB = new THREE.Vector3();
+      const rB = new THREE.Vector3();
+      const pV = new THREE.Vector3();
+      const hV = new THREE.Vector3();
+      const lhV = new THREE.Vector3();
+      const rhV = new THREE.Vector3();
+      bones.foot_l.getWorldPosition(lA);
+      bones.foot_r.getWorldPosition(rA);
+      if (bones.ball_l) bones.ball_l.getWorldPosition(lB); else lB.copy(lA);
+      if (bones.ball_r) bones.ball_r.getWorldPosition(rB); else rB.copy(rA);
+      if (bones.pelvis) bones.pelvis.getWorldPosition(pV);
+      if (bones.head) bones.head.getWorldPosition(hV);
+      if (bones.hand_l) bones.hand_l.getWorldPosition(lhV);
+      if (bones.hand_r) bones.hand_r.getWorldPosition(rhV);
+      return {
+        rootY: Math.round(root.position.y * 1000) / 1000,
+        pelvisY: Math.round(pV.y * 1000) / 1000,
+        headY: Math.round(hV.y * 1000) / 1000,
+        leftHandY: Math.round(lhV.y * 1000) / 1000,
+        rightHandY: Math.round(rhV.y * 1000) / 1000,
+        leftHandDistToRail: Math.round(lhV.distanceTo(tmpVaultRailPos) * 1000) / 1000,
+        rightHandDistToRail: Math.round(rhV.distanceTo(tmpVaultRailPos) * 1000) / 1000,
+        pelvisDrop: Math.round(smoothIkPelvisDrop * 1000) / 1000,
+        restAnkleHeight: Math.round(restAnkleHeight * 1000) / 1000,
+        leftSoleY: Math.round((lA.y - restAnkleHeight) * 1000) / 1000,
+        leftBallY: Math.round(lB.y * 1000) / 1000,
+        leftSupportY: Math.round(smoothFootGroundL * 1000) / 1000,
+        rightSoleY: Math.round((rA.y - restAnkleHeight) * 1000) / 1000,
+        rightBallY: Math.round(rB.y * 1000) / 1000,
+        rightSupportY: Math.round(smoothFootGroundR * 1000) / 1000,
+      };
     },
     update,
   };

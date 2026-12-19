@@ -496,6 +496,46 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
   const horseShadowGeo = new THREE.PlaneGeometry(1.35, 2.55);
   horseShadowGeo.rotateX(-Math.PI / 2);
 
+  // Precompute exact deterministic placements & solid physics colliders for all 15 track horses synchronously
+  const horsePlacements = [];
+  const horseColliders = [];
+  {
+    const occupied = [];
+    const westBendX = OVAL_SPEC.cx - OVAL_SPEC.straightHalf;
+    const cosTk = Math.cos(TRACK_ROTATION);
+    const sinTk = Math.sin(TRACK_ROTATION);
+    for (let i = 0; i < 15; i++) {
+      const targetH = THREE.MathUtils.lerp(1.52, 1.78, seededRandom(i, 81));
+      let x = 0;
+      let z = 0;
+      for (let attempt = 0; attempt < 36; attempt++) {
+        const s = i * 37 + attempt * 11;
+        x = THREE.MathUtils.lerp(-28, 128, seededRandom(s, 85));
+        const r = THREE.MathUtils.lerp(OVAL_SPEC.rInner + 4.5, OVAL_SPEC.rOuter - 4.5, seededRandom(s, 86));
+        const dx = Math.max(0, westBendX - x);
+        z = OVAL_SPEC.cz + Math.sqrt(Math.max(1, r * r - dx * dx));
+        if (occupied.every((p) => Math.hypot(x - p.x, z - p.z) > 7.5)) break;
+      }
+      occupied.push({ x, z });
+      const rotY = THREE.MathUtils.lerp(-Math.PI, Math.PI, seededRandom(i, 87));
+      const baseTiltX = THREE.MathUtils.lerp(-0.012, 0.012, seededRandom(i, 88));
+      const baseTiltZ = THREE.MathUtils.lerp(-0.016, 0.016, seededRandom(i, 89));
+      const gy = terrainAtTrackLocal(x, z) + 0.02;
+      horsePlacements.push({ i, x, z, gy, targetH, rotY, baseTiltX, baseTiltZ });
+      const wx = TOWER_POSITION.x + x * cosTk + z * sinTk;
+      const wz = TOWER_POSITION.z - x * sinTk + z * cosTk;
+      horseColliders.push({
+        x: wx,
+        y: gy + targetH * 0.5,
+        z: wz,
+        sx: 0.72 * (targetH / 1.65),
+        sy: targetH * 0.96,
+        sz: 1.78 * (targetH / 1.65),
+        yaw: rotY + TRACK_ROTATION,
+      });
+    }
+  }
+
   loadCachedGltf(OVAL_HORSE_GLB_URL)
     .then((gltf) => {
       const idleClip = gltf.animations.find((c) => /idle/i.test(c.name)) || gltf.animations[0];
@@ -538,8 +578,8 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       );
 
       const matMap = { M_Body: horseBodyMat, M_Eye: horseEyeMat, M_Hair: horseHairMat };
-      const occupied = [];
-      for (let i = 0; i < 15; i++) {
+      for (const hp of horsePlacements) {
+        const { i, x, z, gy, targetH, rotY, baseTiltX, baseTiltZ } = hp;
         const poseIdx = Math.min(poseCount - 1, Math.floor(seededRandom(i, 84) * poseCount));
         const model = new THREE.Group();
         matNames.forEach((n) => {
@@ -549,21 +589,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
           m.receiveShadow = true;
           model.add(m);
         });
-        const targetH = THREE.MathUtils.lerp(1.52, 1.78, seededRandom(i, 81));
         model.scale.setScalar(targetH);
-
-        let x = 0;
-        let z = 0;
-        const westBendX = OVAL_SPEC.cx - OVAL_SPEC.straightHalf;
-        for (let attempt = 0; attempt < 36; attempt++) {
-          const s = i * 37 + attempt * 11;
-          x = THREE.MathUtils.lerp(-28, 128, seededRandom(s, 85));
-          const r = THREE.MathUtils.lerp(OVAL_SPEC.rInner + 4.5, OVAL_SPEC.rOuter - 4.5, seededRandom(s, 86));
-          const dx = Math.max(0, westBendX - x);
-          z = OVAL_SPEC.cz + Math.sqrt(Math.max(1, r * r - dx * dx));
-          if (occupied.every((p) => Math.hypot(x - p.x, z - p.z) > 7.5)) break;
-        }
-        occupied.push({ x, z });
 
         const hGroup = new THREE.Group();
         hGroup.name = `White GLB horse ${i + 1}`;
@@ -571,12 +597,10 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
         const contactShadow = new THREE.Mesh(horseShadowGeo, horseShadowMat);
         contactShadow.position.y = 0.035;
         hGroup.add(contactShadow);
-        hGroup.rotation.y = THREE.MathUtils.lerp(-Math.PI, Math.PI, seededRandom(i, 87));
-        const baseTiltX = THREE.MathUtils.lerp(-0.012, 0.012, seededRandom(i, 88));
-        const baseTiltZ = THREE.MathUtils.lerp(-0.016, 0.016, seededRandom(i, 89));
+        hGroup.rotation.y = rotY;
         hGroup.rotation.x = baseTiltX;
         hGroup.rotation.z = baseTiltZ;
-        hGroup.position.set(x, terrainAtTrackLocal(x, z) + 0.02, z);
+        hGroup.position.set(x, gy, z);
         horseField.add(hGroup);
         whiteHorses.push({
           group: hGroup,
@@ -1006,6 +1030,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     projectionFloors,
     projectorWorldPositions,
     whiteHorses,
+    getColliders: () => horseColliders,
     injectMotion,
     updateFromWeather,
     setViewMode,

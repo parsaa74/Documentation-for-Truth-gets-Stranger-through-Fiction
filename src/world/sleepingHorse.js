@@ -709,10 +709,24 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
     };
   }
 
+  // Solid oriented collider matching the resting thoroughbred's anatomical body & neck/head footprint
+  const colliders = [
+    {
+      x: worldAnchor.x,
+      y: groundY + 0.55,
+      z: worldAnchor.z,
+      sx: 2.25,
+      sy: 1.12,
+      sz: 1.16,
+      yaw,
+    },
+  ];
+
   return {
     root,
     worldPosition: worldAnchor.clone().setY(groundY),
     isLoaded: () => loaded,
+    getColliders: () => colliders,
     getOpeningCameraFrame,
     update,
   };
