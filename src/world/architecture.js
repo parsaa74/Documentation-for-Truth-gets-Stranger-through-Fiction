@@ -1015,6 +1015,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   // --- Shared architectural materials for the real neighboring venue landmarks ---
   const uDuskWindowGlow = uniform(0.35);
   const uDaylightArch = uniform(0.35);
+  const uSnowCoverArch = uniform(0.0);
   const venueWindowMat = new THREE.MeshStandardNodeMaterial({
     roughness: 0.11,
     metalness: 0.24,
@@ -1485,7 +1486,8 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       const pvV = fract(positionWorld.z.mul(0.24));
       const pvCell = step(0.14, pvU).mul(step(pvU, 0.86)).mul(step(0.18, pvV).mul(step(pvV, 0.82)));
       const hasSolar = step(0.58, bldHash).mul(isModern ? 1.0 : 0.35);
-      const roofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75));
+      const baseRoofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75));
+      const roofCol = mix(baseRoofCol, vec3(0.74, 0.79, 0.86), uSnowCoverArch.mul(0.86));
 
       const frameCol = mix(vec3(0.16, 0.18, 0.20), vec3(0.84, 0.84, 0.80), isSouthKlinker);
       const glassDay = mix(vec3(0.08, 0.11, 0.15), vec3(0.26, 0.34, 0.40), uDaylightArch);
@@ -1548,19 +1550,34 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     })
     .catch((err) => console.warn('Distant OSM context unavailable:', err));
 
-  // Weather-driven architectural patina & evening hotel/interior warmth
+  // Weather-driven architectural patina, winter roof snow & evening hotel/interior warmth
   function updateFromWeather(state) {
     const wet = state.wetness;
+    const snow = state.snowCover ?? 0;
+    const frost = state.frostAmount ?? 0;
+    const storm = state.stormStrength ?? 0;
+
     concrete.roughness = THREE.MathUtils.lerp(0.94, 0.56, wet * 0.72);
     masonryConcrete.roughness = THREE.MathUtils.lerp(0.96, 0.58, wet * 0.72);
     agedGalvanized.roughness = THREE.MathUtils.lerp(0.42, 0.22, wet * 0.75);
-    concrete.color.setHex(0xcfd2cb).lerp(new THREE.Color(0x9ea5a0), wet * 0.32);
-    masonryConcrete.color.setHex(0xd4d6ce).lerp(new THREE.Color(0xa6aba4), wet * 0.28);
+    concrete.color
+      .setHex(0xcfd2cb)
+      .lerp(new THREE.Color(0x9ea5a0), wet * 0.32)
+      .lerp(new THREE.Color(0xdce4ec), frost * 0.18 + snow * 0.16);
+    masonryConcrete.color
+      .setHex(0xd4d6ce)
+      .lerp(new THREE.Color(0xa6aba4), wet * 0.28)
+      .lerp(new THREE.Color(0xdde5ed), frost * 0.16 + snow * 0.14);
 
-    // Warm evening window glow in Atlantic Hotel / Grandstand as darkness falls
-    const duskGlow = 1 - THREE.MathUtils.smoothstep(state.solar.altitude, -3, 8);
+    // Warm evening window glow in Atlantic Hotel / Grandstand as darkness or dark storms arrive
+    const duskGlow = THREE.MathUtils.clamp(
+      (1 - THREE.MathUtils.smoothstep(state.solar.altitude, -3, 8)) + storm * 0.45,
+      0,
+      1.15
+    );
     uDuskWindowGlow.value = duskGlow;
     uDaylightArch.value = state.daylight;
+    uSnowCoverArch.value = snow;
     grandstandLampMat.emissiveIntensity = 0.08 + duskGlow * 1.35;
     roomLights.forEach((pt, idx) => {
       pt.intensity = (idx === 2 ? 2.6 : 1.9) * (0.45 + duskGlow * 0.65);

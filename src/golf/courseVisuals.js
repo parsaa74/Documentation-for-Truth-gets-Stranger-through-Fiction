@@ -159,6 +159,9 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
   const uWindDir = uniform(new THREE.Vector2(1, 0));
   const uWindSpeed = uniform(0.45);
   const uWetness = uniform(0.2);
+  const uSpringMix = uniform(0.0);
+  const uAutumnMix = uniform(0.0);
+  const uSnowCover = uniform(0.0);
 
   const texLoader = new THREE.TextureLoader();
   const sandNormalTex = texLoader.load('./assets/textures/pbr/sand-normal.png');
@@ -180,14 +183,20 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
   greenMat.colorNode = Fn(() => {
     const u = uv();
     const r = length(u.sub(vec2(0.5, 0.5))).mul(2.0);
-    // Crisp bentgrass mower stripes + velvet emerald hue (linear RGB!)
+    // Crisp bentgrass mower stripes + seasonal emerald -> amber -> frosted winter greens!
     const stripe = sin(positionWorld.x.mul(1.15).add(positionWorld.z.mul(0.65))).mul(0.5).add(0.5);
-    const bentA = vec3(0.068, 0.175, 0.045);
-    const bentB = vec3(0.095, 0.215, 0.056);
-    const fringeCol = vec3(0.055, 0.135, 0.036);
+    let bentA = vec3(0.068, 0.175, 0.045);
+    let bentB = vec3(0.095, 0.215, 0.056);
+    let fringeCol = vec3(0.055, 0.135, 0.036);
+    bentA = mix(bentA, vec3(0.072, 0.205, 0.044), uSpringMix);
+    bentB = mix(bentB, vec3(0.105, 0.255, 0.054), uSpringMix);
+    bentA = mix(bentA, vec3(0.135, 0.145, 0.042), uAutumnMix);
+    bentB = mix(bentB, vec3(0.172, 0.170, 0.048), uAutumnMix);
+    fringeCol = mix(fringeCol, vec3(0.125, 0.112, 0.038), uAutumnMix);
     const greenCore = mix(bentA, bentB, smoothstep(0.32, 0.68, stripe));
-    const col = mix(greenCore, fringeCol, smoothstep(0.76, 0.88, r));
-    return col.mul(mix(float(1.0), float(0.66), uWetness.mul(0.75)));
+    let col = mix(greenCore, fringeCol, smoothstep(0.76, 0.88, r));
+    col = col.mul(mix(float(1.0), float(0.66), uWetness.mul(0.75)));
+    return mix(col, vec3(0.72, 0.78, 0.85), uSnowCover.mul(0.76));
   })();
 
   greenMat.opacityNode = Fn(() => {
@@ -216,7 +225,8 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
     const brightSand = vec3(0.52, 0.44, 0.30).mul(rake);
     const rimShadow = vec3(0.31, 0.26, 0.17);
     const col = mix(brightSand, rimShadow, smoothstep(0.68, 0.94, r));
-    return col.mul(mix(float(1.0), float(0.62), uWetness.mul(0.8)));
+    const wetSand = col.mul(mix(float(1.0), float(0.62), uWetness.mul(0.8)));
+    return mix(wetSand, vec3(0.76, 0.81, 0.88), uSnowCover.mul(0.72));
   })();
 
   bunkerMat.opacityNode = Fn(() => {
@@ -674,6 +684,9 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
     uWindDir.value.copy(state.windVector);
     uWindSpeed.value = state.windStrength;
     uWetness.value = state.wetness;
+    uSpringMix.value = state.seasonBlend?.spring ?? 0;
+    uAutumnMix.value = state.seasonBlend?.autumn ?? 0;
+    uSnowCover.value = state.snowCover ?? 0;
     // Align every flag pennant smoothly downwind with the real Bremen meteorological wind direction!
     const windYaw = -Math.atan2(state.windVector.y, state.windVector.x);
     for (const f of holeFlags) {

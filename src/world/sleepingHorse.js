@@ -308,6 +308,12 @@ function createPartedGrassContactRing(worldAnchor, yaw, terrainSystem) {
   const uSunDir = uniform(new THREE.Vector3(0.3, 0.4, -0.8));
   const uDaylight = uniform(0.7);
   const uGoldenHour = uniform(0.15);
+  const uSpringMix = uniform(0.0);
+  const uSummerMix = uniform(0.0);
+  const uAutumnMix = uniform(0.0);
+  const uWinterMix = uniform(0.0);
+  const uSnowCover = uniform(0.0);
+  const uFrost = uniform(0.0);
 
   const grassMat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
@@ -349,22 +355,40 @@ function createPartedGrassContactRing(worldAnchor, yaw, terrainSystem) {
         float(1.0).sub(positionWorld.z.div(GROUND_DEPTH).add(0.5))
       ).clamp(0.004, 0.996);
       const terrainRaw = texture(terrainSystem.orthoTex, siteUv).rgb.mul(0.83);
-      const warmSept = terrainRaw.mul(vec3(0.84, 1.14, 0.48));
-      const baseFloor = mix(terrainRaw, warmSept, 0.70);
+      let seasonMul = vec3(0.84, 1.14, 0.48);
+      seasonMul = mix(seasonMul, vec3(0.80, 1.28, 0.44), uSpringMix);
+      seasonMul = mix(seasonMul, vec3(0.74, 1.17, 0.43), uSummerMix);
+      seasonMul = mix(seasonMul, vec3(1.16, 0.94, 0.36), uAutumnMix);
+      seasonMul = mix(seasonMul, vec3(0.76, 0.80, 0.66), uWinterMix);
+      const baseFloor = mix(terrainRaw, terrainRaw.mul(seasonMul), 0.72);
       const grassTile = texture(terrainSystem.trackGrassTex, positionWorld.xz.mul(0.11)).rgb;
-      const naturalTurf = baseFloor.mul(mix(vec3(0.76, 0.90, 0.56), grassTile.mul(1.52), 0.45));
+      let turfBlendTint = vec3(0.76, 0.90, 0.56);
+      turfBlendTint = mix(turfBlendTint, vec3(0.74, 0.98, 0.52), uSpringMix);
+      turfBlendTint = mix(turfBlendTint, vec3(1.06, 0.80, 0.42), uAutumnMix);
+      turfBlendTint = mix(turfBlendTint, vec3(0.72, 0.76, 0.66), uWinterMix);
+      const naturalTurf = baseFloor.mul(mix(turfBlendTint, grassTile.mul(1.52), 0.45));
       const rawGround = mix(baseFloor, naturalTurf, 0.94);
-      const safeR = max(rawGround.r, float(0.046));
-      const safeG = max(rawGround.g, float(0.082));
-      const safeB = min(rawGround.b, safeG.mul(0.54));
+      const safeR = max(rawGround.r, mix(float(0.046), float(0.072), uAutumnMix));
+      const safeG = max(rawGround.g, mix(float(0.082), float(0.068), uWinterMix));
+      const safeB = min(rawGround.b, safeG.mul(mix(float(0.54), float(0.76), uWinterMix)));
       groundMatched = vec3(safeR, safeG, safeB);
     } else {
       groundMatched = vec3(0.078, 0.135, 0.046);
     }
 
-    const tipLushGreen = groundMatched.mul(vec3(1.06, 1.26, 0.72));
-    const tipGoldenStraw = groundMatched.mul(vec3(1.44, 1.32, 0.66));
-    const dryTip = smoothstep(0.64, 0.96, bladeSeed).mul(0.56);
+    let tipLushGreen = groundMatched.mul(vec3(1.06, 1.26, 0.72));
+    tipLushGreen = mix(tipLushGreen, groundMatched.mul(vec3(1.02, 1.38, 0.66)), uSpringMix);
+    tipLushGreen = mix(tipLushGreen, groundMatched.mul(vec3(1.26, 1.02, 0.50)), uAutumnMix);
+    const tipGoldenStraw = mix(
+      groundMatched.mul(vec3(1.44, 1.32, 0.66)),
+      groundMatched.mul(vec3(1.52, 1.04, 0.44)),
+      uAutumnMix
+    );
+    const dryTip = clamp(
+      smoothstep(0.64, 0.96, bladeSeed).mul(0.56).mul(mix(float(1.0), float(0.28), uSpringMix)).add(uAutumnMix.mul(0.45)).add(uWinterMix.mul(0.5)),
+      0.0,
+      0.92
+    );
     const tipCol = mix(tipLushGreen, tipGoldenStraw, dryTip);
 
     // Deeper shaded roots hugging the horse's dark coat, sunlit tips arching outward
@@ -374,9 +398,19 @@ function createPartedGrassContactRing(worldAnchor, yaw, terrainSystem) {
     col = col.mul(mix(0.82, 1.16, bladeSeed)).mul(mix(0.90, 1.10, variation)).mul(across);
     col = col.mul(mix(float(1.0), float(0.58), uWetness.mul(0.8)));
 
+    const snowBladeMask = clamp(
+      uSnowCover.mul(float(0.60).add(float(1.0).sub(h).mul(0.42))).add(uFrost.mul(h).mul(0.30)),
+      0.0,
+      0.92
+    );
+    const snowBladeCol = mix(vec3(0.66, 0.72, 0.80), vec3(0.82, 0.86, 0.92), h.mul(0.6).add(variation.mul(0.3)));
+    col = mix(col, snowBladeCol, snowBladeMask);
+
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.4);
-    const sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    let sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    sssTint = mix(sssTint, vec3(0.46, 0.26, 0.06), uAutumnMix.mul(0.75));
+    sssTint = mix(sssTint, vec3(0.24, 0.30, 0.38), uSnowCover.mul(0.75));
     const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.026).add(backSun.mul(0.18)));
     return col.add(sssTint.mul(sss));
   })();
@@ -530,6 +564,12 @@ function createPartedGrassContactRing(worldAnchor, yaw, terrainSystem) {
           1
         );
       }
+      uSpringMix.value = weatherState.seasonBlend?.spring ?? 0;
+      uSummerMix.value = weatherState.seasonBlend?.summer ?? 0;
+      uAutumnMix.value = weatherState.seasonBlend?.autumn ?? 0;
+      uWinterMix.value = weatherState.seasonBlend?.winter ?? 0;
+      uSnowCover.value = weatherState.snowCover ?? 0;
+      uFrost.value = weatherState.frostAmount ?? 0;
     },
   };
 }
@@ -637,16 +677,106 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
       console.error('Failed to load sleeping-horse.glb:', err);
     });
 
+  // Subtle cold-air breath vapor rising rhythmically from the sleeping thoroughbred's muzzle in Winter / frost!
+  const breathCanvas = document.createElement('canvas');
+  breathCanvas.width = breathCanvas.height = 64;
+  const bCtx = breathCanvas.getContext('2d');
+  const bGrad = bCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  bGrad.addColorStop(0.0, 'rgba(235, 244, 252, 0.42)');
+  bGrad.addColorStop(0.55, 'rgba(220, 234, 246, 0.16)');
+  bGrad.addColorStop(1.0, 'rgba(220, 234, 246, 0.0)');
+  bCtx.fillStyle = bGrad;
+  bCtx.fillRect(0, 0, 64, 64);
+  const breathTex = new THREE.CanvasTexture(breathCanvas);
+
+  const BREATH_COUNT = 10;
+  const breathMat = new THREE.MeshBasicMaterial({
+    map: breathTex,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const breathGeo = new THREE.PlaneGeometry(0.42, 0.42);
+  const breathInst = new THREE.InstancedMesh(breathGeo, breathMat, BREATH_COUNT);
+  breathInst.name = 'SleepingHorse_ColdBreathVapor';
+  breathInst.frustumCulled = false;
+  breathInst.visible = false;
+  scene.add(breathInst);
+
+  const breathCos = Math.cos(yaw);
+  const breathSin = Math.sin(yaw);
+  const muzzleWorld = new THREE.Vector3(
+    worldAnchor.x + 1.04 * breathCos + -0.34 * breathSin,
+    groundY + 0.25,
+    worldAnchor.z - 1.04 * breathSin + -0.34 * breathCos
+  );
+  const breathDummy = new THREE.Object3D();
+  const breathPuffs = [];
+  let prevBreathSec = 0;
+  let breathSpawnAcc = 0;
+
   // Organic deep-sleep animation state (slow peaceful breath, rare calm ear twitch, wind-draped tail)
   let nextEarTime = 6.5;
   let earStart = -10;
 
-  function update(nowSec, weatherState = null) {
+  function update(nowSec, weatherState = null, cameraPos = null) {
     partedGrassRing.updateWeather(weatherState);
-    if (!loaded || morphMeshes.length === 0) return;
+    const dt = prevBreathSec > 0 ? Math.min(0.1, Math.max(0.001, nowSec - prevBreathSec)) : 0.016;
+    prevBreathSec = nowSec;
 
     // Slow calm equine lateral-recumbency sleep breath (~7.4 s cycle: gentle inhale, soft pause, long exhale)
     const cycleT = (nowSec / 7.4) % 1.0;
+
+    // Emit gentle warm breath vapor wisps during the exhale phase when Bremen air is frosty (< 5°C)
+    const coldBreath = weatherState?.coldBreath ?? 0;
+    if (coldBreath > 0.14 && cycleT >= 0.48 && cycleT <= 0.86) {
+      breathSpawnAcc += dt;
+      if (breathSpawnAcc >= 0.34) {
+        breathSpawnAcc = 0;
+        const wVec = weatherState?.windVector;
+        const wStr = weatherState?.windStrength ?? 0.35;
+        breathPuffs.push({
+          x: muzzleWorld.x + (Math.random() - 0.5) * 0.06,
+          y: muzzleWorld.y,
+          z: muzzleWorld.z + (Math.random() - 0.5) * 0.06,
+          vx: (wVec ? wVec.x * wStr * 0.35 : 0.12) + (Math.random() - 0.5) * 0.08,
+          vy: 0.18 + Math.random() * 0.09,
+          vz: (wVec ? wVec.y * wStr * 0.35 : 0.06) + (Math.random() - 0.5) * 0.08,
+          age: 0,
+          maxAge: 2.1 + Math.random() * 0.6,
+        });
+        if (breathPuffs.length > BREATH_COUNT) breathPuffs.shift();
+      }
+    }
+    let aliveBreath = 0;
+    for (let i = breathPuffs.length - 1; i >= 0; i--) {
+      const p = breathPuffs[i];
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        breathPuffs.splice(i, 1);
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vy *= Math.exp(-dt * 0.65);
+      const u = p.age / p.maxAge;
+      const sc = (0.35 + u * 1.45) * Math.sin(u * Math.PI);
+      breathDummy.position.set(p.x, p.y, p.z);
+      if (cameraPos) breathDummy.lookAt(cameraPos);
+      else breathDummy.rotation.set(0, yaw, 0);
+      breathDummy.scale.setScalar(Math.max(0.01, sc));
+      breathDummy.updateMatrix();
+      breathInst.setMatrixAt(aliveBreath++, breathDummy.matrix);
+    }
+    breathInst.count = aliveBreath;
+    breathMat.opacity = THREE.MathUtils.clamp(coldBreath * 0.58, 0, 0.58);
+    breathInst.visible = aliveBreath > 0 && coldBreath > 0.12;
+    if (aliveBreath > 0) breathInst.instanceMatrix.needsUpdate = true;
+
+    if (!loaded || morphMeshes.length === 0) return;
+
     let breath = 0;
     if (cycleT < 0.36) {
       const u = cycleT / 0.36;

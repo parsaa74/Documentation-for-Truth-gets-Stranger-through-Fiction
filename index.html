@@ -124,8 +124,20 @@
           <div class="opt-row">
             <label>Time source</label>
             <div class="mode-pills" role="group" aria-label="Time source">
-              <button class="active" id="modeExhibition" type="button">September</button>
+              <button class="active" id="modeExhibition" type="button">Exhibition</button>
               <button id="modeLive" type="button">Live Bremen</button>
+            </div>
+          </div>
+          <div class="opt-season-wrap">
+            <div class="opt-row">
+              <label id="seasonLabel">Season</label>
+              <button class="opt-toggle active" id="seasonAuto" type="button" data-season="auto" aria-pressed="true">Auto</button>
+            </div>
+            <div class="season-pills" role="group" aria-label="Season">
+              <button id="seasonSpring" type="button" data-season="spring" aria-pressed="false">Spring</button>
+              <button id="seasonSummer" type="button" data-season="summer" aria-pressed="false">Summer</button>
+              <button id="seasonAutumn" type="button" data-season="autumn" aria-pressed="false">Autumn</button>
+              <button id="seasonWinter" type="button" data-season="winter" aria-pressed="false">Winter</button>
             </div>
           </div>
           <div class="opt-row">
@@ -147,13 +159,23 @@
             <label for="weatherPreset">Weather</label>
             <select id="weatherPreset">
               <option value="auto">Automatic</option>
-              <option value="clear" selected>Clear golden wind</option>
+              <option value="clear" selected>Clear sky</option>
+              <option value="partly_cloudy">Bremen breeze</option>
+              <option value="golden_haze">Warm golden haze</option>
               <option value="bremen_overcast">Bremen overcast</option>
+              <option value="drizzle">Coastal drizzle</option>
               <option value="rain_shower">North Sea rain</option>
-              <option value="mist">Vahr dawn mist</option>
+              <option value="thunderstorm">Weser thunderstorm</option>
+              <option value="mist">Vahr marsh mist</option>
+              <option value="snow_flurry">Light snowfall</option>
+              <option value="blizzard">Winter snowstorm</option>
             </select>
           </div>
-          <p class="opt-weather-note" id="weatherSummary">Clear golden wind · 19°C · 18 km/h W</p>
+          <div class="opt-row">
+            <label for="dynamicWeatherToggle">Dynamic weather</label>
+            <button class="opt-toggle" id="dynamicWeatherToggle" type="button" aria-pressed="false">Off</button>
+          </div>
+          <p class="opt-weather-note" id="weatherSummary">Exhibition (Sep) · Clear · 20°C · 14 km/h W</p>
         </section>
 
         <section class="opt-group">
@@ -184,6 +206,7 @@
             <div><dt>Flashlight</dt><dd>F</dd></div>
             <div><dt>Gesture</dt><dd>H</dd></div>
             <div><dt>Day / Night</dt><dd>N</dd></div>
+            <div><dt>Season / Weather</dt><dd>T / R</dd></div>
             <div><dt>Map zoom / Golf</dt><dd>M / G</dd></div>
             <div><dt>Bicycle</dt><dd>B</dd></div>
             <div><dt>Bike bell</dt><dd>K</dd></div>

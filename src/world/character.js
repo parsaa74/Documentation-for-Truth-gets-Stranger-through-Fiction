@@ -883,16 +883,17 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     return out.set((hNegX - hPosX) / 0.60, 1.0, (hNegZ - hPosZ) / 0.60).normalize();
   }
 
-  /** Spawn subtle surface-aware footstep dust/dew wisps at the exact boot world position. */
+  /** Spawn subtle surface-aware footstep dust/dew/snow wisps at the exact boot world position. */
   function spawnStepPuff(pos, surfaceType, speedRatio, wetness) {
     if (surfaceType === 'concrete_interior' || surfaceType === 'metal_stair') return;
     if (surfaceType === 'asphalt' && wetness < 0.45) return;
-    const isWet = wetness > 0.42 || surfaceType === 'wet_turf';
-    const isSand = surfaceType === 'sand' || surfaceType === 'gravel';
-    if (!isSand && !isWet && speedRatio < 0.52) return;
-    const colHex = isWet ? 0xd0dfe6 : isSand ? 0xbeb39c : 0x8ea07a;
+    const isSnow = surfaceType === 'snow';
+    const isWet = !isSnow && (wetness > 0.42 || surfaceType === 'wet_turf');
+    const isSand = !isSnow && (surfaceType === 'sand' || surfaceType === 'gravel');
+    if (!isSnow && !isSand && !isWet && speedRatio < 0.52) return;
+    const colHex = isSnow ? 0xedf4fc : isWet ? 0xd0dfe6 : isSand ? 0xbeb39c : 0x8ea07a;
     stepParticleMat.color.setHex(colHex);
-    const count = isSand ? 3 : 2;
+    const count = isSnow || isSand ? 3 : 2;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.18 + Math.random() * 0.36) * (0.55 + speedRatio * 0.65);
@@ -905,7 +906,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         vz: Math.sin(ang) * spd,
         life: 0.36 + Math.random() * 0.22,
         maxLife: 0.58,
-        scale: isSand ? 1.15 : 0.9,
+        scale: isSnow ? 1.25 : isSand ? 1.15 : 0.9,
       });
       if (stepParticles.length > STEP_PARTICLE_MAX) stepParticles.shift();
     }
@@ -1168,7 +1169,10 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
     const daylight = weatherState?.daylight ?? 0.5;
     const darkness = 1.0 - THREE.MathUtils.smoothstep(daylight, 0.04, 0.58);
-    const mistBoost = (weatherState?.mistStrength ?? 0) * 0.6 + (weatherState?.rainStrength ?? 0) * 0.45;
+    const mistBoost =
+      (weatherState?.mistStrength ?? 0) * 0.6 +
+      (weatherState?.rainStrength ?? 0) * 0.45 +
+      (weatherState?.snowStrength ?? 0) * 0.62;
 
     // Determine exact world-space origin (right hand in 3rd-person, ergonomic right-hand hold in 1st-person)
     const camFwd = new THREE.Vector3();

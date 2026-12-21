@@ -62,10 +62,17 @@ const dom = {
   presetNight: document.querySelector('#presetNight'),
   modeExhibition: document.querySelector('#modeExhibition'),
   modeLive: document.querySelector('#modeLive'),
+  seasonLabel: document.querySelector('#seasonLabel'),
+  seasonAuto: document.querySelector('#seasonAuto'),
+  seasonSpring: document.querySelector('#seasonSpring'),
+  seasonSummer: document.querySelector('#seasonSummer'),
+  seasonAutumn: document.querySelector('#seasonAutumn'),
+  seasonWinter: document.querySelector('#seasonWinter'),
   timeScrubberWrap: document.querySelector('#timeScrubberWrap'),
   eveningTime: document.querySelector('#eveningTime'),
   eveningTimeLabel: document.querySelector('#eveningTimeLabel'),
   weatherPreset: document.querySelector('#weatherPreset'),
+  dynamicWeatherToggle: document.querySelector('#dynamicWeatherToggle'),
   weatherSummary: document.querySelector('#weatherSummary'),
   qualityTier: document.querySelector('#qualityTier'),
   gridToggle: document.querySelector('#gridToggle'),
@@ -285,8 +292,11 @@ async function bootstrap() {
     return combinedDynamicObstacles;
   });
 
-  // 10. Procedural Weather-Coupled Spatial WebAudio (HRTF beds, footsteps, bike, tower projectors)
+  // 10. Procedural Weather-Coupled Spatial WebAudio (HRTF beds, footsteps, thunder, bike, tower projectors)
   const soundscape = createSoundscape();
+  atmosphere.onLightning(({ intensity, distM, delaySec }) => {
+    soundscape.triggerThunder(intensity, distM, delaySec);
+  });
 
   // 11. Live Lower-Right Georeferenced Minimap
   const minimap = createMinimap(dom.minimapCanvas, dom.minimapLocation, terrain.natureData);
@@ -893,10 +903,55 @@ async function bootstrap() {
   }
 
   // -------------------------------------------------------------------------
-  // Dual-Mode Weather & Bremen Solar Ephemeris
+  // Dual-Mode Weather, Seasons & Bremen Solar Ephemeris
   // -------------------------------------------------------------------------
   const weatherCtrl = new WeatherController();
   let weatherState = weatherCtrl.getState();
+
+  function getLocalizedSeasonName(seasonId) {
+    if (seasonId === 'auto') return t('options.season.exhibition');
+    return t(`options.season.${seasonId}`);
+  }
+
+  function getLocalizedWeatherName(descKey, fallback) {
+    const key = `options.weather.${descKey}`;
+    const localized = t(key);
+    return localized === key ? fallback : localized;
+  }
+
+  function syncSeasonAndWeatherUi(state) {
+    const seasonButtons = [
+      [dom.seasonAuto, 'auto'],
+      [dom.seasonSpring, 'spring'],
+      [dom.seasonSummer, 'summer'],
+      [dom.seasonAutumn, 'autumn'],
+      [dom.seasonWinter, 'winter'],
+    ];
+    for (const [btn, id] of seasonButtons) {
+      if (!btn) continue;
+      const active = state.season === id;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    if (dom.eveningTime && state.mode === 'exhibition') {
+      dom.eveningTime.value = String(state.exhibitionMinute);
+    }
+    if (dom.eveningTimeLabel) dom.eveningTimeLabel.textContent = state.timeLabel;
+    if (dom.weatherPreset && dom.weatherPreset.value !== state.weatherPreset) {
+      dom.weatherPreset.value = state.weatherPreset;
+    }
+    if (dom.dynamicWeatherToggle) {
+      const dyn = Boolean(state.dynamicWeather);
+      dom.dynamicWeatherToggle.classList.toggle('active', dyn);
+      dom.dynamicWeatherToggle.textContent = dyn ? t('common.on') : t('common.off');
+      dom.dynamicWeatherToggle.setAttribute('aria-pressed', String(dyn));
+    }
+    if (dom.weatherSummary) {
+      const seasonText = getLocalizedSeasonName(state.effectiveSeason);
+      const weatherText = getLocalizedWeatherName(state.descriptionKey, state.description);
+      dom.weatherSummary.textContent = `${seasonText} · ${weatherText} · ${Math.round(state.weather.temperature_2m)}°C · ${Math.round(state.weather.wind_speed_10m)} km/h ${state.cardinalWind}`;
+    }
+  }
 
   function applyWeather(state) {
     weatherState = state;
@@ -907,27 +962,34 @@ async function bootstrap() {
     realSiteElements.updateFromWeather(state);
     architecture.updateFromWeather(state);
     projection.updateFromWeather(state);
-
-    if (dom.eveningTimeLabel) dom.eveningTimeLabel.textContent = state.timeLabel;
-    if (dom.weatherSummary) {
-      dom.weatherSummary.textContent = `${state.description} · ${state.weather.temperature_2m.toFixed(0)}°C · ${state.weather.wind_speed_10m.toFixed(0)} km/h ${state.cardinalWind}`;
-    }
+    syncSeasonAndWeatherUi(state);
   }
   weatherCtrl.onChange(applyWeather);
 
-  const initialMinute = params.has('minute') ? Number(params.get('minute')) : 975; // 16:15 golden wind!
+  const initialSeason = params.get('season') || 'auto';
+  const initialMinute = params.has('minute') ? Number(params.get('minute')) : null;
   const initialWeather = params.get('weather') || 'clear';
   const initialMode = params.get('mode') || 'exhibition';
-  if (dom.eveningTime) dom.eveningTime.value = String(initialMinute);
+  const initialDynamic = params.get('dynamicWeather') === '1' || params.get('dynamicWeather') === 'true';
+
+  weatherCtrl.setSeason(initialSeason, { preserveSolarPhase: false });
+  const resolvedMinute = initialMinute !== null && Number.isFinite(initialMinute)
+    ? initialMinute
+    : weatherCtrl.getPresetMinute('day');
+  if (dom.eveningTime) dom.eveningTime.value = String(resolvedMinute);
   if (dom.weatherPreset) dom.weatherPreset.value = initialWeather;
-  weatherCtrl.setExhibitionMinute(initialMinute);
+  weatherCtrl.setExhibitionMinute(resolvedMinute);
   weatherCtrl.setWeatherPreset(initialWeather);
+  if (initialDynamic) weatherCtrl.setDynamicWeather(true);
   weatherCtrl.setMode(initialMode === 'live' ? 'live' : 'exhibition');
   if (initialMode === 'live') {
     dom.modeLive?.classList.add('active');
     dom.modeExhibition?.classList.remove('active');
     dom.timeScrubberWrap?.classList.add('disabled');
   }
+  weatherCtrl.loadExhibitionOutlook().then(() => {
+    if (weatherCtrl.overridePreset === 'auto' && !weatherCtrl.dynamicWeather) weatherCtrl.emit();
+  }).catch(() => {});
 
   // -------------------------------------------------------------------------
   // Opening Spawn & Camera Choreography
@@ -1308,9 +1370,17 @@ async function bootstrap() {
   }
 
   dom.flashlightToggle?.addEventListener('click', () => toggleFlashlightAction());
-  dom.presetDay?.addEventListener('click', () => jumpToMinute(975));   // 16:15 Golden afternoon
-  dom.presetDusk?.addEventListener('click', () => jumpToMinute(1180)); // 19:40 Blue hour dusk
-  dom.presetNight?.addEventListener('click', () => jumpToMinute(1365)); // 22:45 Bremen night!
+  dom.presetDay?.addEventListener('click', () => jumpToMinute(weatherCtrl.getPresetMinute('day')));
+  dom.presetDusk?.addEventListener('click', () => jumpToMinute(weatherCtrl.getPresetMinute('dusk')));
+  dom.presetNight?.addEventListener('click', () => jumpToMinute(weatherCtrl.getPresetMinute('night')));
+
+  [dom.seasonAuto, dom.seasonSpring, dom.seasonSummer, dom.seasonAutumn, dom.seasonWinter].forEach((btn) => {
+    btn?.addEventListener('click', () => {
+      const targetSeason = btn.dataset.season || 'auto';
+      weatherCtrl.setSeason(targetSeason);
+      maybeShowNightHint();
+    });
+  });
 
   dom.modeExhibition?.addEventListener('click', () => {
     dom.modeExhibition.classList.add('active');
@@ -1329,6 +1399,10 @@ async function bootstrap() {
   });
   dom.weatherPreset?.addEventListener('change', () => {
     weatherCtrl.setWeatherPreset(dom.weatherPreset.value);
+  });
+  dom.dynamicWeatherToggle?.addEventListener('click', () => {
+    const next = weatherCtrl.setDynamicWeather(!weatherCtrl.dynamicWeather);
+    showToast(t(next ? 'toast.dynamicWeatherOn' : 'toast.dynamicWeatherOff'), 'info');
   });
   dom.qualityTier?.addEventListener('change', () => {
     applyQualityTier(dom.qualityTier.value);
@@ -1423,6 +1497,12 @@ async function bootstrap() {
     setText(dom.modeExhibition?.closest('.opt-row')?.querySelector('label'), t('options.timeSource'));
     setText(dom.modeExhibition, t('options.timeSource.exhibition'));
     setText(dom.modeLive, t('options.timeSource.live'));
+    setText(dom.seasonLabel, t('options.season'));
+    setText(dom.seasonAuto, t('options.season.auto'));
+    setText(dom.seasonSpring, t('options.season.spring'));
+    setText(dom.seasonSummer, t('options.season.summer'));
+    setText(dom.seasonAutumn, t('options.season.autumn'));
+    setText(dom.seasonWinter, t('options.season.winter'));
     setText(dom.presetDay?.closest('.opt-row')?.querySelector('label'), t('options.lightingPreset'));
     setText(dom.presetDay, t('options.lighting.day'));
     setText(dom.presetDusk, t('options.lighting.dusk'));
@@ -1432,9 +1512,17 @@ async function bootstrap() {
     setText('label[for="weatherPreset"]', t('options.weather'));
     setText('#weatherPreset option[value="auto"]', t('options.weather.auto'));
     setText('#weatherPreset option[value="clear"]', t('options.weather.clear'));
+    setText('#weatherPreset option[value="partly_cloudy"]', t('options.weather.partly_cloudy'));
+    setText('#weatherPreset option[value="golden_haze"]', t('options.weather.golden_haze'));
     setText('#weatherPreset option[value="bremen_overcast"]', t('options.weather.bremen_overcast'));
+    setText('#weatherPreset option[value="drizzle"]', t('options.weather.drizzle'));
     setText('#weatherPreset option[value="rain_shower"]', t('options.weather.rain_shower'));
+    setText('#weatherPreset option[value="thunderstorm"]', t('options.weather.thunderstorm'));
     setText('#weatherPreset option[value="mist"]', t('options.weather.mist'));
+    setText('#weatherPreset option[value="snow_flurry"]', t('options.weather.snow_flurry'));
+    setText('#weatherPreset option[value="blizzard"]', t('options.weather.blizzard'));
+    setText('label[for="dynamicWeatherToggle"]', t('options.dynamicWeather'));
+    syncSeasonAndWeatherUi(weatherState);
 
     setText('label[for="qualityTier"]', t('options.quality'));
     setText('#qualityTier option[value="balanced"]', t('options.quality.balanced'));
@@ -1452,6 +1540,7 @@ async function bootstrap() {
       'controls.flashlight',
       'controls.gesture',
       'controls.dayNight',
+      'controls.seasonWeather',
       'controls.mapGolf',
       'controls.bicycle',
       'controls.bikeBell',
@@ -1890,7 +1979,30 @@ async function bootstrap() {
     }
     if (e.code === 'KeyN' && !e.repeat) {
       const isNight = (weatherState?.daylight ?? 0.5) < 0.16;
-      jumpToMinute(isNight ? 975 : 1365);
+      jumpToMinute(weatherCtrl.getPresetMinute(isNight ? 'day' : 'night'));
+      return;
+    }
+    if (e.code === 'KeyT' && !e.repeat) {
+      const nextSeason = weatherCtrl.cycleSeason();
+      showToast(
+        t('toast.seasonChanged', {
+          season: getLocalizedSeasonName(nextSeason),
+          time: weatherState.timeLabel,
+        }),
+        'info'
+      );
+      maybeShowNightHint();
+      return;
+    }
+    if (e.code === 'KeyR' && !e.repeat) {
+      weatherCtrl.cycleWeatherPreset();
+      showToast(
+        t('toast.weatherChanged', {
+          weather: getLocalizedWeatherName(weatherState.descriptionKey, weatherState.description),
+          temp: Math.round(weatherState.weather.temperature_2m),
+        }),
+        'info'
+      );
       return;
     }
     if (e.code === 'KeyJ' && !e.repeat) {
@@ -2059,10 +2171,15 @@ async function bootstrap() {
       weatherCtrl.setExhibitionMinute(m);
     },
     setMode: (mode) => weatherCtrl.setMode(mode),
+    setSeason: (season, opts) => weatherCtrl.setSeason(season, opts),
+    cycleSeason: () => weatherCtrl.cycleSeason(),
     setWeatherPreset: (p) => {
       if (dom.weatherPreset) dom.weatherPreset.value = p;
       weatherCtrl.setWeatherPreset(p);
     },
+    cycleWeather: () => weatherCtrl.cycleWeatherPreset(),
+    setDynamicWeather: (enabled) => weatherCtrl.setDynamicWeather(enabled),
+    triggerLightning: (opts) => atmosphere.triggerLightning(opts),
     interact: () => triggerPrimaryInteract(),
     capturePhoto: () => triggerFieldPhoto(),
     setJournalOpen,
@@ -2158,6 +2275,17 @@ async function bootstrap() {
           volumes: soundscape.getVolumes(),
         },
         lang: getLang(),
+        season: weatherState.season,
+        effectiveSeason: weatherState.effectiveSeason,
+        weatherPreset: weatherState.weatherPreset,
+        dynamicWeather: weatherState.dynamicWeather,
+        weatherDescription: weatherState.description,
+        temperatureC: Math.round(weatherState.weather.temperature_2m * 10) / 10,
+        snowCover: Math.round((weatherState.snowCover ?? 0) * 100) / 100,
+        rainStrength: Math.round((weatherState.rainStrength ?? 0) * 100) / 100,
+        snowStrength: Math.round((weatherState.snowStrength ?? 0) * 100) / 100,
+        stormStrength: Math.round((weatherState.stormStrength ?? 0) * 100) / 100,
+        iceStrength: Math.round((weatherState.iceStrength ?? 0) * 100) / 100,
         cameraMode: character.getCameraMode(),
         flashlightOn: character.isFlashlightOn(),
         activeGesture: character.getActiveGesture(),
@@ -2373,8 +2501,9 @@ async function bootstrap() {
       dom.projectorDeckBtn.classList.toggle('active', showDeckBtn);
     }
 
+    weatherCtrl.tick(delta);
     architecture.updateDoors(delta);
-    sleepingHorse.update(nowSec, weatherState);
+    sleepingHorse.update(nowSec, weatherState, camera.position);
     bremen2026.update(delta, weatherState, camera.position);
     npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState, camera.position);
     bicycle.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, physicsStep, weatherState);

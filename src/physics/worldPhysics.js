@@ -40,6 +40,7 @@ const SURFACE_TRACTION = {
   wood: 0.92,
   metal_stair: 0.92,
   turf: 0.86,
+  snow: 0.78,
   sand: 0.74,
   gravel: 0.74,
   wet_turf: 0.68,
@@ -959,7 +960,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     }
   }
 
-  function detectSurface(worldPos, wetness) {
+  function detectSurface(worldPos, wetness, snowCover = 0) {
     worldToTowerLocal(worldPos, localTmp);
     const footY = worldPos.y - FOOT_OFFSET;
     if (
@@ -992,7 +993,11 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     const terrainKind = terrainSystem.sampleSurfaceKind
       ? terrainSystem.sampleSurfaceKind(worldPos.x, worldPos.z)
       : 'turf';
-    if (terrainKind === 'wood' || terrainKind === 'asphalt' || terrainKind === 'sand' || terrainKind === 'gravel') {
+    if (terrainKind === 'wood' || terrainKind === 'asphalt') {
+      return terrainKind;
+    }
+    if (snowCover > 0.36) return 'snow';
+    if (terrainKind === 'sand' || terrainKind === 'gravel') {
       return terrainKind;
     }
     if (wetness > 0.55) return 'wet_turf';
@@ -1028,7 +1033,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
 
     const isBike = state.locomotionMode === 'bike';
     const wetness = weatherState?.wetness ?? 0;
-    state.surfaceType = detectSurface(state.worldPos, wetness);
+    const snowCover = weatherState?.snowCover ?? 0;
+    state.surfaceType = detectSurface(state.worldPos, wetness, snowCover);
     state.traction = SURFACE_TRACTION[state.surfaceType] ?? 0.86;
 
     let justJumped = state.pendingJustJumped;
@@ -1517,7 +1523,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       }
     }
 
-    state.surfaceType = detectSurface(state.worldPos, wetness);
+    state.surfaceType = detectSurface(state.worldPos, wetness, snowCover);
     state.traction = SURFACE_TRACTION[state.surfaceType] ?? 0.86;
 
     // Airborne time, fall-speed tracking & real touchdown landing impact + recovery

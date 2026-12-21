@@ -612,6 +612,48 @@ body.state-paused .title-menu {
   color: var(--lamp);
 }
 
+.opt-season-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.season-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--hairline);
+}
+
+.season-pills button {
+  border: 0;
+  border-right: 1px solid var(--hairline);
+  background: transparent;
+  padding: 6px 4px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.season-pills button:last-child {
+  border-right: 0;
+}
+
+.season-pills button:hover {
+  color: var(--ink);
+  background: rgba(242, 239, 231, 0.06);
+}
+
+.season-pills button.active {
+  background: var(--lamp-soft);
+  color: var(--lamp);
+  font-weight: 500;
+}
+
 .controls-list {
   margin: 0;
   display: grid;

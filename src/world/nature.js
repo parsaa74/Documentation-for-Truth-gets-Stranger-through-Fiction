@@ -145,13 +145,23 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     sampleHardMaskCpu,
   } = terrainSystem;
 
-  // Shared live weather, player & golf-ball interaction uniforms
+  // Shared live weather, season, player & golf-ball interaction uniforms
   const uWindDir = uniform(new THREE.Vector2(1, 0));
   const uWindStrength = uniform(0.6);
   const uWetness = uniform(0.25);
   const uSunDir = uniform(new THREE.Vector3(0.3, 0.4, -0.8));
   const uDaylight = uniform(0.2);
   const uGoldenHour = uniform(0.0);
+  const uSpringMix = uniform(0.0);
+  const uSummerMix = uniform(0.0);
+  const uAutumnMix = uniform(0.0);
+  const uWinterMix = uniform(0.0);
+  const uSnowCover = uniform(0.0);
+  const uFrost = uniform(0.0);
+  const uFoliageSpring = uniform(0.0);
+  const uFoliageAutumn = uniform(0.24);
+  const uFoliageBare = uniform(0.0);
+  const uBlossomStrength = uniform(0.0);
   const uPlayerPos = uniform(new THREE.Vector3(9999, 0, 9999));
   const uBallPos = uniform(new THREE.Vector3(9999, 99, 9999));
   const uBallVelXZ = uniform(new THREE.Vector2(0, 0));
@@ -395,7 +405,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
 
     const totalX = swayAlong.mul(uWindDir.x).sub(swayCross.mul(uWindDir.y)).add(ballBendX).add(wake.x.mul(wakeBend).mul(0.30)).add(playerDir.x.mul(playerPush)).add(horsePartX);
     const totalZ = swayAlong.mul(uWindDir.y).add(swayCross.mul(uWindDir.x)).add(ballBendZ).add(wake.y.mul(wakeBend).mul(0.30)).add(playerDir.y.mul(playerPush)).add(horsePartZ);
-    const totalFlatten = clamp(ballPush.mul(0.86).add(wakeBend.mul(0.65)).add(playerPush.mul(1.35)).add(horseRimPart.mul(0.45)), 0.0, 0.86);
+    const totalFlatten = clamp(ballPush.mul(0.86).add(wakeBend.mul(0.65)).add(playerPush.mul(1.35)).add(horseRimPart.mul(0.45)).add(uSnowCover.mul(0.30)), 0.0, 0.88);
     const finalDrop = max(totalFlatten.mul(0.72), horseCoreFlat.mul(0.96));
 
     pos.x.addAssign(totalX);
@@ -414,30 +424,50 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     const patchCell = floor(positionWorld.xz.mul(0.55));
     const variation = fract(sin(dot(patchCell, vec2(12.9898, 78.233))).mul(43758.5453));
 
-    // Sample exact underlying Bremen 2025 DOP10 + micro-turf albedo matching terrain.js 1:1!
+    // Sample exact underlying Bremen 2025 DOP10 + micro-turf albedo matching terrain.js 1:1 across all seasons!
     const siteUv = vec2(
       positionWorld.x.div(GROUND_WIDTH).add(0.5),
       float(1.0).sub(positionWorld.z.div(GROUND_DEPTH).add(0.5))
     ).clamp(0.004, 0.996);
     const terrainRaw = texture(orthoTex, siteUv).rgb.mul(0.83);
-    const warmSept = terrainRaw.mul(vec3(0.84, 1.14, 0.48));
-    const baseFloor = mix(terrainRaw, warmSept, 0.70);
+    let seasonMul = vec3(0.84, 1.14, 0.48); // Exhibition Sep
+    seasonMul = mix(seasonMul, vec3(0.80, 1.28, 0.44), uSpringMix);
+    seasonMul = mix(seasonMul, vec3(0.74, 1.17, 0.43), uSummerMix);
+    seasonMul = mix(seasonMul, vec3(1.16, 0.94, 0.36), uAutumnMix);
+    seasonMul = mix(seasonMul, vec3(0.76, 0.80, 0.66), uWinterMix);
+    const seasonalFloor = terrainRaw.mul(seasonMul);
+    const baseFloor = mix(terrainRaw, seasonalFloor, 0.72);
     const grassTile = texture(trackGrassTex, positionWorld.xz.mul(0.11)).rgb;
     const dist = length(positionWorld.sub(cameraPosition));
     const closeFactor = smoothstep(90.0, 8.0, dist);
-    const naturalTurf = baseFloor.mul(mix(vec3(0.76, 0.90, 0.56), grassTile.mul(1.52), 0.45));
+    let turfBlendTint = vec3(0.76, 0.90, 0.56);
+    turfBlendTint = mix(turfBlendTint, vec3(0.74, 0.98, 0.52), uSpringMix);
+    turfBlendTint = mix(turfBlendTint, vec3(1.06, 0.80, 0.42), uAutumnMix);
+    turfBlendTint = mix(turfBlendTint, vec3(0.72, 0.76, 0.66), uWinterMix);
+    const naturalTurf = baseFloor.mul(mix(turfBlendTint, grassTile.mul(1.52), 0.45));
     const rawGround = mix(baseFloor, naturalTurf, closeFactor.mul(0.78).add(0.18));
-    // Guard against cool blue-grey building shadows baked into the March DOP10 (grass stays rich green, never indigo!)
-    const safeR = max(rawGround.r, float(0.046));
-    const safeG = max(rawGround.g, float(0.082));
-    const safeB = min(rawGround.b, safeG.mul(0.54));
+    // Guard against cool blue-grey building shadows baked into the March DOP10 (grass stays natural, never indigo!)
+    const safeR = max(rawGround.r, mix(float(0.046), float(0.072), uAutumnMix));
+    const safeG = max(rawGround.g, mix(float(0.082), float(0.068), uWinterMix));
+    const safeB = min(rawGround.b, safeG.mul(mix(float(0.54), float(0.76), uWinterMix)));
     const groundMatched = vec3(safeR, safeG, safeB);
 
-    // Botanical per-blade tip variation: rich living fescue green + ~20% olive/golden meadow tips
+    // Botanical per-blade tip variation adapted to Spring / Summer / Autumn / Winter
     const rewildMix = smoothstep(25.0, 185.0, positionWorld.x).mul(smoothstep(140.0, 40.0, positionWorld.z));
-    const tipLushGreen = groundMatched.mul(vec3(1.04, 1.24, 0.72));
-    const tipGoldenStraw = groundMatched.mul(vec3(1.42, 1.30, 0.68));
-    const dryTipFactor = clamp(smoothstep(0.68, 0.97, bladeSeed).mul(0.52).add(rewildMix.mul(0.55)), 0.0, 0.88);
+    let tipLushGreen = groundMatched.mul(vec3(1.04, 1.24, 0.72));
+    tipLushGreen = mix(tipLushGreen, groundMatched.mul(vec3(1.02, 1.38, 0.66)), uSpringMix);
+    tipLushGreen = mix(tipLushGreen, groundMatched.mul(vec3(1.26, 1.02, 0.50)), uAutumnMix);
+    const tipGoldenStraw = mix(
+      groundMatched.mul(vec3(1.42, 1.30, 0.68)),
+      groundMatched.mul(vec3(1.52, 1.04, 0.44)),
+      uAutumnMix
+    );
+    const baseDry = smoothstep(0.68, 0.97, bladeSeed).mul(0.52).add(rewildMix.mul(0.55));
+    const dryTipFactor = clamp(
+      baseDry.mul(mix(float(1.0), float(0.28), uSpringMix)).add(uAutumnMix.mul(0.45)).add(uWinterMix.mul(0.55)),
+      0.0,
+      0.92
+    );
     const tipCol = mix(tipLushGreen, tipGoldenStraw, dryTipFactor);
 
     // Grounded soft root AO (0.70 -> tip) + folded midrib cross-blade depth + per-blade shade variety
@@ -445,6 +475,10 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     const across = float(1.0).sub(uv().x.sub(0.5).abs().mul(0.28));
     let col = mix(rootCol, tipCol, smoothstep(0.06, 0.90, h));
     col = col.mul(mix(0.82, 1.15, bladeSeed)).mul(mix(0.90, 1.10, variation)).mul(across);
+
+    // Subtle spring clover/daisy meadow accents on occasional blade tips
+    const cloverTip = smoothstep(0.93, 0.99, bladeSeed).mul(smoothstep(0.68, 0.96, h)).mul(uSpringMix);
+    col = mix(col, vec3(0.76, 0.74, 0.46), cloverTip.mul(0.65));
 
     // Traveling sunlit wind-wave crests rippling across the 30 ha meadow in sync with vertex sway!
     const windPhase = dot(positionWorld.xz, uWindDir.mul(0.095));
@@ -458,10 +492,21 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     // Wet darkening matching terrain.js 1:1 on damp Bremen grass
     col = col.mul(mix(float(1.0), float(0.58), uWetness.mul(0.8)));
 
+    // Crisp winter hoarfrost & snow dusting clinging to grass blades and roots!
+    const snowBladeMask = clamp(
+      uSnowCover.mul(float(0.62).add(float(1.0).sub(h).mul(0.45))).add(uFrost.mul(h).mul(0.32)),
+      0.0,
+      0.94
+    );
+    const snowBladeCol = mix(vec3(0.66, 0.72, 0.80), vec3(0.82, 0.86, 0.92), h.mul(0.6).add(variation.mul(0.3)));
+    col = mix(col, snowBladeCol, snowBladeMask);
+
     // Warm golden-green forward-scattered sun translucency when looking toward the sun (zero chalky wash!)
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 3.5);
-    const sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    let sssTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+    sssTint = mix(sssTint, vec3(0.46, 0.26, 0.06), uAutumnMix.mul(0.75));
+    sssTint = mix(sssTint, vec3(0.24, 0.30, 0.38), uSnowCover.mul(0.75));
     const rimBoost = float(1.0).add(uGoldenHour.mul(0.55));
     const sss = pow(h, 1.8).mul(uDaylight).mul(float(0.024).add(backSun.mul(0.18))).mul(rimBoost);
     return col.add(sssTint.mul(sss));
@@ -946,12 +991,22 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
       const texCol = texture(albedoTex, uv()).rgb;
       const vAo = attribute('color', 'vec3');
       const wetDark = mix(float(1.0), float(0.68), uWetness.mul(0.75));
-      return texCol.mul(vAo).mul(wetDark);
+      let col = texCol.mul(vAo).mul(wetDark);
+      const rime = clamp(uSnowCover.mul(0.32).add(uFrost.mul(0.14)), 0.0, 0.42);
+      return mix(col, vec3(0.76, 0.82, 0.88), rime);
     })();
     return mat;
   }
 
-  function createFoliageMaterial(leafAtlasUrl, tintVec, swayAmp = 0.032) {
+  function createFoliageMaterial(leafAtlasUrl, tintVec, swayAmp = 0.032, seasonOpts = {}) {
+    const {
+      springTint = vec3(0.94, 1.18, 0.72),
+      autumnTintA = vec3(1.48, 0.74, 0.24),
+      autumnTintB = vec3(1.22, 0.48, 0.18),
+      blossomChance = 0.0,
+      winterRetention = 0.18,
+    } = seasonOpts;
+
     const leafTex = loadColorTex(leafAtlasUrl, false);
     const mat = new THREE.MeshStandardNodeMaterial({
       alphaTest: 0.42,
@@ -974,21 +1029,57 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
       return pos;
     })();
 
-    mat.opacityNode = Fn(() => texture(leafTex, uv()).a)();
+    // Organic winter deciduous thinning: drops leaf clusters cleanly so gnarled branches show through in Winter!
+    mat.opacityNode = Fn(() => {
+      const rawA = texture(leafTex, uv()).a;
+      const yCell = floor(positionWorld.y.mul(1.85));
+      const yCellB = floor(positionWorld.y.mul(1.37));
+      const clusterPos = floor(positionWorld.xz.mul(1.85)).add(vec2(yCell, yCellB));
+      const clusterHash = fract(sin(dot(clusterPos, vec2(12.9898, 78.233))).mul(43758.5453));
+      const dropRatio = uFoliageBare.mul(float(1.0 - winterRetention));
+      const keepCluster = smoothstep(dropRatio.mul(0.84), dropRatio.mul(0.84).add(0.12), clusterHash);
+      return rawA.mul(mix(float(1.0), keepCluster, smoothstep(0.02, 0.15, uFoliageBare)));
+    })();
 
     mat.colorNode = Fn(() => {
       const texCol = texture(leafTex, uv()).rgb;
       const vCol = attribute('color', 'vec3');
       const treeCell = floor(positionWorld.xz.div(10.0));
       const treeHash = fract(sin(dot(treeCell, vec2(12.9898, 78.233))).mul(43758.5453));
-      const autumn = smoothstep(0.62, 0.98, treeHash);
-      const seasonalTint = mix(tintVec, vec3(1.16, 0.98, 0.62), autumn.mul(0.55));
+      const leafPos = floor(positionWorld.xz.mul(2.6)).add(vec2(floor(positionWorld.y.mul(2.6)), floor(positionWorld.y.mul(1.9))));
+      const leafHash = fract(sin(dot(leafPos, vec2(39.346, 11.135))).mul(43758.5453));
+
+      // Species-authentic Spring / Summer / Autumn foliage transformation!
+      let seasonalTint = mix(tintVec, springTint, uFoliageSpring);
+      const autSpecies = mix(autumnTintA, autumnTintB, treeHash);
+      // Exhibition Sep (uFoliageAutumn = 0.24) tints ~30% of trees lightly; full Autumn (1.0) ignites the entire woodland!
+      const autSpread = clamp(
+        uFoliageAutumn.mul(1.18).sub(float(1.0).sub(treeHash).mul(float(1.0).sub(uFoliageAutumn).mul(1.15))),
+        0.0,
+        1.0
+      );
+      seasonalTint = mix(seasonalTint, autSpecies, autSpread);
+
       let col = texCol.mul(vCol).mul(seasonalTint).mul(mix(0.84, 1.12, treeHash));
+
+      // Spring white & pale-sakura blossoms on hawthorn scrub and flowering ornamental trees!
+      if (blossomChance > 0.01) {
+        const treeBlossoms = smoothstep(float(1.0 - blossomChance), float(1.0), treeHash.mul(0.65).add(leafHash.mul(0.55)));
+        const petalCol = mix(vec3(0.95, 0.93, 0.90), vec3(0.96, 0.80, 0.85), leafHash);
+        col = mix(col, petalCol.mul(vCol), treeBlossoms.mul(uBlossomStrength).mul(0.85));
+      }
+
       col = col.mul(mix(float(1.0), float(0.66), uWetness.mul(0.7)));
+
+      // Crisp winter frost & snow rime clinging to upper boughs & marcescent clusters
+      const snowOnBoughs = clamp(uSnowCover.mul(0.72).add(uFrost.mul(0.24)).mul(float(0.55).add(leafHash.mul(0.45))), 0.0, 0.90);
+      col = mix(col, vec3(0.78, 0.84, 0.91).mul(vCol), snowOnBoughs);
 
       const viewDir = normalize(cameraPosition.sub(positionWorld));
       const backSun = pow(max(dot(viewDir.negate(), normalize(uSunDir)), 0.0), 2.8);
-      const rimTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+      let rimTint = mix(vec3(0.24, 0.30, 0.06), vec3(0.48, 0.30, 0.08), uGoldenHour);
+      rimTint = mix(rimTint, vec3(0.56, 0.28, 0.05), uFoliageAutumn.mul(0.72));
+      rimTint = mix(rimTint, vec3(0.26, 0.34, 0.42), uSnowCover.mul(0.72));
       const rimBoost = float(1.0).add(uGoldenHour.mul(0.55));
       const rimGlow = rimTint.mul(backSun.mul(uDaylight).mul(0.26).mul(rimBoost));
       return col.add(rimGlow);
@@ -1007,7 +1098,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
       name: 'Bremen Oak & Linden forest',
       url: './assets/models/trees/bremen-oak.glb',
       barkMat: oakBarkMat,
-      foliageMat: createFoliageMaterial('./assets/textures/foliage/oak-leaves.png', vec3(0.92, 0.98, 0.88), 0.032),
+      foliageMat: createFoliageMaterial('./assets/textures/foliage/oak-leaves.png', vec3(0.92, 0.98, 0.88), 0.032, {
+        springTint: vec3(0.92, 1.22, 0.72),
+        autumnTintA: vec3(1.52, 0.74, 0.22),
+        autumnTintB: vec3(1.22, 0.44, 0.16),
+        blossomChance: 0.22,
+        winterRetention: 0.26,
+      }),
       records: bySpecies[0],
       xzScaleMul: 2.85,
       yScaleMul: 1.04,
@@ -1016,7 +1113,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
       name: 'Silver Birch woodland',
       url: './assets/models/trees/silver-birch.glb',
       barkMat: birchBarkMat,
-      foliageMat: createFoliageMaterial('./assets/textures/foliage/birch-leaves.png', vec3(1.02, 1.04, 0.86), 0.044),
+      foliageMat: createFoliageMaterial('./assets/textures/foliage/birch-leaves.png', vec3(1.02, 1.04, 0.86), 0.044, {
+        springTint: vec3(1.06, 1.28, 0.68),
+        autumnTintA: vec3(1.62, 1.28, 0.24),
+        autumnTintB: vec3(1.48, 0.96, 0.20),
+        blossomChance: 0.12,
+        winterRetention: 0.12,
+      }),
       records: bySpecies[1],
       xzScaleMul: 2.25,
       yScaleMul: 1.08,
@@ -1025,7 +1128,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
       name: 'Pondside Weeping Willow grove',
       url: './assets/models/trees/pond-willow.glb',
       barkMat: willowBarkMat,
-      foliageMat: createFoliageMaterial('./assets/textures/foliage/willow-leaves.png', vec3(0.92, 1.02, 0.90), 0.052),
+      foliageMat: createFoliageMaterial('./assets/textures/foliage/willow-leaves.png', vec3(0.92, 1.02, 0.90), 0.052, {
+        springTint: vec3(0.90, 1.22, 0.76),
+        autumnTintA: vec3(1.38, 1.12, 0.32),
+        autumnTintB: vec3(1.20, 0.86, 0.24),
+        blossomChance: 0.0,
+        winterRetention: 0.15,
+      }),
       records: bySpecies[2],
       xzScaleMul: 2.75,
       yScaleMul: 0.96,
@@ -1098,7 +1207,14 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     const scrubFoliageMat = createFoliageMaterial(
       './assets/textures/foliage/scrub-leaves.png',
       vec3(0.86, 0.94, 0.80),
-      0.024
+      0.024,
+      {
+        springTint: vec3(0.88, 1.18, 0.72),
+        autumnTintA: vec3(1.42, 0.48, 0.22),
+        autumnTintB: vec3(1.26, 0.72, 0.22),
+        blossomChance: 0.76,
+        winterRetention: 0.22,
+      }
     );
     gltfLoader.load(
       './assets/models/trees/hawthorn-scrub.glb',
@@ -1131,9 +1247,10 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   }
 
   // -------------------------------------------------------------------------
-  // 3. Weather-Driven Rain Streaks + Low Marshland Mist + Bremen Birds
+  // 3. Weather & Seasonal Particles: Rain Streaks, 3D Snowflakes, Falling Autumn Leaves,
+  //    Spring Blossoms / Summer Fireflies, Low Marshland Mist & Bremen Birds
   // -------------------------------------------------------------------------
-  const rainCount = isSmallScreen ? 800 : 1800;
+  const rainCount = isSmallScreen ? 850 : 2100;
   const rainGeo = new THREE.BufferGeometry();
   const rainPos = new Float32Array(rainCount * 6);
   const rainMeta = [];
@@ -1151,6 +1268,141 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   rainLines.frustumCulled = false;
   rainLines.visible = false;
   scene.add(rainLines);
+
+  // Soft radial disc texture for WebGPU/WebGL2-safe instanced snowflakes, petals & summer fireflies
+  const softDiscCanvas = document.createElement('canvas');
+  softDiscCanvas.width = softDiscCanvas.height = 64;
+  const sdCtx = softDiscCanvas.getContext('2d');
+  const sdGrad = sdCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  sdGrad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  sdGrad.addColorStop(0.45, 'rgba(244, 249, 255, 0.86)');
+  sdGrad.addColorStop(0.82, 'rgba(220, 234, 248, 0.28)');
+  sdGrad.addColorStop(1.0, 'rgba(220, 234, 248, 0.0)');
+  sdCtx.fillStyle = sdGrad;
+  sdCtx.fillRect(0, 0, 64, 64);
+  const softDiscTex = new THREE.CanvasTexture(softDiscCanvas);
+
+  // 3a. 3D Swirling Snowflakes (WebGPU-safe camera-facing instanced quads!)
+  const snowCount = isSmallScreen ? 650 : 1400;
+  const snowGeo = new THREE.PlaneGeometry(0.11, 0.11);
+  const snowMat = new THREE.MeshBasicMaterial({
+    map: softDiscTex,
+    color: 0xeef6ff,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const snowInst = new THREE.InstancedMesh(snowGeo, snowMat, snowCount);
+  snowInst.name = 'Swirling 3D Bremen winter snowflakes';
+  snowInst.frustumCulled = false;
+  snowInst.visible = false;
+  scene.add(snowInst);
+
+  const snowMeta = [];
+  for (let i = 0; i < snowCount; i++) {
+    snowMeta.push({
+      rx: (seededRandom(i, 211) - 0.5) * 68,
+      ry: seededRandom(i, 212) * 28,
+      rz: (seededRandom(i, 213) - 0.5) * 68,
+      fallSpeed: 1.25 + seededRandom(i, 214) * 1.45,
+      swirlFreq: 0.7 + seededRandom(i, 215) * 1.6,
+      swirlAmp: 0.35 + seededRandom(i, 216) * 0.85,
+      phase: seededRandom(i, 217) * Math.PI * 2,
+      scale: 0.55 + seededRandom(i, 218) * 1.15,
+    });
+  }
+
+  // 3b. 3D Tumbling Falling Autumn Leaves (curled diamond leaf silhouette with warm palette!)
+  const leafCount = isSmallScreen ? 150 : 320;
+  const leafGeo = new THREE.BufferGeometry();
+  leafGeo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(
+      new Float32Array([
+        0, 0, 0.11,
+        -0.065, 0.018, 0.01,
+        0.065, 0.018, 0.01,
+        0, 0.008, -0.10,
+      ]),
+      3
+    )
+  );
+  leafGeo.setIndex([0, 1, 2, 1, 3, 2]);
+  leafGeo.computeVertexNormals();
+  const leafMat = new THREE.MeshStandardNodeMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  const autumnLeavesInst = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
+  autumnLeavesInst.name = 'Falling 3D Bremen autumn leaves';
+  autumnLeavesInst.frustumCulled = false;
+  autumnLeavesInst.visible = false;
+  const leafPalette = [
+    new THREE.Color(0xc95a1e), // burnished copper
+    new THREE.Color(0xdca024), // silver-birch gold
+    new THREE.Color(0xa63a1c), // hawthorn crimson-russet
+    new THREE.Color(0xb87624), // warm oak ochre
+    new THREE.Color(0x8e4b1c), // chestnut amber
+  ];
+  const leafMeta = [];
+  for (let i = 0; i < leafCount; i++) {
+    autumnLeavesInst.setColorAt(i, leafPalette[i % leafPalette.length]);
+    leafMeta.push({
+      rx: (seededRandom(i, 301) - 0.5) * 54,
+      ry: seededRandom(i, 302) * 20,
+      rz: (seededRandom(i, 303) - 0.5) * 54,
+      fallSpeed: 0.85 + seededRandom(i, 304) * 1.15,
+      flutterFreq: 1.6 + seededRandom(i, 305) * 2.2,
+      phase: seededRandom(i, 306) * Math.PI * 2,
+      scale: 0.72 + seededRandom(i, 307) * 0.78,
+      spinX: (seededRandom(i, 308) - 0.5) * 3.8,
+      spinY: (seededRandom(i, 309) - 0.5) * 3.2,
+      spinZ: (seededRandom(i, 310) - 0.5) * 3.4,
+    });
+  }
+  if (autumnLeavesInst.instanceColor) autumnLeavesInst.instanceColor.needsUpdate = true;
+  scene.add(autumnLeavesInst);
+
+  // 3c. Spring Blossom Petals & Summer Meadow Motes / Dusk Fireflies
+  const moteCount = isSmallScreen ? 110 : 220;
+  const moteGeo = new THREE.PlaneGeometry(0.085, 0.06);
+  const moteMat = new THREE.MeshBasicMaterial({
+    map: softDiscTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const seasonMotesInst = new THREE.InstancedMesh(moteGeo, moteMat, moteCount);
+  seasonMotesInst.name = 'Spring blossom petals & summer meadow motes';
+  seasonMotesInst.frustumCulled = false;
+  seasonMotesInst.visible = false;
+  const moteMeta = [];
+  const initMoteColor = new THREE.Color(0xfffaf6);
+  for (let i = 0; i < moteCount; i++) {
+    seasonMotesInst.setColorAt(i, initMoteColor);
+    moteMeta.push({
+      rx: (seededRandom(i, 401) - 0.5) * 48,
+      ry: 0.6 + seededRandom(i, 402) * 13.5,
+      rz: (seededRandom(i, 403) - 0.5) * 48,
+      driftSpeed: 0.32 + seededRandom(i, 404) * 0.62,
+      bobFreq: 0.9 + seededRandom(i, 405) * 1.8,
+      phase: seededRandom(i, 406) * Math.PI * 2,
+      scale: 0.65 + seededRandom(i, 407) * 0.95,
+      tintMix: seededRandom(i, 408),
+    });
+  }
+  if (seasonMotesInst.instanceColor) seasonMotesInst.instanceColor.needsUpdate = true;
+  scene.add(seasonMotesInst);
+
+  const particleDummy = new THREE.Object3D();
+  const particleLookTarget = new THREE.Vector3();
+  const tmpMoteColor = new THREE.Color();
+  let lastMoteMode = '';
 
   const mistCanvas = document.createElement('canvas');
   mistCanvas.width = mistCanvas.height = 128;
@@ -1218,11 +1470,83 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     uDaylight.value = state.daylight;
     uGoldenHour.value = THREE.MathUtils.clamp((state.goldenHour ?? 0) * (1 - (state.cloud ?? 0) * 0.65), 0, 1);
 
-    rainMat.opacity = THREE.MathUtils.clamp(state.rainStrength * 0.42, 0, 0.46);
-    rainLines.visible = state.rainStrength > 0.04;
-    mistMat.opacity = THREE.MathUtils.clamp(state.mistStrength * 0.55 + state.humidity * 0.12, 0, 0.52);
+    uSpringMix.value = state.seasonBlend?.spring ?? 0;
+    uSummerMix.value = state.seasonBlend?.summer ?? 0;
+    uAutumnMix.value = state.seasonBlend?.autumn ?? 0;
+    uWinterMix.value = state.seasonBlend?.winter ?? 0;
+    uSnowCover.value = state.snowCover ?? 0;
+    uFrost.value = state.frostAmount ?? 0;
+    uFoliageSpring.value = state.foliageSpring ?? 0;
+    uFoliageAutumn.value = state.foliageAutumn ?? 0.24;
+    uFoliageBare.value = state.foliageBare ?? 0;
+    uBlossomStrength.value = state.blossomStrength ?? 0;
+
+    const storm = state.stormStrength ?? 0;
+    const snowStr = state.snowStrength ?? 0;
+    const rainStr = state.rainStrength ?? 0;
+
+    rainMat.opacity = THREE.MathUtils.clamp(rainStr * (0.42 + storm * 0.22), 0, 0.62);
+    rainLines.visible = rainStr > 0.04;
+
+    snowMat.opacity = THREE.MathUtils.clamp(snowStr * 0.88, 0, 0.90);
+    snowInst.visible = snowStr > 0.04;
+    snowInst.count = Math.max(1, Math.round(snowCount * THREE.MathUtils.clamp(0.28 + snowStr * 0.72, 0.2, 1.0)));
+
+    const leafStr = state.leafFallStrength ?? 0;
+    autumnLeavesInst.visible = leafStr > 0.08;
+    autumnLeavesInst.count = Math.max(1, Math.round(leafCount * THREE.MathUtils.clamp(leafStr * 0.85, 0.15, 1.0)));
+
+    const blossom = state.blossomStrength ?? 0;
+    const pollen = state.pollenStrength ?? 0;
+    const isFireflyMode = pollen > 0.25 && state.daylight <= 0.36;
+    const moteMode = blossom > 0.12 ? 'blossom' : isFireflyMode ? 'firefly' : pollen > 0.15 ? 'pollen' : 'none';
+    seasonMotesInst.visible = moteMode !== 'none';
+    if (moteMode === 'blossom') {
+      moteMat.opacity = THREE.MathUtils.clamp(blossom * 0.82, 0, 0.84);
+      moteMat.color.setHex(0xffffff);
+    } else if (moteMode === 'firefly') {
+      moteMat.opacity = THREE.MathUtils.clamp(pollen * (1 - state.daylight * 1.8) * 0.92, 0.15, 0.92);
+      moteMat.color.setHex(0xffe97d);
+    } else if (moteMode === 'pollen') {
+      moteMat.opacity = THREE.MathUtils.clamp(pollen * state.daylight * 0.42, 0, 0.44);
+      moteMat.color.setHex(0xfff5d6);
+    } else {
+      moteMat.opacity = 0;
+    }
+
+    if (moteMode !== lastMoteMode && moteMode !== 'none') {
+      lastMoteMode = moteMode;
+      for (let i = 0; i < moteCount; i++) {
+        const tm = moteMeta[i].tintMix;
+        if (moteMode === 'blossom') {
+          tmpMoteColor.setHex(0xfffaf6).lerp(new THREE.Color(0xf6c9d6), tm * 0.72);
+        } else if (moteMode === 'firefly') {
+          tmpMoteColor.setHex(0xffe66b).lerp(new THREE.Color(0xc5f26b), tm * 0.65);
+        } else {
+          tmpMoteColor.setHex(0xfff6dc).lerp(new THREE.Color(0xe6dfb8), tm * 0.5);
+        }
+        seasonMotesInst.setColorAt(i, tmpMoteColor);
+      }
+      if (seasonMotesInst.instanceColor) seasonMotesInst.instanceColor.needsUpdate = true;
+    }
+
+    mistMat.opacity = THREE.MathUtils.clamp(
+      state.mistStrength * 0.55 + state.humidity * 0.12 + snowStr * 0.22 + (state.hazeStrength ?? 0) * 0.14,
+      0,
+      0.56
+    );
+    mistMat.color
+      .setHex(0xdbe6e4)
+      .lerp(new THREE.Color(0xf2cfa0), (state.hazeStrength ?? 0) * 0.65)
+      .lerp(new THREE.Color(0x9ca7b4), storm * 0.55)
+      .lerp(new THREE.Color(0xe4edf6), snowStr * 0.75);
     mistGroup.visible = mistMat.opacity > 0.02;
-    birdGroup.visible = state.daylight > 0.18 && state.rainStrength < 0.6;
+    birdGroup.visible =
+      state.daylight > 0.18 &&
+      rainStr < 0.55 &&
+      storm < 0.3 &&
+      snowStr < 0.45 &&
+      (state.birdActivity ?? 1) > 0.2;
   }
 
   function update(delta, nowSec, state, camPos, playerPos, golfBallState = null) {
@@ -1294,11 +1618,13 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
     if (rainLines.visible && camPos) {
       const posAttr = rainGeo.attributes.position;
       const arr = posAttr.array;
-      const wx = state.windVector.x * (1.2 + state.windStrength * 3.8);
-      const wz = state.windVector.y * (1.2 + state.windStrength * 3.8);
+      const stormMul = 1 + (state.stormStrength ?? 0) * 0.55;
+      const wx = state.windVector.x * (1.2 + state.windStrength * 4.2) * stormMul;
+      const wz = state.windVector.y * (1.2 + state.windStrength * 4.2) * stormMul;
+      const streakLen = 0.68 + (state.stormStrength ?? 0) * 0.42;
       for (let i = 0; i < rainCount; i++) {
         const m = rainMeta[i];
-        m.ry -= m.speed * delta;
+        m.ry -= m.speed * stormMul * delta;
         m.rx += wx * delta;
         m.rz += wz * delta;
         if (m.ry < -2) m.ry += 36;
@@ -1313,11 +1639,119 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
         arr[base] = x;
         arr[base + 1] = y;
         arr[base + 2] = z;
-        arr[base + 3] = x + wx * 0.045;
-        arr[base + 4] = y - 0.68;
-        arr[base + 5] = z + wz * 0.045;
+        arr[base + 3] = x + wx * 0.052;
+        arr[base + 4] = y - streakLen;
+        arr[base + 5] = z + wz * 0.052;
       }
       posAttr.needsUpdate = true;
+    }
+
+    if (snowInst.visible && camPos) {
+      const snowSpeedMul = 0.85 + (state.snowStrength ?? 0.5) * 1.15;
+      const wx = state.windVector.x * (0.9 + state.windStrength * 4.4);
+      const wz = state.windVector.y * (0.9 + state.windStrength * 4.4);
+      const activeSnow = snowInst.count;
+      for (let i = 0; i < activeSnow; i++) {
+        const m = snowMeta[i];
+        const swirl = Math.sin(nowSec * m.swirlFreq + m.phase) * m.swirlAmp;
+        const swirlZ = Math.cos(nowSec * m.swirlFreq * 0.82 + m.phase) * m.swirlAmp;
+        m.ry -= m.fallSpeed * snowSpeedMul * delta;
+        m.rx += (wx + swirl) * delta;
+        m.rz += (wz + swirlZ) * delta;
+        if (m.ry < -2) m.ry += 30;
+        if (m.rx > 34) m.rx -= 68;
+        if (m.rx < -34) m.rx += 68;
+        if (m.rz > 34) m.rz -= 68;
+        if (m.rz < -34) m.rz += 68;
+        const x = camPos.x + m.rx;
+        const y = Math.max(-0.5, camPos.y - 5) + m.ry;
+        const z = camPos.z + m.rz;
+        particleDummy.position.set(x, y, z);
+        particleLookTarget.set(camPos.x, camPos.y, camPos.z);
+        particleDummy.lookAt(particleLookTarget);
+        particleDummy.scale.setScalar(m.scale);
+        particleDummy.updateMatrix();
+        snowInst.setMatrixAt(i, particleDummy.matrix);
+      }
+      snowInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (autumnLeavesInst.visible && camPos) {
+      const wx = state.windVector.x * (1.2 + state.windStrength * 3.2);
+      const wz = state.windVector.y * (1.2 + state.windStrength * 3.2);
+      const activeLeaves = autumnLeavesInst.count;
+      for (let i = 0; i < activeLeaves; i++) {
+        const m = leafMeta[i];
+        const fl = Math.sin(nowSec * m.flutterFreq + m.phase);
+        const fl2 = Math.cos(nowSec * m.flutterFreq * 0.77 + m.phase);
+        m.ry -= m.fallSpeed * (0.72 + 0.35 * Math.abs(fl)) * delta;
+        m.rx += (wx + fl * 1.15) * delta;
+        m.rz += (wz + fl2 * 1.15) * delta;
+        if (m.ry < -1.5) m.ry += 21.5;
+        if (m.rx > 27) m.rx -= 54;
+        if (m.rx < -27) m.rx += 54;
+        if (m.rz > 27) m.rz -= 54;
+        if (m.rz < -27) m.rz += 54;
+        const x = camPos.x + m.rx;
+        const groundY = sampleTerrainHeight(x, camPos.z + m.rz);
+        const y = Math.max(groundY + 0.08, Math.max(0, camPos.y - 3) + m.ry);
+        const z = camPos.z + m.rz;
+        particleDummy.position.set(x, y, z);
+        particleDummy.rotation.set(
+          nowSec * m.spinX + m.phase,
+          nowSec * m.spinY + fl,
+          nowSec * m.spinZ + fl2
+        );
+        particleDummy.scale.setScalar(m.scale);
+        particleDummy.updateMatrix();
+        autumnLeavesInst.setMatrixAt(i, particleDummy.matrix);
+      }
+      autumnLeavesInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (seasonMotesInst.visible && camPos) {
+      const isBlossom = (state.blossomStrength ?? 0) > 0.12;
+      const isFirefly = !isBlossom && state.daylight <= 0.36;
+      const wx = state.windVector.x * (isFirefly ? 0.25 : 0.75 + state.windStrength * 1.8);
+      const wz = state.windVector.y * (isFirefly ? 0.25 : 0.75 + state.windStrength * 1.8);
+      for (let i = 0; i < moteCount; i++) {
+        const m = moteMeta[i];
+        const bob = Math.sin(nowSec * m.bobFreq + m.phase);
+        const sway = Math.cos(nowSec * m.bobFreq * 0.72 + m.phase);
+        if (isBlossom) {
+          m.ry -= m.driftSpeed * 0.85 * delta;
+          if (m.ry < 0.2) m.ry += 13.5;
+        } else if (isFirefly) {
+          m.ry = 0.65 + (Math.sin(nowSec * 0.45 + m.phase) * 0.5 + 0.5) * 2.4;
+        } else {
+          m.ry += bob * 0.22 * delta;
+          if (m.ry < 0.4) m.ry = 12.0;
+          if (m.ry > 13.5) m.ry = 1.0;
+        }
+        m.rx += (wx + sway * 0.55) * delta;
+        m.rz += (wz + bob * 0.55) * delta;
+        if (m.rx > 24) m.rx -= 48;
+        if (m.rx < -24) m.rx += 48;
+        if (m.rz > 24) m.rz -= 48;
+        if (m.rz < -24) m.rz += 48;
+        const x = camPos.x + m.rx;
+        const z = camPos.z + m.rz;
+        const gy = sampleTerrainHeight(x, z);
+        const y = isFirefly ? gy + m.ry : Math.max(gy + 0.25, Math.max(0, camPos.y - 3) + m.ry);
+        particleDummy.position.set(x, y, z);
+        if (isBlossom) {
+          particleDummy.rotation.set(nowSec * 1.8 + m.phase, nowSec * 1.3, nowSec * 1.6);
+          particleDummy.scale.set(m.scale * 1.15, m.scale * 0.9, 1);
+        } else {
+          particleLookTarget.set(camPos.x, camPos.y, camPos.z);
+          particleDummy.lookAt(particleLookTarget);
+          const pulse = isFirefly ? 0.35 + 0.95 * Math.max(0, Math.sin(nowSec * 2.2 + m.phase * 2.1)) : 0.72;
+          particleDummy.scale.setScalar(m.scale * pulse * (isFirefly ? 1.15 : 0.75));
+        }
+        particleDummy.updateMatrix();
+        seasonMotesInst.setMatrixAt(i, particleDummy.matrix);
+      }
+      seasonMotesInst.instanceMatrix.needsUpdate = true;
     }
 
     if (mistGroup.visible) {

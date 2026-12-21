@@ -2033,18 +2033,26 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       wf.mesh.rotation.y = windYaw + (wf.offsetYaw || 0);
     }
 
-    // Dusk/night warm illumination for Biergarten festoon lights, cabins, Driving Range floodlights & odds screens
-    const duskGlow = 1 - THREE.MathUtils.smoothstep(state.solar?.altitude ?? 15, -3, 9);
+    // Dusk/night & storm warm illumination for Biergarten festoon lights, cabins, Driving Range floodlights & odds screens
+    const duskGlow = THREE.MathUtils.clamp(
+      (1 - THREE.MathUtils.smoothstep(state.solar?.altitude ?? 15, -3, 9)) + (state.stormStrength ?? 0) * 0.5,
+      0,
+      1.15
+    );
     festoonBulbMat.emissiveIntensity = 0.08 + duskGlow * 2.4;
     warmCabinWindowMat.emissiveIntensity = 0.06 + duskGlow * 1.45;
     floodlightLedMat.emissiveIntensity = 0.08 + duskGlow * 2.6;
     oddsScreenMat.emissiveIntensity = 0.35 + duskGlow * 0.85;
 
-    // Rain darkening on outdoor wood & sand
+    // Rain darkening & winter frost/snow dusting on outdoor wood & sand riding arenas
     const wet = state.wetness ?? 0;
+    const snow = state.snowCover ?? 0;
     larchWoodMat.roughness = THREE.MathUtils.lerp(0.86, 0.52, wet * 0.7);
+    larchWoodMat.color.setHex(0x8b6743).lerp(new THREE.Color(0xcad5de), snow * 0.48);
     weatheredOakMat.roughness = THREE.MathUtils.lerp(0.90, 0.54, wet * 0.7);
+    weatheredOakMat.color.setHex(0x6c5d4c).lerp(new THREE.Color(0xc5d0da), snow * 0.45);
     sandFootingMat.roughness = THREE.MathUtils.lerp(0.94, 0.62, wet * 0.7);
+    sandFootingMat.color.setHex(0xd4c39c).lerp(new THREE.Color(0xd8e2ec), snow * 0.76);
   }
 
   return {

@@ -302,6 +302,13 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   const uDaylight = uniform(0.2);
   const uWindVec = uniform(new THREE.Vector2(1, 0));
   const uWindSpeed = uniform(0.5);
+  const uSpringMix = uniform(0.0);
+  const uSummerMix = uniform(0.0);
+  const uAutumnMix = uniform(0.0);
+  const uWinterMix = uniform(0.0);
+  const uSnowCover = uniform(0.0);
+  const uFrost = uniform(0.0);
+  const uIceStrength = uniform(0.0);
 
   const hash2 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
   const vnoise = Fn(([p]) => {
@@ -375,8 +382,19 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const basin = mask.r;
       const noisePatch = vnoise(positionWorld.xz.mul(0.14));
       const poolRaw = basin.mul(0.72).add(noisePatch.mul(0.32));
-      const wetGate = smoothstep(0.26, 0.92, uWetness);
+      const wetGate = smoothstep(0.26, 0.92, uWetness).mul(float(1.0).sub(smoothstep(0.08, 0.35, uSnowCover)));
       return smoothstep(0.58, 0.82, poolRaw.mul(wetGate.mul(0.85).add(0.35))).mul(wetGate);
+    });
+
+    const evalSnowAmount = Fn(() => {
+      const mask = texture(surfaceMaskTex, worldSiteUv());
+      const hardMask = mask.b;
+      const macroSnow = vnoise(positionWorld.xz.mul(0.032));
+      const medSnow = vnoise(positionWorld.xz.mul(0.19));
+      const drift = macroSnow.mul(0.62).add(medSnow.mul(0.38));
+      const surfaceResist = hardMask.mul(0.24);
+      const rawSnow = smoothstep(float(0.16).add(surfaceResist), float(0.84), uSnowCover.add(drift.sub(0.42).mul(0.45)));
+      return clamp(rawSnow.mul(smoothstep(0.02, 0.18, uSnowCover)), 0.0, 1.0);
     });
 
     mat.colorNode = Fn(() => {
@@ -403,18 +421,41 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
         smoothstep(OVAL_SPEC.rOuter - 0.8, OVAL_SPEC.rOuter + 0.8, rOval)
           .mul(smoothstep(OVAL_SPEC.rSandOuter + 1.2, OVAL_SPEC.rSandOuter - 1.2, rOval));
 
-      // Preserve authentic 2025 Bremen DOP10 detail while warming dormant March turf into living September grass
+      // Preserve authentic 2025 Bremen DOP10 detail with full 4-season living botanical turf shifts!
       let col = orthoColor.mul(isDetail ? 0.85 : 0.83);
-      const warmSeptTurf = col.mul(vec3(0.84, 1.14, 0.48));
-      col = mix(col, warmSeptTurf, turfMask.mul(0.70).mul(float(1.0).sub(hardMask)));
+      let seasonMul = vec3(0.84, 1.14, 0.48); // Exhibition late-Sep default
+      seasonMul = mix(seasonMul, vec3(0.80, 1.28, 0.44), uSpringMix); // Vibrant fresh April spring
+      seasonMul = mix(seasonMul, vec3(0.74, 1.17, 0.43), uSummerMix); // Deep lush midsummer emerald
+      seasonMul = mix(seasonMul, vec3(1.16, 0.94, 0.36), uAutumnMix); // Golden-ochre October meadow
+      seasonMul = mix(seasonMul, vec3(0.76, 0.80, 0.66), uWinterMix); // Dormant frosted winter turf
+
+      const seasonalTurf = col.mul(seasonMul);
+      col = mix(col, seasonalTurf, turfMask.mul(0.74).mul(float(1.0).sub(hardMask)));
 
       // Rich micro-textured turf blended tightly with real DOP10 hue
-      const naturalTurf = col.mul(mix(vec3(0.76, 0.90, 0.56), grassTile.mul(1.52), 0.45));
+      let turfBlendTint = vec3(0.76, 0.90, 0.56);
+      turfBlendTint = mix(turfBlendTint, vec3(0.74, 0.98, 0.52), uSpringMix);
+      turfBlendTint = mix(turfBlendTint, vec3(1.06, 0.80, 0.42), uAutumnMix);
+      turfBlendTint = mix(turfBlendTint, vec3(0.72, 0.76, 0.66), uWinterMix);
+      const naturalTurf = col.mul(mix(turfBlendTint, grassTile.mul(1.52), 0.45));
       col = mix(col, naturalTurf, turfMask.mul(closeFactor.mul(0.78).add(0.18)));
+
+      // Subtle spring daisy/clover wildflower flecks & autumn fallen-leaf litter dappling on turf
+      const speckNoise = vnoise(positionWorld.xz.mul(2.85));
+      const springFlower = smoothstep(0.84, 0.95, speckNoise).mul(uSpringMix).mul(turfMask).mul(float(1.0).sub(hardMask));
+      col = mix(col, vec3(0.56, 0.54, 0.32), springFlower.mul(0.45).mul(closeFactor));
+
+      const leafPatch = smoothstep(0.52, 0.82, vnoise(positionWorld.xz.mul(0.32))).mul(smoothstep(0.45, 0.86, speckNoise));
+      const leafCol = mix(vec3(0.36, 0.16, 0.045), vec3(0.48, 0.28, 0.06), micro);
+      col = mix(col, leafCol, leafPatch.mul(uAutumnMix).mul(0.48).mul(closeFactor.mul(0.75).add(0.25)));
 
       // Mown racecourse stripe enhancement strictly along the curved 1.8 km oval
       const mowStripe = sin(rOval.mul(1.25)).mul(0.042).add(1.0);
-      const ovalTurfCol = mix(col, grassTile.mul(vec3(0.62, 0.78, 0.46)).mul(mowStripe), 0.38);
+      let ovalTint = vec3(0.62, 0.78, 0.46);
+      ovalTint = mix(ovalTint, vec3(0.60, 0.86, 0.44), uSpringMix);
+      ovalTint = mix(ovalTint, vec3(0.82, 0.68, 0.36), uAutumnMix);
+      ovalTint = mix(ovalTint, vec3(0.58, 0.62, 0.54), uWinterMix);
+      const ovalTurfCol = mix(col, grassTile.mul(ovalTint).mul(mowStripe), 0.38);
       col = mix(col, ovalTurfCol, onTurfOval.mul(float(1.0).sub(hardMask.mul(0.85))));
 
       // Compacted Sandbahn service lane with parallel maintenance wheel/hoof ruts
@@ -428,12 +469,21 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
 
       // Wet dark muddy pond-bank shoreline soil inside carved pond basins
       const mudColor = vec3(0.075, 0.062, 0.044).mul(mix(0.8, 1.15, micro));
-      col = mix(col, mudColor, bankWet.mul(0.82));
+      col = mix(col, mudColor, bankWet.mul(0.82).mul(float(1.0).sub(uSnowCover.mul(0.65))));
 
       // Wet darkening & reflective rainwater puddles in real DGM1 basins
       col = col.mul(mix(float(1.0), float(0.58), uWetness.mul(0.8)));
       const puddle = puddleAmount();
       col = mix(col, vec3(0.04, 0.06, 0.07), puddle.mul(0.72));
+
+      // Crisp hoarfrost dusting & multi-scale winter snow blanket!
+      const frostLayer = smoothstep(0.35, 0.85, micro).mul(uFrost).mul(0.30).mul(float(1.0).sub(uSnowCover));
+      col = mix(col, vec3(0.66, 0.72, 0.78), frostLayer);
+
+      const snowAmt = evalSnowAmount();
+      const snowSparkle = smoothstep(0.78, 0.97, vnoise(positionWorld.xz.mul(5.8))).mul(0.06).mul(uDaylight);
+      const snowCol = mix(vec3(0.68, 0.74, 0.82), vec3(0.80, 0.84, 0.90), micro.mul(0.65).add(0.2)).add(snowSparkle);
+      col = mix(col, snowCol, snowAmt);
 
       // Softly blend the outermost 38 m rim of the 1.14 km site slab into the surrounding Bremen lowland palette
       if (!isDetail) {
@@ -441,9 +491,13 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
         const rimZ = smoothstep(GROUND_DEPTH * 0.5 - 38.0, GROUND_DEPTH * 0.5 - 2.0, abs(positionWorld.z));
         const rimBlend = max(rimX, rimZ);
         const macro = vnoise(positionWorld.xz.mul(0.011)).mul(0.6).add(vnoise(positionWorld.xz.mul(0.042)).mul(0.4));
-        const farBremen = mix(vec3(0.105, 0.132, 0.088), vec3(0.185, 0.195, 0.165), macro).mul(
-          mix(float(1.0), float(0.62), uWetness.mul(0.75))
-        );
+        let farA = vec3(0.105, 0.132, 0.088);
+        let farB = vec3(0.185, 0.195, 0.165);
+        farA = mix(farA, vec3(0.10, 0.155, 0.085), uSpringMix);
+        farA = mix(farA, vec3(0.165, 0.122, 0.068), uAutumnMix);
+        farB = mix(farB, vec3(0.235, 0.175, 0.115), uAutumnMix);
+        let farBremen = mix(farA, farB, macro).mul(mix(float(1.0), float(0.62), uWetness.mul(0.75)));
+        farBremen = mix(farBremen, vec3(0.72, 0.77, 0.84), uSnowCover.mul(0.88));
         col = mix(col, farBremen, rimBlend);
       }
       return col;
@@ -465,7 +519,8 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
 
       let blended = mix(turfN, hardN, mask.b);
       blended = mix(blended, sandN, onSandLane);
-      const strength = nearWeight.mul(float(1.0).sub(puddleAmount().mul(0.85))).mul(0.95);
+      const snowSoften = float(1.0).sub(evalSnowAmount().mul(0.55));
+      const strength = nearWeight.mul(float(1.0).sub(puddleAmount().mul(0.85))).mul(snowSoften).mul(0.95);
       return normalMap(blended, vec2(strength, strength));
     })();
 
@@ -474,6 +529,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const bankWet = attribute('aBank', 'float');
       const micro = microDetail();
       const puddle = puddleAmount();
+      const snowAmt = evalSnowAmount();
       const baseRough = mix(0.95, 0.78, mask.b).add(micro.sub(0.5).mul(0.14));
       const bankRough = mix(baseRough, float(0.32), bankWet.mul(0.85));
       const wetRough = mix(bankRough, float(0.44), uWetness.mul(0.7));
@@ -481,10 +537,12 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
         .mul(0.5)
         .add(0.5);
       const puddleRough = float(0.045).add(ripple.mul(uRainStrength).mul(0.055));
-      return clamp(mix(wetRough, puddleRough, puddle), 0.03, 0.98);
+      const liquidRough = mix(wetRough, puddleRough, puddle);
+      const snowRough = float(0.66).sub(micro.mul(0.12));
+      return clamp(mix(liquidRough, snowRough, snowAmt), 0.03, 0.98);
     })();
 
-    mat.metalnessNode = Fn(() => puddleAmount().mul(0.18))();
+    mat.metalnessNode = Fn(() => puddleAmount().mul(0.18).mul(float(1.0).sub(evalSnowAmount())))();
     return mat;
   }
 
@@ -522,15 +580,22 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     const n2 = vnoise(positionWorld.xz.mul(0.042));
     const n3 = vnoise(positionWorld.xz.mul(0.0032));
     const macro = n1.mul(0.6).add(n2.mul(0.4));
-    // Matches the exact feathered rim palette of groundMesh, shifting smoothly into distant Bremen marshland & Vahr skyline tones
-    const nearRim = mix(vec3(0.105, 0.132, 0.088), vec3(0.185, 0.195, 0.165), macro);
-    const farCountryside = mix(vec3(0.095, 0.128, 0.082), vec3(0.165, 0.172, 0.145), n3.mul(0.55).add(n1.mul(0.45)));
+    // Matches the exact feathered rim palette of groundMesh across all 4 seasons + winter snow!
+    let farA = vec3(0.105, 0.132, 0.088);
+    let farB = vec3(0.185, 0.195, 0.165);
+    farA = mix(farA, vec3(0.10, 0.155, 0.085), uSpringMix);
+    farA = mix(farA, vec3(0.165, 0.122, 0.068), uAutumnMix);
+    farB = mix(farB, vec3(0.235, 0.175, 0.115), uAutumnMix);
+    const nearRim = mix(farA, farB, macro);
+    const farCountryside = mix(farA.mul(0.92), farB.mul(0.90), n3.mul(0.55).add(n1.mul(0.45)));
     const outX = max(float(0.0), abs(positionWorld.x).sub(GROUND_WIDTH * 0.5));
     const outZ = max(float(0.0), abs(positionWorld.z).sub(GROUND_DEPTH * 0.5));
     const edgeDist = length(vec2(outX, outZ));
-    return mix(nearRim, farCountryside, smoothstep(20.0, 420.0, edgeDist)).mul(
+    let baseCol = mix(nearRim, farCountryside, smoothstep(20.0, 420.0, edgeDist)).mul(
       mix(float(1.0), float(0.62), uWetness.mul(0.75))
     );
+    const snowCol = mix(vec3(0.68, 0.74, 0.82), vec3(0.76, 0.81, 0.88), macro);
+    return mix(baseCol, snowCol, uSnowCover.mul(0.88));
   })();
 
   const skirtGroup = new THREE.Group();
@@ -769,7 +834,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     const wuv = positionWorld.xz.mul(0.24).add(uWindVec.mul(time.mul(uWindSpeed.mul(0.35))));
     const w1 = sin(wuv.x.mul(3.4).add(wuv.y.mul(2.1)).add(time.mul(1.8)));
     const w2 = cos(wuv.x.mul(-2.7).add(wuv.y.mul(4.3)).sub(time.mul(1.4)));
-    const ripple = w1.add(w2).mul(0.5);
+    const ripple = w1.add(w2).mul(0.5).mul(float(1.0).sub(uIceStrength));
 
     const viewDir = normalize(cameraPosition.sub(positionWorld));
     const fresnel = pow(float(1.0).sub(max(viewDir.y, 0.0)), 4.0);
@@ -778,23 +843,35 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     const deepTint = vec3(0.032, 0.068, 0.058).mul(mix(0.45, 1.05, uDaylight));
     const bodyCol = mix(shallowTint, deepTint, smoothstep(0.05, 0.55, depthVal));
     const skyReflect = vec3(0.30, 0.39, 0.44).mul(mix(0.28, 1.04, uDaylight));
-    return mix(bodyCol, skyReflect, clamp(fresnel.mul(0.76).add(0.1), 0.0, 0.90)).add(ripple.mul(0.016));
+    const liquidCol = mix(bodyCol, skyReflect, clamp(fresnel.mul(0.76).add(0.1), 0.0, 0.90)).add(ripple.mul(0.016));
+
+    // Frozen winter pond ice with translucent glacial blue-slate core & snow-frosted shoreline shelf
+    const iceNoise = vnoise(positionWorld.xz.mul(0.32));
+    const crackNoise = smoothstep(0.46, 0.52, abs(vnoise(positionWorld.xz.mul(1.15)).sub(0.5)).mul(2.0));
+    const shoreFrost = float(1.0).sub(smoothstep(0.08, 0.50, depthVal));
+    const iceCore = mix(vec3(0.34, 0.46, 0.56), vec3(0.54, 0.64, 0.72), iceNoise.mul(0.65).add(crackNoise.mul(0.25)));
+    const frozenCol = mix(iceCore, vec3(0.74, 0.80, 0.87), clamp(shoreFrost.mul(0.75).add(uSnowCover.mul(0.32)), 0.0, 0.95))
+      .mul(mix(0.42, 1.06, uDaylight));
+    return mix(liquidCol, frozenCol, uIceStrength);
   })();
 
   waterMat.opacityNode = Fn(() => {
     const depthVal = attribute('aDepth', 'float');
-    // Feathered soft water margin where carved bank meets surface (zero hard polygonal seam!)
-    return smoothstep(0.0, 0.24, depthVal).mul(0.94);
+    // Feathered soft water margin where carved bank meets surface (solidifies cleanly when frozen)
+    return smoothstep(0.0, 0.24, depthVal).mul(mix(float(0.94), float(0.99), uIceStrength));
   })();
 
   waterMat.roughnessNode = Fn(() => {
     const wuv = positionWorld.xz.mul(0.65).add(uWindVec.mul(time.mul(0.45)));
     const chop = sin(wuv.x.mul(5.0).add(time.mul(2.4))).mul(cos(wuv.y.mul(4.5).sub(time.mul(2.0))));
-    return clamp(
+    const liquidRough = clamp(
       float(0.05).add(uWindSpeed.mul(0.04)).add(uRainStrength.mul(0.07)).add(chop.mul(0.025)),
       0.03,
       0.26
     );
+    const icePatch = vnoise(positionWorld.xz.mul(0.42));
+    const iceRough = mix(float(0.14), float(0.44), icePatch.mul(0.6).add(uSnowCover.mul(0.4)));
+    return mix(liquidRough, iceRough, uIceStrength);
   })();
 
   for (const pb of pondBounds) {
@@ -838,8 +915,16 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     uDaylight.value = state.daylight;
     uWindVec.value.copy(state.windVector);
     uWindSpeed.value = state.windStrength;
-    // Streetlamps turn on organically at dusk/twilight
-    uLampGlow.value = THREE.MathUtils.smoothstep(1 - state.daylight, 0.35, 0.85);
+    uSpringMix.value = state.seasonBlend?.spring ?? 0;
+    uSummerMix.value = state.seasonBlend?.summer ?? 0;
+    uAutumnMix.value = state.seasonBlend?.autumn ?? 0;
+    uWinterMix.value = state.seasonBlend?.winter ?? 0;
+    uSnowCover.value = state.snowCover ?? 0;
+    uFrost.value = state.frostAmount ?? 0;
+    uIceStrength.value = state.iceStrength ?? 0;
+    // Streetlamps turn on organically at dusk/twilight and in dark storms
+    const lampNeed = Math.max(1 - state.daylight, (state.stormStrength ?? 0) * 0.72);
+    uLampGlow.value = THREE.MathUtils.smoothstep(lampNeed, 0.35, 0.85);
   }
 
   return {

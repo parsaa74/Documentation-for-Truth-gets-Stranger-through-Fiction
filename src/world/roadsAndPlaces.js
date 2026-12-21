@@ -226,6 +226,8 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   const uRainStrength = uniform(0.0);
   const uDaylight = uniform(0.45);
   const uLampGlow = uniform(0.25);
+  const uSnowCover = uniform(0.0);
+  const uIceStrength = uniform(0.0);
 
   const hash2 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
   const vnoise = Fn(([p]) => {
@@ -239,13 +241,20 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     );
   });
 
-  // Procedural wet-road & plaza puddle coverage (weighted higher in asphalt tire-wear tracks)
+  // Procedural wet-road & plaza puddle coverage (freezes away under snow)
   const evalRoadPuddle = Fn(([worldXZ, rutBias]) => {
-    const wetGate = smoothstep(float(0.28), float(0.88), uWetness);
+    const wetGate = smoothstep(float(0.28), float(0.88), uWetness).mul(float(1.0).sub(smoothstep(0.08, 0.34, uSnowCover)));
     const macro = vnoise(worldXZ.mul(0.11));
     const detail = vnoise(worldXZ.mul(0.37).add(vec2(17.3, 9.1)));
     const basin = macro.mul(0.68).add(detail.mul(0.32)).add(rutBias.mul(0.26));
     return smoothstep(float(0.56), float(0.78), basin.mul(wetGate.mul(0.58).add(0.48))).mul(wetGate);
+  });
+
+  // Procedural snow drift dusting on roads/paths (wheel tracks stay darker/cleared on active lanes!)
+  const evalRoadSnow = Fn(([worldXZ, clearFactor]) => {
+    const drift = vnoise(worldXZ.mul(0.14)).mul(0.65).add(vnoise(worldXZ.mul(0.55)).mul(0.35));
+    const raw = smoothstep(float(0.20).add(clearFactor.mul(0.42)), float(0.85), uSnowCover.add(drift.sub(0.45).mul(0.4)));
+    return clamp(raw.mul(smoothstep(0.02, 0.16, uSnowCover)), 0.0, 1.0);
   });
 
   // Animated raindrop ripple micro-perturbation inside standing water puddles
@@ -381,10 +390,12 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
         // Slightly weathered thermoplastic road paint
         col = mix(col, vec3(0.68, 0.69, 0.66), paintMask.mul(0.86));
       }
-      // Damp asphalt darkening + deepened rainwater puddle albedo in tire ruts
+      // Damp asphalt darkening + deepened rainwater puddle albedo + snow on road shoulders
       col = col.mul(mix(float(1.0), float(0.52), uWetness.mul(0.82)));
       const roadPuddle = evalRoadPuddle(positionWorld.xz, wear);
-      return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+      col = mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+      const roadSnow = evalRoadSnow(positionWorld.xz, wear.mul(withLaneMarkings ? 1.15 : 0.65));
+      return mix(col, vec3(0.74, 0.79, 0.86), roadSnow.mul(0.88));
     })();
     mat.normalNode = Fn(() => {
       const roadPuddle = evalRoadPuddle(positionWorld.xz, evalWheelWear());
@@ -392,11 +403,13 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       return normalMap(texture(asphaltNormalTex, positionWorld.xz.mul(0.55)).rgb, vec2(nScale, nScale));
     })();
     mat.roughnessNode = Fn(() => {
-      const roadPuddle = evalRoadPuddle(positionWorld.xz, evalWheelWear());
+      const wear = evalWheelWear();
+      const roadPuddle = evalRoadPuddle(positionWorld.xz, wear);
+      const roadSnow = evalRoadSnow(positionWorld.xz, wear.mul(withLaneMarkings ? 1.15 : 0.65));
       const baseRough = mix(float(0.88), float(0.24), uWetness.mul(0.82));
       const rainRipple = evalRainRipple(positionWorld.xz);
       const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
-      return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+      return clamp(mix(mix(baseRough, puddleRough, roadPuddle), float(0.64), roadSnow), float(0.03), float(0.96));
     })();
     mat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, evalWheelWear()).mul(0.14))();
     return mat;
@@ -446,7 +459,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const jointCol = vec3(0.11, 0.095, 0.088);
     const col = mix(jointCol, brickCol, mortar.mul(0.78).add(0.22)).mul(mix(float(1.0), float(0.60), uWetness.mul(0.75)));
     const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
-    return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+    const wetCol = mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+    const cycleSnow = evalRoadSnow(positionWorld.xz, evalCycleRut().mul(0.65));
+    return mix(wetCol, vec3(0.75, 0.80, 0.86), cycleSnow.mul(0.84));
   })();
   redCycleMat.normalNode = Fn(() => {
     const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
@@ -486,7 +501,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const joint = vec3(0.145, 0.142, 0.135);
     const col = mix(joint, slab, seam.mul(0.72).add(0.28)).mul(mix(float(1.0), float(0.58), uWetness.mul(0.75)));
     const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
-    return mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+    const wetCol = mix(col, col.mul(0.62), roadPuddle.mul(0.75));
+    const paverSnow = evalRoadSnow(positionWorld.xz, float(0.25));
+    return mix(wetCol, vec3(0.74, 0.79, 0.86), paverSnow.mul(0.84));
   })();
   paverMat.normalNode = Fn(() => {
     const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
@@ -522,7 +539,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const edgeFade = smoothstep(0.0, 0.14, uv().x).mul(smoothstep(1.0, 0.86, uv().x));
     const base = vec3(0.30, 0.275, 0.225).add(n);
     const rim = vec3(0.18, 0.19, 0.14);
-    return mix(rim, base, edgeFade).mul(mix(float(1.0), float(0.62), uWetness.mul(0.78)));
+    const gravelCol = mix(rim, base, edgeFade).mul(mix(float(1.0), float(0.62), uWetness.mul(0.78)));
+    const gravelSnow = evalRoadSnow(positionWorld.xz, float(0.12));
+    return mix(gravelCol, vec3(0.74, 0.79, 0.86), gravelSnow.mul(0.92));
   })();
   gravelMat.normalNode = normalMap(texture(sandNormalTex, positionWorld.xz.mul(0.7)), vec2(0.85, 0.85));
 
@@ -549,11 +568,13 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       depthWrite: false,
     });
     streamMat.colorNode = Fn(() => {
-      const flow = sin(uv().y.mul(1.8).sub(time.mul(1.4))).mul(0.014);
+      const flow = sin(uv().y.mul(1.8).sub(time.mul(1.4))).mul(0.014).mul(float(1.0).sub(uIceStrength));
       const bank = smoothstep(0.0, 0.22, uv().x).mul(smoothstep(1.0, 0.78, uv().x));
       const water = vec3(0.052, 0.088, 0.072).add(flow).mul(mix(0.45, 1.05, uDaylight));
-      const bankCol = vec3(0.095, 0.088, 0.062);
-      return mix(bankCol, water, bank);
+      const bankCol = mix(vec3(0.095, 0.088, 0.062), vec3(0.70, 0.76, 0.83), uSnowCover.mul(0.85));
+      const liquidCol = mix(bankCol, water, bank);
+      const iceCol = mix(vec3(0.46, 0.56, 0.65), vec3(0.74, 0.80, 0.87), float(1.0).sub(bank).mul(0.7).add(uSnowCover.mul(0.35))).mul(mix(0.45, 1.05, uDaylight));
+      return mix(liquidCol, iceCol, uIceStrength);
     })();
     streamMat.opacityNode = Fn(() => smoothstep(0.0, 0.18, uv().x).mul(smoothstep(1.0, 0.82, uv().x)).mul(0.88))();
     const streamGeo = buildMergedRibbonGeometry(streamItems, sampleTerrainHeight, 0.015, 5.0);
@@ -1165,7 +1186,25 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     uWetness.value = state.wetness;
     uRainStrength.value = state.rainStrength ?? 0;
     uDaylight.value = state.daylight;
-    uLampGlow.value = THREE.MathUtils.smoothstep(1 - state.daylight, 0.35, 0.85);
+    uSnowCover.value = state.snowCover ?? 0;
+    uIceStrength.value = state.iceStrength ?? 0;
+    const lampNeed = Math.max(1 - state.daylight, (state.stormStrength ?? 0) * 0.72);
+    uLampGlow.value = THREE.MathUtils.smoothstep(lampNeed, 0.35, 0.85);
+
+    const snow = state.snowCover ?? 0;
+    const autumn = state.foliageAutumn ?? 0;
+    const spring = state.foliageSpring ?? 0;
+    hedgeDarkMat.color
+      .setHex(0x20351d)
+      .lerp(new THREE.Color(0x2d4a23), spring * 0.65)
+      .lerp(new THREE.Color(0x523f1e), autumn * 0.72)
+      .lerp(new THREE.Color(0xb8c5d0), snow * 0.62);
+    terracottaRoofMat.color
+      .setHex(0x8d442d)
+      .lerp(new THREE.Color(0xd0dae2), snow * 0.72);
+    walkerRoofMat.color
+      .setHex(0x2c4239)
+      .lerp(new THREE.Color(0xcbd6e0), snow * 0.78);
   }
 
   return {

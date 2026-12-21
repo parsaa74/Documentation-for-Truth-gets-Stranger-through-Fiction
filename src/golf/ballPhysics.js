@@ -37,7 +37,7 @@ export function sampleTerrainNormal(sampleTerrainHeight, wx, wz, eps = 0.35, tar
  * @param {number} windSpeedMs - 10 m meteorological wind speed (m/s)
  * @param {THREE.Vector3} outAcc - Output acceleration vector (m/s^2)
  */
-function computeAirAcceleration(vel, omega, heightAboveGround, windVec, windSpeedMs, outAcc) {
+function computeAirAcceleration(vel, omega, heightAboveGround, windVec, windSpeedMs, outAcc, airDensity = AIR_DENSITY) {
   // Logarithmic atmospheric boundary-layer wind shear (calmer near turf, full gusts at apex!)
   const hClamped = Math.max(0.3, heightAboveGround);
   const windShear = 0.42 + 0.58 * Math.pow(Math.min(3.0, hClamped / 10.0), 0.22);
@@ -59,7 +59,7 @@ function computeAirAcceleration(vel, omega, heightAboveGround, windVec, windSpee
   const cd = 0.21 + 0.23 * Math.min(0.45, spinRatio) + (speed < 28 ? 0.055 * (1 - speed / 28) : 0);
   const cl = 0.295 * (1 - Math.exp(-4.6 * spinRatio));
 
-  const qFactor = (0.5 * AIR_DENSITY * BALL_AREA) / BALL_MASS;
+  const qFactor = (0.5 * airDensity * BALL_AREA) / BALL_MASS;
   const dragMag = qFactor * cd * speed;
   outAcc.x -= dragMag * rvx;
   outAcc.y -= dragMag * rvy;
@@ -224,6 +224,10 @@ export class GolfBallPhysics {
     const windVec = weatherState.windVector;
     const windMs = (weatherState.weather.wind_speed_10m || 8) / 3.6;
     const wetness = weatherState.wetness || 0;
+    const snowCover = weatherState.snowCover || 0;
+    const tempC = weatherState.weather?.temperature_2m ?? 15;
+    // Ideal-gas seasonal air density (cold freezing winter air is ~6-8% denser than warm summer air!)
+    const airDensity = AIR_DENSITY * (288.15 / Math.max(250, 273.15 + tempC));
     const subSteps = Math.max(4, Math.min(20, Math.ceil(delta * 240)));
     const dt = delta / subSteps;
 
@@ -237,9 +241,9 @@ export class GolfBallPhysics {
 
       if (!this.isRolling) {
         // Midpoint RK2 integration of aerodynamic flight
-        computeAirAcceleration(this.vel, this.omega, heightAbove, windVec, windMs, this._k1v);
+        computeAirAcceleration(this.vel, this.omega, heightAbove, windVec, windMs, this._k1v, airDensity);
         this._tmpV.copy(this.vel).addScaledVector(this._k1v, dt * 0.5);
-        computeAirAcceleration(this._tmpV, this.omega, Math.max(0, heightAbove + this.vel.y * dt * 0.5), windVec, windMs, this._k2v);
+        computeAirAcceleration(this._tmpV, this.omega, Math.max(0, heightAbove + this.vel.y * dt * 0.5), windVec, windMs, this._k2v, airDensity);
 
         this.pos.addScaledVector(this._tmpV, dt);
         this.vel.addScaledVector(this._k2v, dt);
@@ -303,8 +307,8 @@ export class GolfBallPhysics {
         this.vel.x += slopeAx * slopeGain * dt;
         this.vel.z += slopeAz * slopeGain * dt;
 
-        // Wet Bremen grass slows Stimpmeter roll + quadratic grass-blade deflection drag in rough/fairway!
-        const wetFactor = 1.0 + wetness * (surf.lie === 'green' ? 0.34 : 0.45);
+        // Wet Bremen grass or winter snow cover slows rollout + quadratic blade drag!
+        const wetFactor = 1.0 + wetness * (surf.lie === 'green' ? 0.34 : 0.45) + snowCover * (surf.lie === 'green' ? 0.45 : 0.72);
         const hSpeed = Math.hypot(this.vel.x, this.vel.z);
         const bladeQuadDrag =
           surf.lie === 'rough' ? 0.14 : surf.lie === 'fairway' ? 0.035 : surf.lie === 'bunker' ? 0.42 : 0.008;

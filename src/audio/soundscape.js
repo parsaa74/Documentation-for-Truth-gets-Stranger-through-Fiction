@@ -175,11 +175,13 @@ export function createSoundscape() {
 
   // Event scheduler timers
   let nextBirdSec = 0;
+  let nextCricketSec = 0;
   let nextNpcStepSec = 0;
   let lastCyclistBellSec = -100;
   let nextShutterClickSec = 0;
   let lastAmbientMoinSec = -100;
   let nextMoinRollSec = 0;
+  const thunderTimers = new Set();
 
   function createSpatialPanner(refDistance = 8, maxDistance = 180, rolloffFactor = 1.35) {
     const panner = ctx.createPanner();
@@ -1027,6 +1029,88 @@ export function createSoundscape() {
     }
   }
 
+  function triggerSummerCricket(t, level = 0.045) {
+    if (!ctx || !interiorFilter) return;
+    const pulses = 3 + Math.floor(Math.random() * 3);
+    const freq = 4150 + Math.random() * 480;
+    for (let i = 0; i < pulses; i++) {
+      const start = t + i * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.0004, start);
+      g.gain.exponentialRampToValueAtTime(level, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0004, start + 0.036);
+      osc.connect(g);
+      g.connect(interiorFilter);
+      osc.start(start);
+      osc.stop(start + 0.042);
+    }
+  }
+
+  function synthThunderNow(intensity = 0.85, distM = 700) {
+    if (!enabled || !ctx || !noiseBuffer || !interiorFilter) return;
+    const t = ctx.currentTime;
+    const prox = THREE.MathUtils.clamp(1.25 - distM / 1250, 0.35, 1.0);
+    const gainBase = THREE.MathUtils.clamp(intensity * prox, 0.25, 1.0);
+
+    // 1. Sharp mid-low crack for closer strikes (< 950 m)
+    if (distM < 980) {
+      const crackSrc = ctx.createBufferSource();
+      crackSrc.buffer = noiseBuffer;
+      const crackFlt = ctx.createBiquadFilter();
+      crackFlt.type = 'bandpass';
+      crackFlt.frequency.setValueAtTime(380 + prox * 360, t);
+      crackFlt.frequency.exponentialRampToValueAtTime(95, t + 0.72);
+      crackFlt.Q.value = 0.75;
+      const crackEnv = ctx.createGain();
+      crackEnv.gain.setValueAtTime(0.001, t);
+      crackEnv.gain.exponentialRampToValueAtTime(0.62 * gainBase, t + 0.035);
+      crackEnv.gain.exponentialRampToValueAtTime(0.0008, t + 0.85);
+      crackSrc.connect(crackFlt);
+      crackFlt.connect(crackEnv);
+      crackEnv.connect(interiorFilter);
+      crackSrc.start(t, Math.random() * 1.4, 0.95);
+    }
+
+    // 2. Deep rolling North-Sea thunder rumble (layered multi-swell sub-bass noise)
+    const dur = 2.8 + (1 - prox) * 1.8 + Math.random() * 0.9;
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = noiseBuffer;
+    rumbleSrc.loop = true;
+    const rumbleFlt = ctx.createBiquadFilter();
+    rumbleFlt.type = 'lowpass';
+    rumbleFlt.frequency.setValueAtTime(140 + prox * 110, t);
+    rumbleFlt.frequency.exponentialRampToValueAtTime(52, t + dur);
+    rumbleFlt.Q.value = 1.2;
+    const rumbleEnv = ctx.createGain();
+    rumbleEnv.gain.setValueAtTime(0.001, t);
+    rumbleEnv.gain.linearRampToValueAtTime(0.78 * gainBase, t + 0.16);
+    rumbleEnv.gain.linearRampToValueAtTime(0.42 * gainBase, t + dur * 0.34);
+    rumbleEnv.gain.linearRampToValueAtTime(0.64 * gainBase, t + dur * 0.52);
+    rumbleEnv.gain.exponentialRampToValueAtTime(0.0006, t + dur);
+    rumbleSrc.connect(rumbleFlt);
+    rumbleFlt.connect(rumbleEnv);
+    rumbleEnv.connect(interiorFilter);
+    rumbleSrc.start(t, Math.random() * 2.0);
+    rumbleSrc.stop(t + dur + 0.05);
+  }
+
+  function triggerThunder(intensity = 0.85, distM = 700, delaySec = 1.2) {
+    if (!enabled || !ctx) return;
+    const delayMs = Math.max(0, Math.round(delaySec * 1000));
+    if (delayMs < 30) {
+      synthThunderNow(intensity, distM);
+      return;
+    }
+    const timer = setTimeout(() => {
+      thunderTimers.delete(timer);
+      synthThunderNow(intensity, distM);
+    }, delayMs);
+    thunderTimers.add(timer);
+  }
+
   function triggerNpcStep(t, level = 0.14) {
     if (!ctx || !noiseBuffer || !npcPanner) return;
     const src = ctx.createBufferSource();
@@ -1116,6 +1200,8 @@ export function createSoundscape() {
       loadVoiceManifest('en');
     } else {
       clearBusVoiceTimers();
+      for (const timer of thunderTimers) clearTimeout(timer);
+      thunderTimers.clear();
       stopNpcVoice();
     }
     applyBusVolumes(0.18);
@@ -1127,32 +1213,44 @@ export function createSoundscape() {
     const t = ctx.currentTime;
     const windStr = weatherState?.windStrength ?? 0.35;
     const rainStr = weatherState?.rainStrength ?? 0;
+    const snowStr = weatherState?.snowStrength ?? 0;
+    const stormStr = weatherState?.stormStrength ?? 0;
+    const iceStr = weatherState?.iceStrength ?? 0;
+    const birdAct = weatherState?.birdActivity ?? 1.0;
+    const pollenStr = weatherState?.pollenStrength ?? 0;
     const wetness = weatherState?.wetness ?? 0;
     const daylight = weatherState?.daylight ?? 0.6;
 
     // 1. Weather beds & interior lowpass (real meadow_wind.ogg & bremen_rain.ogg crossfade smoothly over synth)
     const gust = 0.72 + 0.28 * Math.sin(nowSec * 0.42) + 0.15 * Math.sin(nowSec * 1.13);
-    const windAmt = THREE.MathUtils.clamp(windStr * 0.28 * gust, 0.02, 0.52);
+    const stormWindBoost = 1 + stormStr * 0.42 + snowStr * 0.22;
+    const windAmt = THREE.MathUtils.clamp(windStr * 0.28 * gust * stormWindBoost, 0.02, 0.62);
     const windSynthScale = foleyLoaded.meadow_wind ? 0.18 : 1.0;
     windGain.gain.setTargetAtTime(windAmt * windSynthScale, t, 0.25);
-    windFilter.frequency.setTargetAtTime(220 + windStr * 290 * gust, t, 0.25);
+    windFilter.frequency.setTargetAtTime(220 + windStr * 290 * gust + stormStr * 140, t, 0.25);
     if (windRealGain) {
       const windRealAmt = foleyLoaded.meadow_wind
-        ? THREE.MathUtils.clamp(windStr * 0.36 * gust, 0.025, 0.54)
+        ? THREE.MathUtils.clamp(windStr * 0.36 * gust * stormWindBoost, 0.025, 0.64)
         : 0.0;
       windRealGain.gain.setTargetAtTime(windRealAmt, t, 0.25);
     }
 
-    const rainAmt = THREE.MathUtils.clamp(rainStr * 0.48, 0, 0.5);
+    const rainAmt = THREE.MathUtils.clamp(rainStr * (0.48 + stormStr * 0.16), 0, 0.62);
     const rainActive = rainStr > 0.02;
     const rainSynthScale = foleyLoaded.bremen_rain && rainActive ? 0.15 : 1.0;
     rainGain.gain.setTargetAtTime(rainActive ? rainAmt * rainSynthScale : 0.0, t, 0.25);
     rainFilter.frequency.setTargetAtTime(1400 - rainStr * 520, t, 0.25);
     if (rainRealGain) {
       const rainRealAmt = foleyLoaded.bremen_rain && rainActive
-        ? THREE.MathUtils.clamp(rainStr * 0.52, 0, 0.56)
+        ? THREE.MathUtils.clamp(rainStr * (0.52 + stormStr * 0.16), 0, 0.64)
         : 0.0;
       rainRealGain.gain.setTargetAtTime(rainRealAmt, t, 0.25);
+    }
+
+    // Gentle summer dusk/night meadow crickets
+    if (pollenStr > 0.25 && daylight < 0.34 && rainStr < 0.2 && snowStr < 0.05 && nowSec >= nextCricketSec) {
+      triggerSummerCricket(t, 0.032 + Math.random() * 0.022);
+      nextCricketSec = nowSec + 1.4 + Math.random() * 3.1;
     }
 
     const inside = surfaceType === 'concrete_interior';
@@ -1265,9 +1363,10 @@ export function createSoundscape() {
       busMotorGain.gain.setTargetAtTime(0.0, t, 0.2);
     }
 
-    // 6. Pond water lap (+ real pond_water.ogg)
+    // 6. Pond water lap (+ real pond_water.ogg; hushes cleanly when Bremen ponds freeze over in Winter!)
     const pondPt = extractPoint(natureSnap?.nearestPond);
-    if (pondPt && pondPanner) {
+    const openWaterFactor = Math.max(0, 1 - iceStr * 0.92);
+    if (pondPt && pondPanner && openWaterFactor > 0.05) {
       const dist = Number.isFinite(natureSnap.nearestPond.dist)
         ? natureSnap.nearestPond.dist
         : hasListener
@@ -1275,7 +1374,7 @@ export function createSoundscape() {
           : 999;
       if (dist < 75) {
         setPannerPosition(pondPanner, pondPt.x, pondPt.y, pondPt.z, t, 0.15);
-        const fade = 1 - THREE.MathUtils.smoothstep(dist, 12, 72);
+        const fade = (1 - THREE.MathUtils.smoothstep(dist, 12, 72)) * openWaterFactor;
         const amp = (0.10 + windStr * 0.09) * fade;
         pondGain.gain.setTargetAtTime(foleyLoaded.pond_water ? amp * 0.16 : amp, t, 0.25);
         if (pondRealGain) {
@@ -1294,9 +1393,9 @@ export function createSoundscape() {
       if (pondRealGain) pondRealGain.gain.setTargetAtTime(0.0, t, 0.25);
     }
 
-    // 7. Daytime woodland songbirds (real bremen_birds.ogg bed + subtle accent FM chirps)
+    // 7. Daytime woodland songbirds (scaled by season — lush in Spring, quiet in Winter & storms)
     const woodPt = extractPoint(natureSnap?.nearestWoodland);
-    if (woodPt && birdsPanner && daylight > 0.2 && rainStr < 0.55) {
+    if (woodPt && birdsPanner && daylight > 0.2 && rainStr < 0.55 && stormStr < 0.3 && snowStr < 0.45 && birdAct > 0.1) {
       const dist = Number.isFinite(natureSnap.nearestWoodland.dist)
         ? natureSnap.nearestWoodland.dist
         : hasListener
@@ -1309,18 +1408,19 @@ export function createSoundscape() {
             const fade = 1 - THREE.MathUtils.smoothstep(dist, 18, 102);
             const dayFactor = THREE.MathUtils.smoothstep(daylight, 0.2, 0.45);
             const rainFactor = 1 - THREE.MathUtils.smoothstep(rainStr, 0.25, 0.55);
-            birdsRealGain.gain.setTargetAtTime(0.46 * fade * dayFactor * rainFactor, t, 0.35);
+            birdsRealGain.gain.setTargetAtTime(0.46 * fade * dayFactor * rainFactor * birdAct, t, 0.35);
           } else {
             birdsRealGain.gain.setTargetAtTime(0.0, t, 0.3);
           }
         }
         if (nowSec >= nextBirdSec) {
+          const paceMul = 1 / Math.max(0.35, birdAct);
           if (foleyLoaded.bremen_birds) {
-            triggerSongbirdPhrase(t, 0.35);
-            nextBirdSec = nowSec + 7.5 + Math.random() * 11.0;
+            triggerSongbirdPhrase(t, 0.35 * birdAct);
+            nextBirdSec = nowSec + (7.5 + Math.random() * 11.0) * paceMul;
           } else {
-            triggerSongbirdPhrase(t, 1.0);
-            nextBirdSec = nowSec + 1.9 + Math.random() * 4.2;
+            triggerSongbirdPhrase(t, Math.min(1.25, birdAct));
+            nextBirdSec = nowSec + (1.9 + Math.random() * 4.2) * paceMul;
           }
         }
       } else if (birdsRealGain) {
@@ -1509,6 +1609,14 @@ export function createSoundscape() {
       env.gain.setValueAtTime(0.001, t);
       env.gain.exponentialRampToValueAtTime(0.16 + runMix * 0.1, t + 0.01);
       env.gain.exponentialRampToValueAtTime(0.0005, t + 0.09);
+    } else if (surfaceType === 'snow') {
+      // Crisp powdery snow crunch (higher grain band + slightly longer dry-crystal compression)
+      filter.type = 'bandpass';
+      filter.frequency.value = 1950 + Math.random() * 680;
+      filter.Q.value = 1.15;
+      env.gain.setValueAtTime(0.001, t);
+      env.gain.exponentialRampToValueAtTime(0.18 + runMix * 0.11, t + 0.022);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.145);
     } else if (surfaceType === 'wet_turf') {
       filter.type = 'bandpass';
       filter.frequency.value = 1350 + Math.random() * 350;
@@ -1773,6 +1881,7 @@ export function createSoundscape() {
     setVolumes,
     update,
     triggerFootstep,
+    triggerThunder,
     playGolfStrike,
     playGolfBounce,
     playGolfWaterSplash,
