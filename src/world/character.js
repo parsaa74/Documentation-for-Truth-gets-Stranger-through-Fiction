@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { BIKE_GEOMETRY } from './cyclingBiomechanics.js';
 import {
   Fn,
   uv,
@@ -287,7 +288,12 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   let flashlightBlend = 0;
   let ridingBike = false;
   let ridingBikeState = null;
+  let ridingBikeKinematics = null;
   let pedalPhase = 0;
+  const tmpBikeUp = new THREE.Vector3(0, 1, 0);
+  const tmpBikeFwd = new THREE.Vector3(0, 0, 1);
+  const tmpBikeRight = new THREE.Vector3(-1, 0, 0);
+  const tmpBikeNormalMat = new THREE.Matrix3();
 
   // Smoothed locomotion kinematics for genuine weight, inertia & banking
   let smoothSpeed = 0;
@@ -1128,7 +1134,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     return flashlightOn;
   }
 
-  function setRidingBike(active, bikeState = null) {
+  function setRidingBike(active, bikeState = null, bikeKinematics = null) {
     const next = Boolean(active);
     if (next !== ridingBike) {
       ridingBike = next;
@@ -1143,9 +1149,12 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           activeGestureCancelling = false;
         }
         idleTimer = 0;
+      } else {
+        ridingBikeKinematics = null;
       }
     }
     ridingBikeState = next ? bikeState : null;
+    if (next && bikeKinematics) ridingBikeKinematics = bikeKinematics;
     contactShadow.visible = !ridingBike;
   }
 
@@ -1351,15 +1360,18 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
       if (isRidingNow) {
         const bState = ridingBikeState || physicsStep || physicsState;
-        const bHeading = typeof bState?.bikeHeading === 'number'
-          ? bState.bikeHeading
-          : (physicsStep.bikeHeading ?? physicsState.bikeHeading ?? facingYaw);
+        const bKin = ridingBikeKinematics;
+        const bio = bKin?.bio || null;
+
+        const bHeading = typeof bKin?.yaw === 'number'
+          ? bKin.yaw
+          : typeof bState?.bikeHeading === 'number'
+            ? bState.bikeHeading
+            : (physicsStep.bikeHeading ?? physicsState.bikeHeading ?? facingYaw);
         bikeSpeed = typeof bState?.bikeSpeed === 'number'
           ? bState.bikeSpeed
           : (physicsStep.bikeSpeed ?? rawSpeed);
-        bikeLean = typeof bState?.bikeLean === 'number'
-          ? bState.bikeLean
-          : (physicsStep.bikeLean ?? 0);
+        bikeLean = bio ? bio.totalBikeBank : (typeof bState?.bikeLean === 'number' ? bState.bikeLean : (physicsStep.bikeLean ?? 0));
         bikeSteer = typeof bState?.bikeSteer === 'number'
           ? bState.bikeSteer
           : (physicsStep.bikeSteer ?? 0);
@@ -1368,12 +1380,39 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         facingYaw = bHeading;
         const fwdX = Math.sin(facingYaw);
         const fwdZ = Math.cos(facingYaw);
+        const leftX = Math.cos(facingYaw);
+        const leftZ = -Math.sin(facingYaw);
 
-        // Position seated rider on bicycle saddle (y + 0.14, shifted -0.22 along bike heading)
-        root.position.set(wp.x - fwdX * 0.22, footY + 0.14, wp.z - fwdZ * 0.22);
+        const bikePosX = bKin ? bKin.position.x : wp.x;
+        const bikePosY = bKin ? bKin.position.y : footY;
+        const bikePosZ = bKin ? bKin.position.z : wp.z;
+        const slopePitch = bKin?.slopePitch ?? 0;
+
+        // Pro competitive riding pelvis positioning:
+        //  - Seated: sit-bones aligned flush onto saddle top (Y=1.02m, Z=-0.283m -> rootY = bikeY + 0.105m)
+        //  - Out-of-saddle sprint (Wiegetritt): lifts +0.165m & shifts +0.115m forward over BB while
+        //    the bicycle frame rocks underneath a stabilized core!
+        //  - Cornering: tracks corner lean laterally while keeping rider torso slightly more upright than bike!
+        const pelvisLiftY = bio ? bio.pelvisLiftY : 0;
+        const pelvisShiftZ = bio ? bio.pelvisShiftZ : 0;
+        const pelvisShiftX = bio ? bio.pelvisShiftX : 0;
+        const cornerLean = bio ? bio.cornerLean : bikeLean;
+        const sprintSway = bio ? bio.sprintSway : 0;
+        const riderBankPos = cornerLean + sprintSway * 0.22;
+        const saddleH = 0.96 + pelvisLiftY;
+        const latOffsetLeft = -Math.sin(riderBankPos) * saddleH + pelvisShiftX;
+        const bankDropY = -(1 - Math.cos(riderBankPos)) * 0.94;
+        const longOffsetFwd = BIKE_GEOMETRY.saddle.z + pelvisShiftZ;
+        const slopeOffsetY = -Math.sin(slopePitch) * longOffsetFwd;
+
+        root.position.set(
+          bikePosX + fwdX * longOffsetFwd + leftX * latOffsetLeft,
+          bikePosY + 0.125 + pelvisLiftY + bankDropY + slopeOffsetY,
+          bikePosZ + fwdZ * longOffsetFwd + leftZ * latOffsetLeft
+        );
         root.rotation.set(0, facingYaw, 0);
 
-        // Lock Idle clip weight to 1 and suppress walk/run/jump & idle gestures
+        // Lock Idle clip weight to 1 so our analytical pro-cycling IK builds from a clean rest frame
         activeGestureName = null;
         activeGestureWeight = 0;
         activeGestureCancelling = false;
@@ -1390,55 +1429,192 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         resetPelvisOffsetBeforeMixer();
         if (mixer) mixer.update(delta);
 
-        // Advance crank-pedaling cycle proportional to wheel travel
-        pedalPhase += (bikeSpeed * delta) / 0.28;
+        if (bio) {
+          pedalPhase = bio.crankPhase;
+        } else {
+          pedalPhase += (bikeSpeed * delta) / 0.28;
+        }
 
-        // Apply seated cycling + crank-pedaling bone pose banked by bikeLean
+        // Drive Werder Bremen scarf fluttering & banking at road cycling speed!
+        const targetScarfSwing = THREE.MathUtils.clamp(-cornerLean * 2.2 - sprintSway * 1.4, -1.4, 1.4);
+        smoothScarfSwing += (targetScarfSwing - smoothScarfSwing) * (1 - Math.exp(-delta * 9));
+        uScarfSpeed.value = Math.abs(bikeSpeed);
+        uScarfStride.value = pedalPhase;
+        uScarfSwing.value = smoothScarfSwing;
+
         root.updateMatrixWorld(true);
         tmpCharFwd.set(fwdX, 0, fwdZ).normalize();
-        tmpCharRight.set(-fwdZ, 0, fwdX).normalize();
-        tmpAxis.copy(tmpCharRight).negate();
+        tmpCharRight.set(-fwdZ, 0, fwdX).normalize(); // rider's RIGHT (-X local)
+        tmpAxis.copy(tmpCharRight).negate(); // rider's LEFT (+X local): +rot pitches forward!
 
-        // Centripetal bike lean banking across pelvis and spine
-        addWorldBoneRotation(bones.pelvis, tmpCharFwd, bikeLean * 0.65);
-        addWorldBoneRotation(bones.spine_01, tmpCharFwd, bikeLean * 0.22);
-        addWorldBoneRotation(bones.spine_02, tmpCharFwd, bikeLean * 0.13);
+        // 1. Competitive Pelvis & Flat-Back Spine Posture + Counter-Stabilized Core
+        const torsoFwd = bio ? bio.torsoForwardPitch : 0.48;
+        const torsoRollCounter = bio ? bio.torsoRollCounter : 0;
+        const hipPowerDrop = bio ? bio.hipPowerDrop : 0;
+        const shoulderTwist = bio ? bio.shoulderTwistYaw : 0;
+        const standMix = bio ? bio.standMix : 0;
+        const aeroMix = bio ? bio.aeroMix : 0;
+        const brakeMix = bio ? bio.brakeMix : 0;
 
-        // Athletic forward cycling lean
-        addWorldBoneRotation(bones.pelvis, tmpAxis, 0.14);
-        addWorldBoneRotation(bones.spine_01, tmpAxis, 0.22);
-        addWorldBoneRotation(bones.spine_02, tmpAxis, 0.22);
+        // Pelvis follows corner bank + subtle cadence hip drop (reduced during Wiegetritt core stabilization)
+        const pelvisBank = cornerLean * 0.68 + sprintSway * 0.24 + hipPowerDrop;
+        addWorldBoneRotation(bones.pelvis, tmpCharFwd, pelvisBank);
+        addWorldBoneRotation(bones.pelvis, tmpAxis, torsoFwd * 0.30 + slopePitch * 0.25);
 
-        // Counter-pitch head to look ahead down the road + smooth camera look-at
+        // Flat, athletic thoracic spine hinge + counter-roll so head/shoulders stay steady over rocking bike!
+        addWorldBoneRotation(bones.spine_01, tmpAxis, torsoFwd * 0.30);
+        addWorldBoneRotation(bones.spine_02, tmpAxis, torsoFwd * 0.26);
+        addWorldBoneRotation(bones.spine_03, tmpAxis, torsoFwd * 0.16);
+
+        addWorldBoneRotation(bones.spine_01, tmpCharFwd, torsoRollCounter * 0.38);
+        addWorldBoneRotation(bones.spine_02, tmpCharFwd, torsoRollCounter * 0.36);
+        addWorldBoneRotation(bones.spine_03, tmpCharFwd, torsoRollCounter * 0.26);
+
+        // Subtle shoulder power-stroke counter-rotation (pronounced during out-of-saddle sprinting)
+        if (Math.abs(shoulderTwist) > 0.002) {
+          addWorldBoneRotation(bones.spine_02, tmpWorldUp, shoulderTwist * 0.45);
+          addWorldBoneRotation(bones.spine_03, tmpWorldUp, shoulderTwist * 0.55);
+        }
+
+        // Pro head stabilization: counter-pitch cleanly to sight far down the road + look early into corner exit!
         const camAimYaw = physicsState.viewYaw + Math.PI;
         const relLookYaw = shortestAngleDiff(facingYaw, camAimYaw);
         const frontGate = 1.0 - THREE.MathUtils.smoothstep(Math.abs(relLookYaw), 1.4, 2.3);
-        const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw * frontGate, -0.95, 0.95);
+        const lookIntoTurn = bio ? bio.lookIntoTurnYaw : -bikeSteer * 0.16;
+        const desiredLookYaw = THREE.MathUtils.clamp(relLookYaw * frontGate + lookIntoTurn, -1.0, 1.0);
         const desiredLookPitch = THREE.MathUtils.clamp(physicsState.viewPitch, -0.44, 0.42) * frontGate;
-        smoothLookYaw += (desiredLookYaw - smoothLookYaw) * (1 - Math.exp(-delta * 9));
-        smoothLookPitch += (desiredLookPitch - smoothLookPitch) * (1 - Math.exp(-delta * 9));
+        smoothLookYaw += (desiredLookYaw - smoothLookYaw) * (1 - Math.exp(-delta * 10));
+        smoothLookPitch += (desiredLookPitch - smoothLookPitch) * (1 - Math.exp(-delta * 10));
 
-        addWorldBoneRotation(bones.head, tmpCharRight, 0.34 + smoothLookPitch * 0.45);
-        addWorldBoneRotation(bones.head, tmpWorldUp, smoothLookYaw * 0.48 - bikeSteer * 0.16);
+        const headCounterPitch = torsoFwd * 0.76 + slopePitch * 0.22;
+        addWorldBoneRotation(bones.neck_01, tmpCharRight, headCounterPitch * 0.44 + smoothLookPitch * 0.28);
+        addWorldBoneRotation(bones.head, tmpCharRight, headCounterPitch * 0.56 + smoothLookPitch * 0.42);
+        addWorldBoneRotation(bones.neck_01, tmpWorldUp, smoothLookYaw * 0.34);
+        addWorldBoneRotation(bones.head, tmpWorldUp, smoothLookYaw * 0.54);
+        // Keep horizon eyes level when banking sharply in corners
+        addWorldBoneRotation(bones.head, tmpCharFwd, -(cornerLean * 0.28 + sprintSway * 0.12));
 
-        // Arms reaching forward onto handlebars (subtle handlebar steer differential)
-        const steerReach = bikeSteer * 0.10;
-        addWorldBoneRotation(bones.upperarm_l, tmpCharRight, 0.78 + steerReach);
-        addWorldBoneRotation(bones.upperarm_l, tmpCharFwd, -0.14);
-        addWorldBoneRotation(bones.lowerarm_l, tmpCharRight, 0.32);
+        // 2. Exact 3D Analytical Two-Bone Arm IK -> Hands Glued to Live Handlebar Grips!
+        root.updateMatrixWorld(true);
+        if (bKin && bio) {
+          tmpBikeNormalMat.setFromMatrix4(bKin.tiltWorldMatrix);
+          tmpBikeUp.set(0, 1, 0).applyMatrix3(tmpBikeNormalMat).normalize();
+          tmpBikeFwd.set(0, 0, 1).applyMatrix3(tmpBikeNormalMat).normalize();
+          tmpBikeRight.set(-1, 0, 0).applyMatrix3(tmpBikeNormalMat).normalize();
 
-        const rArmScale = 1.0 - flashlightBlend * 0.85;
-        addWorldBoneRotation(bones.upperarm_r, tmpCharRight, (0.78 - steerReach) * rArmScale);
-        addWorldBoneRotation(bones.upperarm_r, tmpCharFwd, 0.14 * rArmScale);
-        addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, 0.32 * rArmScale);
+          tmpArmTargetL.copy(bio.gripLocalL).applyMatrix4(bKin.tiltWorldMatrix);
+          tmpArmTargetR.copy(bio.gripLocalR).applyMatrix4(bKin.tiltWorldMatrix);
 
-        // Alternating crank-pedaling kinematics on thighs & calves
-        const lUp = Math.sin(pedalPhase);
-        const rUp = Math.sin(pedalPhase + Math.PI);
-        addWorldBoneRotation(bones.thigh_l, tmpCharRight, 0.88 + lUp * 0.34);
-        addWorldBoneRotation(bones.calf_l, tmpAxis, 0.78 + lUp * 0.40);
-        addWorldBoneRotation(bones.thigh_r, tmpCharRight, 0.88 + rUp * 0.34);
-        addWorldBoneRotation(bones.calf_r, tmpAxis, 0.78 + rUp * 0.40);
+          // Athletic shock-absorbing elbow pole: downward + back; tucks narrow in aero breakaway, widens in sprint!
+          const elbowOut = THREE.MathUtils.lerp(0.28, 0.12, aeroMix) + standMix * 0.14 + brakeMix * 0.08;
+          const elbowDown = THREE.MathUtils.lerp(-0.76, -0.92, aeroMix);
+          const elbowBack = THREE.MathUtils.lerp(-0.48, -0.30, standMix);
+
+          tmpArmPoleL
+            .copy(tmpBikeUp).multiplyScalar(elbowDown)
+            .addScaledVector(tmpBikeFwd, elbowBack)
+            .addScaledVector(tmpBikeRight, -elbowOut)
+            .normalize();
+          tmpArmPoleR
+            .copy(tmpBikeUp).multiplyScalar(elbowDown)
+            .addScaledVector(tmpBikeFwd, elbowBack)
+            .addScaledVector(tmpBikeRight, elbowOut)
+            .normalize();
+
+          // Subtle clavicle protraction reaching smoothly toward handlebars
+          addWorldBoneRotation(bones.clavicle_l, tmpWorldUp, -0.10 - aeroMix * 0.06);
+          addWorldBoneRotation(bones.clavicle_r, tmpWorldUp, (0.10 + aeroMix * 0.06) * (1 - flashlightBlend * 0.9));
+          root.updateMatrixWorld(true);
+
+          solveExactTwoBoneArmIK(bones.upperarm_l, bones.lowerarm_l, bones.hand_l, tmpArmTargetL, tmpArmPoleL, 1.0);
+          for (const fn of LEFT_FINGER_BONES) {
+            addLocalBoneEuler(bones[fn], 0.68, 0, 0);
+          }
+
+          const rArmIkW = 1.0 - flashlightBlend * 0.92;
+          if (rArmIkW > 0.02) {
+            solveExactTwoBoneArmIK(bones.upperarm_r, bones.lowerarm_r, bones.hand_r, tmpArmTargetR, tmpArmPoleR, rArmIkW);
+            for (const fn of RIGHT_FINGER_BONES) {
+              addLocalBoneEuler(bones[fn], 0.68 * rArmIkW, 0, 0);
+            }
+          }
+
+          // 3. Exact 3D Analytical Two-Bone Leg IK -> 170mm Pro Pedal Stroke + 15°-22° Ankling + Pro Cornering!
+          tmpTargetAnkleL.copy(bio.ankleLocalL).applyMatrix4(bKin.tiltWorldMatrix);
+          tmpTargetAnkleR.copy(bio.ankleLocalR).applyMatrix4(bKin.tiltWorldMatrix);
+
+          // At standstill, lock left boot sole flush onto actual surveyed terrain height!
+          if (bio.leftFootOnGround > 0.05) {
+            const groundLeftY = terrainSystem.sampleTerrainHeight(tmpTargetAnkleL.x, tmpTargetAnkleL.z) + restAnkleHeight;
+            tmpTargetAnkleL.y = THREE.MathUtils.lerp(tmpTargetAnkleL.y, groundLeftY, bio.leftFootOnGround);
+          }
+
+          // Pro vertical sagittal knee tracking + inside-knee apex flare during fast cornering!
+          let kneeOutL = -0.35;
+          let kneeOutR = 0.35;
+          if (bio.insideKneeFlare > 0.02) {
+            if (bio.insideKneeSide > 0) {
+              kneeOutL -= bio.insideKneeFlare * 9.5;
+            } else if (bio.insideKneeSide < 0) {
+              kneeOutR += bio.insideKneeFlare * 9.5;
+            }
+          }
+          if (bio.leftFootOnGround > 0.1) {
+            kneeOutL -= bio.leftFootOnGround * 1.4;
+          }
+
+          // Realistic competitive ankling sole orientation (+solePitch = heel dropped, -solePitch = toe dipped)
+          const pL = bio.solePitchL;
+          const pR = bio.solePitchR;
+          tmpSoleUpL
+            .copy(bio.leftFootOnGround > 0.5 ? tmpWorldUp : tmpBikeUp)
+            .multiplyScalar(Math.cos(pL))
+            .addScaledVector(tmpBikeFwd, -Math.sin(pL))
+            .normalize();
+          tmpSoleUpR
+            .copy(tmpBikeUp)
+            .multiplyScalar(Math.cos(pR))
+            .addScaledVector(tmpBikeFwd, -Math.sin(pR))
+            .normalize();
+
+          solveExactTwoBoneLegIK(
+            bones.thigh_l,
+            bones.calf_l,
+            bones.foot_l,
+            restFootUpLocalL,
+            tmpTargetAnkleL,
+            tmpBikeFwd,
+            kneeOutL,
+            tmpBikeRight,
+            tmpSoleUpL,
+            1.0,
+            0.94
+          );
+          solveExactTwoBoneLegIK(
+            bones.thigh_r,
+            bones.calf_r,
+            bones.foot_r,
+            restFootUpLocalR,
+            tmpTargetAnkleR,
+            tmpBikeFwd,
+            kneeOutR,
+            tmpBikeRight,
+            tmpSoleUpR,
+            1.0,
+            0.94
+          );
+        } else {
+          const lUp = Math.sin(pedalPhase);
+          const rUp = Math.sin(pedalPhase + Math.PI);
+          addWorldBoneRotation(bones.upperarm_l, tmpCharRight, 0.85);
+          addWorldBoneRotation(bones.lowerarm_l, tmpCharRight, 0.32);
+          addWorldBoneRotation(bones.upperarm_r, tmpCharRight, 0.85 * (1 - flashlightBlend * 0.85));
+          addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, 0.32 * (1 - flashlightBlend * 0.85));
+          addWorldBoneRotation(bones.thigh_l, tmpCharRight, 0.84 + lUp * 0.34);
+          addWorldBoneRotation(bones.calf_l, tmpAxis, 0.88 + Math.cos(pedalPhase) * 0.38);
+          addWorldBoneRotation(bones.thigh_r, tmpCharRight, 0.84 + rUp * 0.34);
+          addWorldBoneRotation(bones.calf_r, tmpAxis, 0.88 + Math.cos(pedalPhase + Math.PI) * 0.38);
+        }
       } else {
         contactShadow.visible = true;
         root.position.set(wp.x, footY, wp.z);
@@ -2173,7 +2349,10 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
         const shoulderOffset = (isRidingNow ? 0.24 : flashlightOn ? 0.48 : 0.36) + camSwayX;
         const landCamDip = reduceMotion || isRidingNow ? 0 : Math.max(0, landingSpring) * 0.065;
-        const headY = footY + (isRidingNow ? 1.68 : 1.30) - landCamDip + camBobY;
+        const bikePostureCamY = isRidingNow && ridingBikeKinematics?.bio
+          ? ridingBikeKinematics.bio.standMix * 0.13 - ridingBikeKinematics.bio.aeroMix * 0.09
+          : 0;
+        const headY = footY + (isRidingNow ? 1.66 + bikePostureCamY : 1.30) - landCamDip + camBobY;
         desiredCamTarget.set(
           wp.x + cRightX * shoulderOffset + cFwdX * 1.45,
           headY + Math.sin(pitch) * 1.2 + slopeTargetY,

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, builtinAOContext, screenUV } from 'three/tsl';
+import { pass, mrt, output, normalView, screenUV } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
@@ -7,44 +7,47 @@ import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 export const QUALITY_TIERS = {
   balanced: {
     label: 'Balanced',
-    pixelRatioCap: 1.35,
-    shadowMapSize: 1536,
+    pixelRatioCap: 1.25,
+    shadowMapSize: 1024,
     csmCascades: 2,
+    csmMaxFar: 115,
     useGTAO: false,
-    useBloom: true,
-    grassScale: 0.55,
+    useBloom: false,
+    grassScale: 0.52,
     npcCullDist: 105,
     vehicleCullDist: 145,
-    shadowNpcDist: 35,
-    shadowVehicleDist: 55,
+    shadowNpcDist: 32,
+    shadowVehicleDist: 0,
     scrubCastShadow: false,
   },
   high: {
     label: 'High',
-    pixelRatioCap: 1.75,
-    shadowMapSize: 2048,
-    csmCascades: 3,
-    useGTAO: true,
+    pixelRatioCap: 1.5,
+    shadowMapSize: 1536,
+    csmCascades: 2,
+    csmMaxFar: 140,
+    useGTAO: false,
     useBloom: true,
-    grassScale: 1.0,
-    npcCullDist: 165,
-    vehicleCullDist: 230,
-    shadowNpcDist: 65,
-    shadowVehicleDist: 95,
-    scrubCastShadow: true,
+    grassScale: 0.88,
+    npcCullDist: 155,
+    vehicleCullDist: 210,
+    shadowNpcDist: 55,
+    shadowVehicleDist: 55,
+    scrubCastShadow: false,
   },
   ultra: {
     label: 'Ultra',
     pixelRatioCap: 2.0,
     shadowMapSize: 2048,
     csmCascades: 3,
+    csmMaxFar: 175,
     useGTAO: true,
     useBloom: true,
-    grassScale: 1.4,
-    npcCullDist: 240,
-    vehicleCullDist: 320,
-    shadowNpcDist: 105,
-    shadowVehicleDist: 145,
+    grassScale: 1.25,
+    npcCullDist: 230,
+    vehicleCullDist: 300,
+    shadowNpcDist: 95,
+    shadowVehicleDist: 115,
     scrubCastShadow: true,
   },
 };
@@ -113,9 +116,9 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
   try {
     csmNode = new CSMShadowNode(sunLight, {
       cascades: tierConfig.csmCascades,
-      maxFar: 185,
+      maxFar: tierConfig.csmMaxFar || 145,
       mode: 'practical',
-      lightMargin: 100,
+      lightMargin: 85,
     });
     csmNode.fade = true;
     sunLight.shadow.shadowNode = csmNode;
@@ -200,27 +203,35 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       const scenePass = pass(scene, camera);
 
       if (cfg.useGTAO && isWebGPU) {
-        const prePass = pass(scene, camera);
-        prePass.setMRT(mrt({ output: normalView }));
-        const preNormal = prePass.getTextureNode();
-        const preDepth = prePass.getTextureNode('depth');
-        const aoPass = ao(preDepth, preNormal, camera);
-        aoPass.resolutionScale = resolvedKey === 'ultra' ? 0.75 : 0.5;
+        // Single-pass MRT depth + view-normal extraction (avoids rendering the entire scene twice!)
+        scenePass.setMRT(mrt({ output, normal: normalView }));
+        const sceneColorBase = scenePass.getTextureNode('output');
+        const sceneNormal = scenePass.getTextureNode('normal');
+        const sceneDepth = scenePass.getTextureNode('depth');
+        const aoPass = ao(sceneDepth, sceneNormal, camera);
+        aoPass.resolutionScale = 0.5;
         aoPass.radius.value = 0.65;
-        aoPass.scale.value = 1.1;
+        aoPass.scale.value = 1.05;
         aoPass.distanceExponent.value = 1.4;
         const aoTex = aoPass.getTextureNode();
-        scenePass.contextNode = builtinAOContext(aoTex.sample(screenUV).r);
-      }
-
-      const sceneColor = scenePass.getTextureNode('output');
-      if (cfg.useBloom) {
-        // High HDR threshold (2.2) so daytime sky never blooms white, while glowing dusk projections halo softly
-        bloomNode = bloom(sceneColor, 0.14, 0.35, 2.2);
-        pipeline.outputNode = sceneColor.add(bloomNode);
+        const litWithAo = sceneColorBase.mul(aoTex.sample(screenUV).r.mix(1.0, 0.55));
+        if (cfg.useBloom) {
+          bloomNode = bloom(litWithAo, 0.14, 0.35, 2.2);
+          pipeline.outputNode = litWithAo.add(bloomNode);
+        } else {
+          bloomNode = null;
+          pipeline.outputNode = litWithAo;
+        }
       } else {
-        bloomNode = null;
-        pipeline.outputNode = sceneColor;
+        const sceneColor = scenePass.getTextureNode('output');
+        if (cfg.useBloom) {
+          // High HDR threshold (2.2) so daytime sky never blooms white, while glowing dusk projections halo softly
+          bloomNode = bloom(sceneColor, 0.14, 0.35, 2.2);
+          pipeline.outputNode = sceneColor.add(bloomNode);
+        } else {
+          bloomNode = null;
+          pipeline.outputNode = sceneColor;
+        }
       }
       renderPipeline = pipeline;
     } catch (err) {

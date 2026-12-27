@@ -240,6 +240,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     bikeSteer: 0,
     bikeLean: 0,
     bikeSpeed: 0,
+    bikeThrottle: 0,
+    bikeBraking: false,
+    bikeBoost: false,
     // Athletic hand-planted fence-vault state
     vaulting: false,
     vaultProgress: 0,
@@ -528,6 +531,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     state.bikeSpeed = 0;
     state.bikeSteer = 0;
     state.bikeLean = 0;
+    state.bikeThrottle = 0;
+    state.bikeBraking = false;
+    state.bikeBoost = false;
     state.vaulting = false;
     state.vaultProgress = 0;
     state.vaultCooldown = 0;
@@ -925,6 +931,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       bikeSteer: state.bikeSteer,
       bikeLean: state.bikeLean,
       bikeSpeed: state.bikeSpeed,
+      bikeThrottle: state.bikeThrottle,
+      bikeBraking: state.bikeBraking,
+      bikeBoost: state.bikeBoost,
       vaulting: state.vaulting,
       vaultProgress: state.vaultProgress,
       vaultYaw: state.vaultYaw,
@@ -1172,6 +1181,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       const wantsBrake = keys.has('Space') || forwardInput < -0.15 || analogBrake;
       const wantsBoost = keys.has('ShiftLeft') || keys.has('ShiftRight') || analogSprint;
       const maxForwardSpeed = wantsBoost ? BIKE_BOOST_SPEED : BIKE_CRUISE_SPEED;
+      state.bikeThrottle = throttle;
+      state.bikeBraking = Boolean(wantsBrake);
+      state.bikeBoost = Boolean(wantsBoost);
 
       if (wantsBrake && state.bikeSpeed > 0.04) {
         state.bikeSpeed = Math.max(0, state.bikeSpeed - BIKE_BRAKE_DECEL * delta);
@@ -1203,7 +1215,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.yaw += dHeading;
 
       const leanSpeedMix = THREE.MathUtils.smoothstep(absSpeed, 0.5, BIKE_BOOST_SPEED);
-      const targetLean = state.bikeSteer * (0.06 + 0.26 * leanSpeedMix) * dirSign;
+      const targetLean = state.bikeSteer * (0.07 + 0.31 * leanSpeedMix) * dirSign;
       state.bikeLean += (targetLean - state.bikeLean) * (1 - Math.exp(-delta * 8.5));
 
       state.velocityXZ.set(
@@ -1612,6 +1624,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       bikeSteer: state.bikeSteer,
       bikeLean: state.bikeLean,
       bikeSpeed: state.bikeSpeed,
+      bikeThrottle: state.bikeThrottle,
+      bikeBraking: state.bikeBraking,
+      bikeBoost: state.bikeBoost,
       worldPos: state.worldPos,
       eyePos: state.eyePos,
       vaulting: false,

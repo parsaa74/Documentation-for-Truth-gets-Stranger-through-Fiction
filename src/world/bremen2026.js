@@ -4,7 +4,7 @@ import {
   TOWER_ROTATION,
   seededRandom,
 } from '../config/site.js';
-import { loadCachedGltf, cloneStaticGltf } from './gltfAssets.js';
+import { loadCachedGltf, cloneStaticGltf, createInstancedGltfGroup } from './gltfAssets.js';
 
 /**
  * Modern 2026 Bremen vehicles, live Ludwig-Roselius-Allee traffic, animated
@@ -34,9 +34,9 @@ const MODEL_URLS = {
 };
 
 const QUALITY_TIERS = {
-  balanced: { cullDist: 170, shadowDist: 0 },
-  high: { cullDist: 250, shadowDist: 75 },
-  ultra: { cullDist: 340, shadowDist: 130 },
+  balanced: { cullDist: 145, shadowDist: 0 },
+  high: { cullDist: 210, shadowDist: 55 },
+  ultra: { cullDist: 300, shadowDist: 105 },
 };
 
 const BUS_WHEEL_NAMES = [
@@ -382,12 +382,20 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
   }
 
   /** Helper to mount a real static GLB prop into a positioned anchor group. */
-  function createRealPropSlot(urlKey, { shadowW = 0, shadowL = 0, batch = 2, groundFlush = false } = {}) {
+  function createRealPropSlot(
+    urlKey,
+    { shadowW = 0, shadowL = 0, batch = 2, groundFlush = false, castShadow = false } = {}
+  ) {
     const g = new THREE.Group();
     enqueueAssetLoad(batch, () =>
       loadCachedGltf(MODEL_URLS[urlKey])
         .then((gltf) => {
           const clone = cloneStaticGltf(gltf);
+          if (!castShadow) {
+            clone.traverse((o) => {
+              if (o.isMesh) o.castShadow = false;
+            });
+          }
           const box = gltf.userData.bbox;
           const size = gltf.userData.size;
           if (groundFlush && box && Number.isFinite(box.min.y)) {
@@ -456,8 +464,15 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
 
   const staticColliders = [];
   const parkedEntries = [];
+  const parkedByModel = new Map();
+  const parkedInstancedGroups = [];
+  const parkedFleetRoot = new THREE.Group();
+  parkedFleetRoot.name = 'Instanced 2026 Parked Bremen Fleet';
+  root.add(parkedFleetRoot);
+
   parkedSpecs.forEach((p, idx) => {
     const wy = sampleH(p.wx, p.wz);
+    const carYaw = p.yaw + (seededRandom(idx + 7, 3) - 0.5) * 0.05;
     staticColliders.push({
       x: p.wx,
       y: wy + 0.78,
@@ -468,22 +483,78 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
       yaw: p.yaw,
     });
     const modelKey = modernFleetPool[p.idx % modernFleetPool.length];
-    const y = sampleH(p.wx, p.wz);
-    const entry = {
-      group: null,
+    const placement = { x: p.wx, y: wy + 0.08, z: p.wz, yaw: carYaw, idx };
+    if (!parkedByModel.has(modelKey)) parkedByModel.set(modelKey, []);
+    parkedByModel.get(modelKey).push(placement);
+    parkedEntries.push({
       x: p.wx,
-      y: y + 0.08,
+      y: wy + 0.08,
       z: p.wz,
-      castingShadow: QUALITY_TIERS[qualityTier].shadowDist > 0,
+      castingShadow: false,
       shadowMeshes: null,
-    };
-    const car = createRealCarSlot(modelKey, idx, false, entry);
-    car.position.set(p.wx, y + 0.08, p.wz);
-    car.rotation.y = p.yaw + (seededRandom(idx + 7, 3) - 0.5) * 0.05;
-    entry.group = car;
-    root.add(car);
-    parkedEntries.push(entry);
+    });
   });
+
+  // Hydrate all 24 parked vehicles as 5 instanced GLB batches (collapses ~550 meshes -> ~90 InstancedMeshes!)
+  const unitShadowPlaneGeo = new THREE.PlaneGeometry(1, 1);
+  unitShadowPlaneGeo.rotateX(-Math.PI / 2);
+  const instShadowDummy = new THREE.Object3D();
+
+  for (const [modelKey, placements] of parkedByModel.entries()) {
+    enqueueAssetLoad(0, () =>
+      loadCachedGltf(MODEL_URLS[modelKey] || MODEL_URLS.eqs)
+        .then((gltf) => {
+          const castCarShadow = qualityTier === 'ultra';
+          const instGroup = createInstancedGltfGroup(gltf, placements, {
+            name: `Parked_${modelKey}_Instanced`,
+            castShadow: castCarShadow,
+            receiveShadow: true,
+          });
+          parkedFleetRoot.add(instGroup);
+          parkedInstancedGroups.push(instGroup);
+
+          // Single instanced contact shadow + Bremen EU front/rear plates for all instances of this model
+          const box = gltf.userData.bbox;
+          const size = gltf.userData.size;
+          if (size && box) {
+            const shadowInst = new THREE.InstancedMesh(unitShadowPlaneGeo, shadowMat, placements.length);
+            const pMat = plateMats[placements[0].idx % plateMats.length];
+            const plateInst = new THREE.InstancedMesh(plateGeo, pMat, placements.length * 2);
+            const plateY = Math.max(0.36, Math.min(0.58, size.y * 0.32));
+            const maxZ = box.max.z + 0.015;
+            const minZ = box.min.z - 0.015;
+            let pIdx = 0;
+
+            for (let i = 0; i < placements.length; i++) {
+              const pl = placements[i];
+              instShadowDummy.position.set(pl.x, pl.y + 0.03, pl.z);
+              instShadowDummy.rotation.set(0, pl.yaw, 0);
+              instShadowDummy.scale.set(size.x + 0.36, 1, size.z + 0.28);
+              instShadowDummy.updateMatrix();
+              shadowInst.setMatrixAt(i, instShadowDummy.matrix);
+
+              const sinY = Math.sin(pl.yaw);
+              const cosY = Math.cos(pl.yaw);
+              instShadowDummy.position.set(pl.x + sinY * maxZ, pl.y + plateY, pl.z + cosY * maxZ);
+              instShadowDummy.rotation.set(0, pl.yaw, 0);
+              instShadowDummy.scale.set(1, 1, 1);
+              instShadowDummy.updateMatrix();
+              plateInst.setMatrixAt(pIdx++, instShadowDummy.matrix);
+
+              instShadowDummy.position.set(pl.x + sinY * minZ, pl.y + plateY + 0.06, pl.z + cosY * minZ);
+              instShadowDummy.rotation.set(0, pl.yaw + Math.PI, 0);
+              instShadowDummy.scale.set(1, 1, 1);
+              instShadowDummy.updateMatrix();
+              plateInst.setMatrixAt(pIdx++, instShadowDummy.matrix);
+            }
+            shadowInst.instanceMatrix.needsUpdate = true;
+            plateInst.instanceMatrix.needsUpdate = true;
+            parkedFleetRoot.add(shadowInst, plateInst);
+          }
+        })
+        .catch(() => {})
+    );
+  }
   visibleParkedCount = parkedEntries.length;
 
   // =========================================================================
@@ -517,7 +588,7 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
   for (const offsetIdx of [0.5, 2.5]) {
     const [cx, cz] = towerToWorld(-48 + offsetIdx * 3.25, 40.6);
     const cy = sampleH(cx, cz);
-    const cg = createRealPropSlot('ev_charger', { shadowW: 1.0, shadowL: 0.85, batch: 1 });
+    const cg = createRealPropSlot('ev_charger', { shadowW: 1.0, shadowL: 0.85, batch: 1, castShadow: true });
     cg.name = 'swb / EnBW 300kW EV Hypercharger';
     cg.position.set(cx, cy + 0.06, cz);
     cg.rotation.y = TOWER_ROTATION;
@@ -580,46 +651,54 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
     { wx: -109.5, wz: 196.2, yaw: 0.142, bikes: 3, cargo: false, scooters: 1, label: 'Rennplatz Bus 25 Stop Bike Rack' },
   ];
   const bikeRackPositions = [];
+  const rackPropsByModel = new Map();
+  const rackShadowPlacements = [];
+  const hoopGeo = new THREE.TorusGeometry(0.38, 0.025, 6, 12, Math.PI);
+
   bikeClusters.forEach((cl, ci) => {
     const [cx, cz] = cl.wx !== undefined ? [cl.wx, cl.wz] : towerToWorld(cl.lx, cl.lz);
     bikeRackPositions.push({ x: cx, z: cz, yaw: cl.yaw, label: cl.label });
-    const cy = sampleH(cx, cz);
-    const cg = new THREE.Group();
-    cg.position.set(cx, cy + 0.08, cz);
-    cg.rotation.y = cl.yaw;
+    const cy = sampleH(cx, cz) + 0.08;
+    const cosY = Math.cos(cl.yaw);
+    const sinY = Math.sin(cl.yaw);
+    const toW = (lx, lz) => [cx + lx * cosY + lz * sinY, cz - lx * sinY + lz * cosY];
+
+    const hoopInst = new THREE.InstancedMesh(hoopGeo, alloyMat, cl.bikes);
     for (let i = 0; i < cl.bikes; i++) {
-      // Steel Bremen Anlehnbügel U-bar rack
-      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.025, 6, 12, Math.PI), alloyMat);
-      hoop.position.set(i * 1.18, 0.42, 0);
-      hoop.rotation.y = Math.PI / 2;
-      cg.add(hoop);
+      const [hx, hz] = toW(i * 1.18, 0);
+      instShadowDummy.position.set(hx, cy + 0.42, hz);
+      instShadowDummy.rotation.set(0, cl.yaw + Math.PI / 2, 0);
+      instShadowDummy.scale.set(1, 1, 1);
+      instShadowDummy.updateMatrix();
+      hoopInst.setMatrixAt(i, instShadowDummy.matrix);
 
       const bikeKey = cl.cargo && i === 0
         ? 'bike_cargo'
         : (ci + i) % 2 === 0
           ? 'bike_ebike'
           : 'bike_city';
-      const bike = createRealPropSlot(bikeKey, {
-        shadowW: 0.72,
-        shadowL: bikeKey === 'bike_cargo' ? 2.25 : 1.75,
-        batch: 2,
-      });
-      bike.position.set(i * 1.18 + 0.24, 0, 0.05);
-      bike.rotation.y = 0.08 * ((i % 2) ? 1 : -1);
-      cg.add(bike);
+      const [bx, bz] = toW(i * 1.18 + 0.24, 0.05);
+      const bYaw = cl.yaw + 0.08 * ((i % 2) ? 1 : -1);
+      if (!rackPropsByModel.has(bikeKey)) rackPropsByModel.set(bikeKey, []);
+      rackPropsByModel.get(bikeKey).push({ x: bx, y: cy, z: bz, yaw: bYaw });
+      rackShadowPlacements.push({ x: bx, y: cy + 0.025, z: bz, yaw: bYaw, w: 0.72, l: bikeKey === 'bike_cargo' ? 2.25 : 1.75 });
     }
+    hoopInst.instanceMatrix.needsUpdate = true;
+    root.add(hoopInst);
+
     for (let s = 0; s < cl.scooters; s++) {
-      const sc = createRealPropSlot('escooter', { shadowW: 0.85, shadowL: 1.75, batch: 2 });
-      sc.position.set(cl.bikes * 1.18 + 0.85 + s * 1.15, 0, 0.18);
-      sc.rotation.y = 0.28 + s * 0.35;
-      cg.add(sc);
+      const [sx, sz] = toW(cl.bikes * 1.18 + 0.85 + s * 1.15, 0.18);
+      const sYaw = cl.yaw + 0.28 + s * 0.35;
+      if (!rackPropsByModel.has('escooter')) rackPropsByModel.set('escooter', []);
+      rackPropsByModel.get('escooter').push({ x: sx, y: cy, z: sz, yaw: sYaw });
+      rackShadowPlacements.push({ x: sx, y: cy + 0.025, z: sz, yaw: sYaw, w: 0.85, l: 1.75 });
     }
-    root.add(cg);
+
     const rackSpan = cl.bikes * 1.18 + cl.scooters * 1.15 + 0.6;
     const midOff = rackSpan * 0.5 - 0.3;
     staticColliders.push({
       x: cx + midOff * Math.cos(cl.yaw),
-      y: cy + 0.65,
+      y: cy - 0.08 + 0.65,
       z: cz - midOff * Math.sin(cl.yaw),
       sx: rackSpan,
       sy: 1.25,
@@ -628,12 +707,40 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
     });
   });
 
+  // Hydrate all parked rack bikes, cargo bikes & scooters as 4 instanced batches!
+  if (rackShadowPlacements.length > 0) {
+    const rackShadows = new THREE.InstancedMesh(unitShadowPlaneGeo, shadowMat, rackShadowPlacements.length);
+    rackShadowPlacements.forEach((sp, i) => {
+      instShadowDummy.position.set(sp.x, sp.y, sp.z);
+      instShadowDummy.rotation.set(0, sp.yaw, 0);
+      instShadowDummy.scale.set(sp.w, 1, sp.l);
+      instShadowDummy.updateMatrix();
+      rackShadows.setMatrixAt(i, instShadowDummy.matrix);
+    });
+    rackShadows.instanceMatrix.needsUpdate = true;
+    root.add(rackShadows);
+  }
+  for (const [propKey, placements] of rackPropsByModel.entries()) {
+    enqueueAssetLoad(2, () =>
+      loadCachedGltf(MODEL_URLS[propKey])
+        .then((gltf) => {
+          const instGroup = createInstancedGltfGroup(gltf, placements, {
+            name: `Parked_${propKey}_Instanced`,
+            castShadow: false,
+            receiveShadow: true,
+          });
+          root.add(instGroup);
+        })
+        .catch(() => {})
+    );
+  }
+
   // DHL Packstation 142 (Real Draco GLB, grounded flush on terrain at exact position & yaw)
   {
     const px = -12.5;
     const pz = 238.0;
     const py = sampleH(px, pz) + 0.06;
-    const pg = createRealPropSlot('dhl_packstation', { batch: 1, groundFlush: true });
+    const pg = createRealPropSlot('dhl_packstation', { batch: 1, groundFlush: true, castShadow: true });
     pg.name = 'DHL Packstation 142 (2026)';
     pg.position.set(px, py, pz);
     pg.rotation.y = Math.PI + 0.12;
@@ -831,9 +938,15 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
   function setQualityTier(tier) {
     if (!QUALITY_TIERS[tier] || tier === qualityTier) return;
     qualityTier = tier;
-    parkedCheckTimer = Infinity; // force immediate parked car refresh on next update
+    parkedCheckTimer = Infinity;
+    const wantParkedShadow = tier === 'ultra';
+    for (const grp of parkedInstancedGroups) {
+      grp.userData.castingShadow = wantParkedShadow;
+      grp.traverse((o) => {
+        if (o.isMesh) o.castShadow = wantParkedShadow;
+      });
+    }
     if (QUALITY_TIERS[tier].shadowDist <= 0) {
-      for (const pe of parkedEntries) syncEntryCastShadow(pe, false);
       for (const a of trafficAgents) syncEntryCastShadow(a, false);
       syncEntryCastShadow(busEntry, false);
     }
@@ -941,28 +1054,38 @@ export function createBremen2026System(scene, terrainSystem, natureData = null, 
     const shadowDistSq = tierCfg.shadowDist * tierCfg.shadowDist;
     const farThrottleDistSq = (tierCfg.cullDist * 0.6) * (tierCfg.cullDist * 0.6);
 
-    // Lazily check parked cars every 0.5s
+    // Lazily check parked car fleet shadow/distance state every 0.5s
     parkedCheckTimer += dt;
     if (parkedCheckTimer >= 0.5) {
       parkedCheckTimer = 0;
       let visP = 0;
       let culP = 0;
+      let anyNearShadow = false;
       for (let i = 0; i < parkedEntries.length; i++) {
         const pe = parkedEntries[i];
         let vis = true;
-        let shouldCast = shadowEnabled;
         if (hasCam) {
           const dx = pe.x - camX;
           const dy = hasCamY ? pe.y - camY : 0;
           const dz = pe.z - camZ;
           const d2 = dx * dx + dy * dy + dz * dz;
           vis = d2 <= cullDistSq;
-          shouldCast = vis && shadowEnabled && d2 <= shadowDistSq;
+          if (vis && shadowEnabled && d2 <= shadowDistSq) anyNearShadow = true;
+        } else if (shadowEnabled) {
+          anyNearShadow = true;
         }
-        if (pe.group.visible !== vis) pe.group.visible = vis;
-        syncEntryCastShadow(pe, shouldCast);
         if (vis) visP++;
         else culP++;
+      }
+      parkedFleetRoot.visible = visP > 0;
+      const wantParkedShadow = qualityTier === 'ultra' && anyNearShadow;
+      for (const grp of parkedInstancedGroups) {
+        if (grp.userData.castingShadow !== wantParkedShadow) {
+          grp.userData.castingShadow = wantParkedShadow;
+          grp.traverse((o) => {
+            if (o.isMesh) o.castShadow = wantParkedShadow;
+          });
+        }
       }
       visibleParkedCount = visP;
       culledParkedCount = culP;

@@ -587,7 +587,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   let lastAnchorX = TOWER_POSITION.x + 18;
   let lastAnchorZ = TOWER_POSITION.z - 34;
 
-  const QUALITY_GRASS_SCALE = { balanced: 0.55, high: 1.0, ultra: 1.25 };
+  const QUALITY_GRASS_SCALE = { balanced: 0.42, high: 0.72, ultra: 1.15 };
   let qualityTier = 'high';
   let activeHeroCount = heroCount;
   let activeMidCount = midRingCount;
@@ -649,7 +649,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   // --- Tier 3A: Lightweight Curved 1.8 km Oval Turf Accent (World Space!) ---
   const trackGrass = new THREE.InstancedMesh(midTuftGeo, grassMat, baseTrackCount);
   trackGrass.name = 'Curved oval racecourse turf';
-  trackGrass.receiveShadow = true;
+  trackGrass.receiveShadow = false;
   const cosTr = Math.cos(TRACK_ROTATION);
   const sinTr = Math.sin(TRACK_ROTATION);
   const cosTw = Math.cos(TOWER_ROTATION);
@@ -709,7 +709,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   // --- Tier 3B: Sloping Foreground Lawn & Rewilded Eastern Sedge (World Space!) ---
   const lawnGrass = new THREE.InstancedMesh(midTuftGeo, grassMat, baseLawnCount);
   lawnGrass.name = 'Tower sloping lawn & eastern sedge';
-  lawnGrass.receiveShadow = true;
+  lawnGrass.receiveShadow = false;
 
   let placedLawn = 0;
   for (let i = 0; i < baseLawnCount * 1.65 && placedLawn < baseLawnCount; i++) {
@@ -797,7 +797,7 @@ export function createNatureSystem(scene, terrainSystem, qualityScale = 1.0, isO
   if (reedPositions.length > 0) {
     reedMesh = new THREE.InstancedMesh(reedClumpGeo, grassMat, reedPositions.length);
     reedMesh.name = 'Pond shoreline reeds & rail-post unmowed tufts';
-    reedMesh.receiveShadow = true;
+    reedMesh.receiveShadow = false;
     reedPositions.forEach(([wx, wz, scaleMul], i) => {
       dummy.position.set(wx, sampleTerrainHeight(wx, wz) - 0.04, wz);
       dummy.rotation.set(0, seededRandom(i, 93) * Math.PI * 2, 0);

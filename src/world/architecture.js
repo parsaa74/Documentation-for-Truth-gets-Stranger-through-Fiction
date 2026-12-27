@@ -25,6 +25,7 @@ import {
 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { batchStaticMeshes } from '../engine/meshBatcher.js';
 import {
   CONTEXT_UTM_ORIGIN,
   FLOOR_SPECS,
@@ -1612,6 +1613,22 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const wp = towerLocalToWorld(tc.x, 3.1, tc.z);
     archColliders.push({ type: 'cylinder', x: wp.x, y: wp.y, z: wp.z, r: tc.r + 0.15, h: 6.2 });
   }
+
+  // Batch static architectural subtrees by material & shadow state (collapses ~1,100 draw calls -> ~35!)
+  batchStaticMeshes(exteriorShellGroup, { exclude: cutawayParts, label: 'TowerShell' });
+  batchStaticMeshes(interior, {
+    exclude: consoleRigRefs.map((r) => r.dialGroup),
+    label: 'TowerInterior',
+  });
+  batchStaticMeshes(sideStair, { label: 'TowerSideStair' });
+  batchStaticMeshes(rearStair, {
+    exclude: rearDoors.map((d) => d.group),
+    label: 'TowerRearStair',
+  });
+  batchStaticMeshes(grandstandGroup, { label: 'Grandstand1907' });
+  batchStaticMeshes(toteGroup, { label: 'TotePavilion' });
+  batchStaticMeshes(skybridgeGroup, { label: 'TowerSkybridge' });
+  batchStaticMeshes(hotelDetailGroup, { label: 'AtlanticHotelDetail' });
 
   return {
     tower,

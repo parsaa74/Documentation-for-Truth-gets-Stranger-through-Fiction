@@ -27,157 +27,21 @@ import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createMinimap } from './ui/minimap.js';
 import { createTouchControls } from './ui/touchControls.js';
+import { queryDomRefs, escapeHtml, smoothstepEase as ease } from './ui/domRefs.js';
+import {
+  getLocalizedSeasonName,
+  getLocalizedWeatherName,
+  renderGolfHudView,
+  renderDialogueView,
+  renderJournalView,
+  syncProjectorPanelView,
+  syncSeasonAndWeatherView,
+} from './ui/hudRenderers.js';
+import { createLanguageBinder } from './ui/i18nBindings.js';
+import { createFrameStats } from './engine/frameStats.js';
+import { createDebugApi } from './game/debugApi.js';
 
-const dom = {
-  canvas: document.querySelector('#scene'),
-  openingCurtain: document.querySelector('#openingCurtain'),
-  loadingText: document.querySelector('#loadingText'),
-  titleMenu: document.querySelector('#titleMenu'),
-  titleLangEn: document.querySelector('#titleLangEn'),
-  titleLangDe: document.querySelector('#titleLangDe'),
-  btnStart: document.querySelector('#btnStart'),
-  btnOptions: document.querySelector('#btnOptions'),
-  btnExit: document.querySelector('#btnExit'),
-  btnReturnField: document.querySelector('#btnReturnField'),
-  optionsSheet: document.querySelector('#optionsSheet'),
-  btnCloseOptions: document.querySelector('#btnCloseOptions'),
-  optLang: document.querySelector('#optLang'),
-  optLangLabel: document.querySelector('#optLangLabel'),
-  optCameraMode: document.querySelector('#optCameraMode'),
-  optActivity: document.querySelector('#optActivity'),
-  optTouchControls: document.querySelector('#optTouchControls'),
-  audioToggle: document.querySelector('#audioToggle'),
-  audioMaster: document.querySelector('#audioMaster'),
-  audioMasterOut: document.querySelector('#audioMasterOut'),
-  audioAmbience: document.querySelector('#audioAmbience'),
-  audioAmbienceOut: document.querySelector('#audioAmbienceOut'),
-  audioSfx: document.querySelector('#audioSfx'),
-  audioSfxOut: document.querySelector('#audioSfxOut'),
-  audioVoices: document.querySelector('#audioVoices'),
-  audioVoicesOut: document.querySelector('#audioVoicesOut'),
-  audioVoicesLabel: document.querySelector('#audioVoicesLabel'),
-  flashlightToggle: document.querySelector('#flashlightToggle'),
-  presetDay: document.querySelector('#presetDay'),
-  presetDusk: document.querySelector('#presetDusk'),
-  presetNight: document.querySelector('#presetNight'),
-  modeExhibition: document.querySelector('#modeExhibition'),
-  modeLive: document.querySelector('#modeLive'),
-  seasonLabel: document.querySelector('#seasonLabel'),
-  seasonAuto: document.querySelector('#seasonAuto'),
-  seasonSpring: document.querySelector('#seasonSpring'),
-  seasonSummer: document.querySelector('#seasonSummer'),
-  seasonAutumn: document.querySelector('#seasonAutumn'),
-  seasonWinter: document.querySelector('#seasonWinter'),
-  timeScrubberWrap: document.querySelector('#timeScrubberWrap'),
-  eveningTime: document.querySelector('#eveningTime'),
-  eveningTimeLabel: document.querySelector('#eveningTimeLabel'),
-  weatherPreset: document.querySelector('#weatherPreset'),
-  dynamicWeatherToggle: document.querySelector('#dynamicWeatherToggle'),
-  weatherSummary: document.querySelector('#weatherSummary'),
-  qualityTier: document.querySelector('#qualityTier'),
-  gridToggle: document.querySelector('#gridToggle'),
-  splatFileInput: document.querySelector('#splatFileInput'),
-  splatStatus: document.querySelector('#splatStatus'),
-  doorPrompt: document.querySelector('#doorPrompt'),
-  nightHint: document.querySelector('#nightHint'),
-  fieldToast: document.querySelector('#fieldToast'),
-  shutterFlash: document.querySelector('#shutterFlash'),
-  dialogueBox: document.querySelector('#dialogueBox'),
-  dialogueSpeaker: document.querySelector('#dialogueSpeaker'),
-  dialogueRole: document.querySelector('#dialogueRole'),
-  dialogueText: document.querySelector('#dialogueText'),
-  dialoguePage: document.querySelector('#dialoguePage'),
-  journalSheet: document.querySelector('#journalSheet'),
-  btnCloseJournal: document.querySelector('#btnCloseJournal'),
-  journalSummary: document.querySelector('#journalSummary'),
-  journalProgressFill: document.querySelector('#journalProgressFill'),
-  journalQuestBadge: document.querySelector('#journalQuestBadge'),
-  journalQuestTitle: document.querySelector('#journalQuestTitle'),
-  journalQuestStage: document.querySelector('#journalQuestStage'),
-  journalQuestSteps: document.querySelector('#journalQuestSteps'),
-  journalLandmarks: document.querySelector('#journalLandmarks'),
-  journalNpcs: document.querySelector('#journalNpcs'),
-  journalPhotos: document.querySelector('#journalPhotos'),
-  btnResetJournal: document.querySelector('#btnResetJournal'),
-  projectorDeckBtn: document.querySelector('#projectorDeckBtn'),
-  projectorPanel: document.querySelector('#projectorPanel'),
-  projFloor0: document.querySelector('#projFloor0'),
-  projFloor1: document.querySelector('#projFloor1'),
-  projFloor2: document.querySelector('#projFloor2'),
-  projModeReactive: document.querySelector('#projModeReactive'),
-  projModeSynced: document.querySelector('#projModeSynced'),
-  projModeFreeze: document.querySelector('#projModeFreeze'),
-  projSpeed: document.querySelector('#projSpeed'),
-  projSpeedOut: document.querySelector('#projSpeedOut'),
-  projDesync: document.querySelector('#projDesync'),
-  projDesyncOut: document.querySelector('#projDesyncOut'),
-  projScrub: document.querySelector('#projScrub'),
-  projScrubOut: document.querySelector('#projScrubOut'),
-  projGridToggle: document.querySelector('#projGridToggle'),
-  projResetBtn: document.querySelector('#projResetBtn'),
-  btnCloseProjector: document.querySelector('#btnCloseProjector'),
-  placardModal: document.querySelector('#placardModal'),
-  placardFloor: document.querySelector('#placardFloor'),
-  placardTitle: document.querySelector('#placardTitle'),
-  placardSubtitle: document.querySelector('#placardSubtitle'),
-  placardBody: document.querySelector('#placardBody'),
-  btnClosePlacard: document.querySelector('#btnClosePlacard'),
-  bikeHud: document.querySelector('#bikeHud'),
-  bikeSpeedVal: document.querySelector('#bikeSpeedVal'),
-  dropOverlay: document.querySelector('#dropOverlay'),
-  minimapBtn: document.querySelector('#minimapBtn'),
-  minimapCanvas: document.querySelector('#minimapCanvas'),
-  minimapLocation: document.querySelector('#minimapLocation'),
-  golfHud: document.querySelector('#golfHud'),
-  golfHoleLabel: document.querySelector('#golfHoleLabel'),
-  golfHoleMeta: document.querySelector('#golfHoleMeta'),
-  golfRoundScore: document.querySelector('#golfRoundScore'),
-  golfPrevHole: document.querySelector('#golfPrevHole'),
-  golfNextHole: document.querySelector('#golfNextHole'),
-  golfModeCourse: document.querySelector('#golfModeCourse'),
-  golfModeRange: document.querySelector('#golfModeRange'),
-  golfScoutBtn: document.querySelector('#golfScoutBtn'),
-  golfCardBtn: document.querySelector('#golfCardBtn'),
-  golfExitBtn: document.querySelector('#golfExitBtn'),
-  golfBanner: document.querySelector('#golfBanner'),
-  golfBannerTitle: document.querySelector('#golfBannerTitle'),
-  golfBannerSub: document.querySelector('#golfBannerSub'),
-  golfDistPin: document.querySelector('#golfDistPin'),
-  golfLie: document.querySelector('#golfLie'),
-  golfWindArrow: document.querySelector('#golfWindArrow'),
-  golfWindVal: document.querySelector('#golfWindVal'),
-  golfCarry: document.querySelector('#golfCarry'),
-  golfTotal: document.querySelector('#golfTotal'),
-  golfApex: document.querySelector('#golfApex'),
-  golfBallSpeed: document.querySelector('#golfBallSpeed'),
-  golfSpin: document.querySelector('#golfSpin'),
-  golfPowerFill: document.querySelector('#golfPowerFill'),
-  golfTargetTick: document.querySelector('#golfTargetTick'),
-  golfSwingCursor: document.querySelector('#golfSwingCursor'),
-  golfSwingBtn: document.querySelector('#golfSwingBtn'),
-  golfClubPrev: document.querySelector('#golfClubPrev'),
-  golfClubNext: document.querySelector('#golfClubNext'),
-  golfClubName: document.querySelector('#golfClubName'),
-  golfClubCarry: document.querySelector('#golfClubCarry'),
-  golfShapeButtons: Array.from(document.querySelectorAll('[data-shape]')),
-  golfLoftButtons: Array.from(document.querySelectorAll('[data-loft]')),
-  golfScorecard: document.querySelector('#golfScorecard'),
-  golfScoreRows: document.querySelector('#golfScoreRows'),
-  golfResetRound: document.querySelector('#golfResetRound'),
-  golfCloseCard: document.querySelector('#golfCloseCard'),
-};
-
-function ease(t) {
-  return t * t * (3 - 2 * t);
-}
-
-function escapeHtml(text) {
-  return String(text ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+const dom = queryDomRefs();
 
 async function bootstrap() {
   const bootStartMs = performance.now();
@@ -342,64 +206,11 @@ async function bootstrap() {
   let golfLoadPromise = null;
 
   function renderGolfHud(snap) {
-    if (!dom.golfHud || !snap) return;
-    if (snap.playMode === 'range') {
-      dom.golfHoleLabel.textContent = 'Covered Driving Range';
-      dom.golfHoleMeta.textContent = `Shot #${snap.strokeCount} · Targets 50–200 m`;
-    } else {
-      dom.golfHoleLabel.textContent = `Hole ${snap.hole.number} · ${snap.hole.name}`;
-      dom.golfHoleMeta.textContent = `Par ${snap.hole.par} · ${snap.holeDistanceM} m · Stroke ${snap.strokeCount}`;
-    }
-    dom.golfRoundScore.textContent = golfFormatScoreToPar(snap.scoreToPar);
-    dom.golfModeCourse.classList.toggle('active', snap.playMode === 'course');
-    dom.golfModeRange.classList.toggle('active', snap.playMode === 'range');
-    dom.golfScoutBtn.classList.toggle('active', snap.scoutMode);
-
-    dom.golfBanner.classList.toggle('active', Boolean(snap.bannerText));
-    if (snap.bannerText) {
-      dom.golfBannerTitle.textContent = snap.bannerText;
-      dom.golfBannerSub.textContent = snap.bannerSub || '';
-    }
-
-    dom.golfDistPin.textContent =
-      snap.distToPinM < 20 ? `${snap.distToPinM.toFixed(1)} m` : `${Math.round(snap.distToPinM)} m`;
-    dom.golfLie.textContent = snap.lie;
-    dom.golfWindVal.textContent = `${snap.windSpeedKmh} km/h ${snap.windCardinal}`;
-    dom.golfWindArrow.style.transform = `rotate(${snap.windRelativeDeg}deg)`;
-
-    const t = snap.telemetry;
-    dom.golfCarry.textContent = t.carryM > 0 ? `${t.carryM} m` : '—';
-    dom.golfTotal.textContent = t.totalM > 0 ? `${t.totalM} m` : '—';
-    dom.golfApex.textContent = t.apexM > 0 ? `${t.apexM.toFixed(1)} m` : '—';
-    dom.golfBallSpeed.textContent = t.ballSpeedKmh > 0 ? `${t.ballSpeedKmh} km/h` : '—';
-    dom.golfSpin.textContent = t.spinRpm > 0 ? `${t.spinRpm}` : '—';
-
-    dom.golfClubName.textContent = `${snap.club.id} · ${snap.club.name}`;
-    dom.golfClubCarry.textContent = snap.club.putter
-      ? `Max roll ~${snap.club.carryM} m · DGM1 break`
-      : `Carry ~${snap.club.carryM} m · ${snap.club.loftDeg}°`;
-
-    dom.golfShapeButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.shape) === snap.shotShape));
-    dom.golfLoftButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.loft) === snap.loftBias));
-
-    const targetPct = 17.5 + Math.min(1.05, snap.targetPower) * 76;
-    dom.golfTargetTick.style.left = `${targetPct}%`;
-
-    if (snap.phase === 'idle') dom.golfSwingBtn.textContent = 'Swing (Space)';
-    else if (snap.phase === 'power') dom.golfSwingBtn.textContent = 'Lock Power';
-    else if (snap.phase === 'accuracy') dom.golfSwingBtn.textContent = 'Strike!';
-    else if (snap.phase === 'flight') dom.golfSwingBtn.textContent = 'Fast-Fwd';
-    else if (snap.phase === 'holeOut') dom.golfSwingBtn.textContent = 'Next Hole';
-
-    if (dom.golfScoreRows && golfHoles && golfHoleDistanceMeters) {
-      dom.golfScoreRows.innerHTML = snap.scorecard
-        .map((row, idx) => {
-          const dist = golfHoleDistanceMeters(golfHoles[idx]);
-          const cur = snap.playMode === 'course' && idx === snap.holeIndex ? ' class="current"' : '';
-          return `<tr data-hole="${idx}"${cur}><td>${row.hole}</td><td>${row.name}</td><td>${row.par}</td><td>${dist} m</td><td>${row.strokes ?? '—'}</td></tr>`;
-        })
-        .join('');
-    }
+    renderGolfHudView(dom, snap, {
+      formatScoreToPar: golfFormatScoreToPar,
+      holes: golfHoles,
+      holeDistanceMeters: golfHoleDistanceMeters,
+    });
   }
 
   async function ensureGolfLoaded() {
@@ -506,129 +317,15 @@ async function bootstrap() {
   }
 
   function renderDialogue(dlg) {
-    if (!dom.dialogueBox) return;
-    const isOpen = Boolean(dlg?.open);
-    dom.dialogueBox.classList.toggle('open', isOpen);
-    dom.dialogueBox.setAttribute('aria-hidden', String(!isOpen));
-    if (!isOpen) return;
-    if (dom.dialogueSpeaker) dom.dialogueSpeaker.textContent = dlg.speaker;
-    if (dom.dialogueRole) dom.dialogueRole.textContent = dlg.role;
-    if (dom.dialogueText) dom.dialogueText.textContent = dlg.text;
-    if (dom.dialoguePage) dom.dialoguePage.textContent = `${dlg.page} / ${dlg.total}`;
+    renderDialogueView(dom, dlg);
   }
 
   function renderJournal(snap) {
-    const data = snap || gameplay?.getJournalSnapshot?.();
-    if (!data || !dom.journalSummary || !dom.journalLandmarks || !dom.journalNpcs || !dom.journalPhotos) return;
-    dom.journalSummary.textContent = t('journal.summary', {
-      discovered: data.discoveredCount,
-      totalLandmarks: data.totalLandmarks,
-      met: data.metCount,
-      totalNpcs: data.totalNpcs,
-    });
-
-    const q = data.quest;
-    if (dom.journalProgressFill) {
-      const totalItems =
-        data.totalLandmarks + data.totalNpcs + (q?.totalStages || 0);
-      const doneItems =
-        data.discoveredCount + data.metCount + (q?.completedStages?.length || 0);
-      const pct = totalItems > 0 ? Math.min(100, (doneItems / totalItems) * 100) : 0;
-      dom.journalProgressFill.style.width = `${pct.toFixed(1)}%`;
-    }
-
-    if (q) {
-      if (dom.journalQuestBadge) {
-        dom.journalQuestBadge.textContent = q.completed ? t('journal.archiveComplete') : q.title;
-      }
-      if (dom.journalQuestTitle) {
-        dom.journalQuestTitle.textContent = q.completed
-          ? q.completionTitle
-          : q.activeStage?.title || q.title;
-      }
-      if (dom.journalQuestStage) {
-        dom.journalQuestStage.textContent = q.completed
-          ? `${q.totalStages} / ${q.totalStages}`
-          : t('journal.stageProgress', { stage: q.stageIndex + 1, total: q.totalStages });
-      }
-      if (dom.journalQuestSteps) {
-        const stepsHtml = q.completed
-          ? q.stages
-              .map(
-                (st) =>
-                  `<li class="done"><strong>✓ ${escapeHtml(st.title)}</strong></li>`
-              )
-              .join('')
-          : (q.activeStage?.objectives || [])
-              .map(
-                (obj) =>
-                  `<li class="${obj.done ? 'done' : ''}"><span>${obj.done ? '✓ ' : '◇ '}${escapeHtml(obj.label)}</span></li>`
-              )
-              .join('');
-        dom.journalQuestSteps.innerHTML = stepsHtml;
-      }
-    }
-
-    dom.journalLandmarks.innerHTML = data.landmarks
-      .map(
-        (lm) =>
-          `<li class="${lm.discovered ? 'done' : ''}"><strong>${lm.discovered ? '✓ ' : '◇ '}${escapeHtml(lm.title)}</strong><span>${escapeHtml(lm.discovered ? lm.note : lm.subtitle)}</span></li>`
-      )
-      .join('');
-    dom.journalNpcs.innerHTML = data.npcs
-      .map(
-        (n) =>
-          `<li class="${n.met ? 'done' : ''}"><strong>${n.met ? '✓ ' : '○ '}${escapeHtml(n.name)}</strong><span>${escapeHtml(n.role)}</span></li>`
-      )
-      .join('');
-    if (!data.photos.length) {
-      dom.journalPhotos.innerHTML = `<p class="journal-empty">${escapeHtml(t('journal.noPhotos'))}</p>`;
-    } else {
-      dom.journalPhotos.innerHTML = data.photos
-        .filter((p) => p.dataUrl)
-        .map(
-          (p) =>
-            `<figure class="journal-photo-card"><img src="${p.dataUrl}" alt="${escapeHtml(p.title)}"><figcaption>${escapeHtml(p.title)}</figcaption></figure>`
-        )
-        .join('');
-    }
+    renderJournalView(dom, snap || gameplay?.getJournalSnapshot?.());
   }
 
   function syncProjectorPanelUi(cs) {
-    if (!cs) return;
-    const floorBtns = [dom.projFloor0, dom.projFloor1, dom.projFloor2];
-    floorBtns.forEach((btn, idx) => {
-      if (!btn) return;
-      const on = Boolean(cs.floorsEnabled[idx]);
-      btn.classList.toggle('active', on);
-      btn.setAttribute('aria-pressed', String(on));
-    });
-
-    const modeMap = [
-      [dom.projModeReactive, 'reactive'],
-      [dom.projModeSynced, 'synced'],
-      [dom.projModeFreeze, 'freeze'],
-    ];
-    modeMap.forEach(([btn, mode]) => {
-      if (!btn) return;
-      const active = cs.mode === mode;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    });
-
-    if (dom.projSpeed) dom.projSpeed.value = String(cs.speedScale);
-    if (dom.projSpeedOut) dom.projSpeedOut.textContent = `${cs.speedScale.toFixed(2)}×`;
-    if (dom.projDesync) dom.projDesync.value = String(cs.desyncAmount);
-    if (dom.projDesyncOut) dom.projDesyncOut.textContent = `${Math.round(cs.desyncAmount * 100)}%`;
-    if (dom.projScrub) dom.projScrub.value = String(cs.scrubPhase);
-    if (dom.projScrubOut) dom.projScrubOut.textContent = `${Math.round(cs.scrubPhase * 100)}%`;
-
-    architecture.updateConsoleLeds({
-      ...cs,
-      paused: cs.mode === 'freeze',
-      floorEnabled: cs.floorsEnabled,
-      speed: cs.speedScale,
-    });
+    syncProjectorPanelView(dom, architecture, cs);
   }
 
   function setCalibrationGridState(enabled) {
@@ -908,49 +605,8 @@ async function bootstrap() {
   const weatherCtrl = new WeatherController();
   let weatherState = weatherCtrl.getState();
 
-  function getLocalizedSeasonName(seasonId) {
-    if (seasonId === 'auto') return t('options.season.exhibition');
-    return t(`options.season.${seasonId}`);
-  }
-
-  function getLocalizedWeatherName(descKey, fallback) {
-    const key = `options.weather.${descKey}`;
-    const localized = t(key);
-    return localized === key ? fallback : localized;
-  }
-
   function syncSeasonAndWeatherUi(state) {
-    const seasonButtons = [
-      [dom.seasonAuto, 'auto'],
-      [dom.seasonSpring, 'spring'],
-      [dom.seasonSummer, 'summer'],
-      [dom.seasonAutumn, 'autumn'],
-      [dom.seasonWinter, 'winter'],
-    ];
-    for (const [btn, id] of seasonButtons) {
-      if (!btn) continue;
-      const active = state.season === id;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    }
-    if (dom.eveningTime && state.mode === 'exhibition') {
-      dom.eveningTime.value = String(state.exhibitionMinute);
-    }
-    if (dom.eveningTimeLabel) dom.eveningTimeLabel.textContent = state.timeLabel;
-    if (dom.weatherPreset && dom.weatherPreset.value !== state.weatherPreset) {
-      dom.weatherPreset.value = state.weatherPreset;
-    }
-    if (dom.dynamicWeatherToggle) {
-      const dyn = Boolean(state.dynamicWeather);
-      dom.dynamicWeatherToggle.classList.toggle('active', dyn);
-      dom.dynamicWeatherToggle.textContent = dyn ? t('common.on') : t('common.off');
-      dom.dynamicWeatherToggle.setAttribute('aria-pressed', String(dyn));
-    }
-    if (dom.weatherSummary) {
-      const seasonText = getLocalizedSeasonName(state.effectiveSeason);
-      const weatherText = getLocalizedWeatherName(state.descriptionKey, state.description);
-      dom.weatherSummary.textContent = `${seasonText} · ${weatherText} · ${Math.round(state.weather.temperature_2m)}°C · ${Math.round(state.weather.wind_speed_10m)} km/h ${state.cardinalWind}`;
-    }
+    syncSeasonAndWeatherView(dom, state);
   }
 
   function applyWeather(state) {
@@ -1412,222 +1068,23 @@ async function bootstrap() {
   });
 
   // Bilingual English / Deutsch UI Switcher
-  function applyLanguage(lang) {
-    const activeLang = lang === 'de' ? 'de' : 'en';
-    document.documentElement.lang = activeLang;
-
-    if (dom.titleLangEn) {
-      dom.titleLangEn.classList.toggle('is-active', activeLang === 'en');
-      dom.titleLangEn.setAttribute('aria-pressed', String(activeLang === 'en'));
-    }
-    if (dom.titleLangDe) {
-      dom.titleLangDe.classList.toggle('is-active', activeLang === 'de');
-      dom.titleLangDe.setAttribute('aria-pressed', String(activeLang === 'de'));
-    }
-    if (dom.optLang) {
-      dom.optLang.value = activeLang;
-    }
-
-    const setText = (selOrEl, text) => {
-      const el = typeof selOrEl === 'string' ? document.querySelector(selOrEl) : selOrEl;
-      if (el) el.textContent = text;
-    };
-    const setAttr = (selOrEl, attr, val) => {
-      const el = typeof selOrEl === 'string' ? document.querySelector(selOrEl) : selOrEl;
-      if (el) el.setAttribute(attr, val);
-    };
-
-    // Title / Pause Menu & Exit Screen
-    setText(dom.btnStart, appState === 'paused' ? t('menu.resume') : t('menu.start'));
-    setText(dom.btnOptions, t('menu.options'));
-    setText(dom.btnExit, t('menu.exit'));
-    const menuKeyHint = document.querySelector('#titleMenu .menu-key-hint');
-    if (menuKeyHint) {
-      menuKeyHint.innerHTML = `<kbd>↑</kbd><kbd>↓</kbd> ${escapeHtml(t('menu.navigate'))} <span class="hint-sep">·</span> <kbd>Enter</kbd> ${escapeHtml(t('menu.select'))}`;
-    }
-    setText('#exitScreen .exit-note', t('exit.note'));
-    setText(dom.btnReturnField, t('exit.return'));
-
-    // Options Sheet
-    setAttr(dom.optionsSheet, 'aria-label', t('options.title'));
-    setText('#optionsSheet .options-head h2', t('options.title'));
-    setText(dom.btnCloseOptions, t('common.close'));
-    setAttr(dom.btnCloseOptions, 'aria-label', t('options.closeAria'));
-
-    const optGroupKeys = [
-      'options.group.experience',
-      'options.group.atmosphere',
-      'options.group.graphics',
-      'options.group.controls',
-      'options.group.archive',
-    ];
-    document.querySelectorAll('#optionsSheet .opt-group > h3').forEach((h3, i) => {
-      if (optGroupKeys[i]) h3.textContent = t(optGroupKeys[i]);
-    });
-
-    setText(dom.optLangLabel || document.querySelector('label[for="optLang"]'), t('options.language'));
-    setText('#optLang option[value="en"]', t('options.lang.en'));
-    setText('#optLang option[value="de"]', t('options.lang.de'));
-
-    setText('label[for="optCameraMode"]', t('options.camera'));
-    setText('#optCameraMode option[value="third"]', t('options.camera.third'));
-    setText('#optCameraMode option[value="first"]', t('options.camera.first'));
-
-    setText('label[for="optActivity"]', t('options.mode'));
-    setText('#optActivity option[value="pov"]', t('options.mode.pov'));
-    setText('#optActivity option[value="golf"]', t('options.mode.golf'));
-    setText('#optActivity option[value="projector"]', t('options.mode.projector'));
-    setText('#optActivity option[value="aerial"]', t('options.mode.aerial'));
-
-    setText('label[for="audioToggle"]', t('options.audio'));
-    syncAudioToggleUi(soundscape.enabled);
-    setText('label[for="audioMaster"]', t('options.audio.master'));
-    setText('label[for="audioAmbience"]', t('options.audio.ambience'));
-    setText('label[for="audioSfx"]', t('options.audio.sfx'));
-    setText(dom.audioVoicesLabel || document.querySelector('label[for="audioVoices"]'), t('options.audio.voices'));
-
-    setText('label[for="flashlightToggle"]', t('options.flashlight'));
-    syncFlashlightUi(character.isFlashlightOn());
-
-    setText('label[for="optTouchControls"]', t('options.touchControls'));
-    setText('#optTouchControls option[value="auto"]', t('common.auto'));
-    setText('#optTouchControls option[value="on"]', t('common.alwaysOn'));
-    setText('#optTouchControls option[value="off"]', t('common.off'));
-
-    setText(dom.modeExhibition?.closest('.opt-row')?.querySelector('label'), t('options.timeSource'));
-    setText(dom.modeExhibition, t('options.timeSource.exhibition'));
-    setText(dom.modeLive, t('options.timeSource.live'));
-    setText(dom.seasonLabel, t('options.season'));
-    setText(dom.seasonAuto, t('options.season.auto'));
-    setText(dom.seasonSpring, t('options.season.spring'));
-    setText(dom.seasonSummer, t('options.season.summer'));
-    setText(dom.seasonAutumn, t('options.season.autumn'));
-    setText(dom.seasonWinter, t('options.season.winter'));
-    setText(dom.presetDay?.closest('.opt-row')?.querySelector('label'), t('options.lightingPreset'));
-    setText(dom.presetDay, t('options.lighting.day'));
-    setText(dom.presetDusk, t('options.lighting.dusk'));
-    setText(dom.presetNight, t('options.lighting.night'));
-    setText('#timeScrubberWrap .opt-slider-head span', t('options.timeOfDay'));
-
-    setText('label[for="weatherPreset"]', t('options.weather'));
-    setText('#weatherPreset option[value="auto"]', t('options.weather.auto'));
-    setText('#weatherPreset option[value="clear"]', t('options.weather.clear'));
-    setText('#weatherPreset option[value="partly_cloudy"]', t('options.weather.partly_cloudy'));
-    setText('#weatherPreset option[value="golden_haze"]', t('options.weather.golden_haze'));
-    setText('#weatherPreset option[value="bremen_overcast"]', t('options.weather.bremen_overcast'));
-    setText('#weatherPreset option[value="drizzle"]', t('options.weather.drizzle'));
-    setText('#weatherPreset option[value="rain_shower"]', t('options.weather.rain_shower'));
-    setText('#weatherPreset option[value="thunderstorm"]', t('options.weather.thunderstorm'));
-    setText('#weatherPreset option[value="mist"]', t('options.weather.mist'));
-    setText('#weatherPreset option[value="snow_flurry"]', t('options.weather.snow_flurry'));
-    setText('#weatherPreset option[value="blizzard"]', t('options.weather.blizzard'));
-    setText('label[for="dynamicWeatherToggle"]', t('options.dynamicWeather'));
-    syncSeasonAndWeatherUi(weatherState);
-
-    setText('label[for="qualityTier"]', t('options.quality'));
-    setText('#qualityTier option[value="balanced"]', t('options.quality.balanced'));
-    setText('#qualityTier option[value="high"]', t('options.quality.high'));
-    setText('#qualityTier option[value="ultra"]', t('options.quality.ultra'));
-    setText('label[for="gridToggle"]', t('options.grid'));
-
-    const ctrlKeys = [
-      'controls.move',
-      'controls.runJump',
-      'controls.look',
-      'controls.interact',
-      'controls.photoJournal',
-      'controls.camera',
-      'controls.flashlight',
-      'controls.gesture',
-      'controls.dayNight',
-      'controls.seasonWeather',
-      'controls.mapGolf',
-      'controls.bicycle',
-      'controls.bikeBell',
-      'controls.projectorDesk',
-      'controls.menu',
-    ];
-    document.querySelectorAll('#optionsSheet .controls-list > div').forEach((row, i) => {
-      const dt = row.querySelector('dt');
-      if (dt && ctrlKeys[i]) dt.textContent = t(ctrlKeys[i]);
-      if (i === 2) {
-        const dd = row.querySelector('dd');
-        if (dd) dd.textContent = t('controls.lookValue');
-      }
-    });
-
-    setText('#optionsSheet a[href="./topology/"]', t('archive.topology'));
-    setText('#optionsSheet a[href="./map-sketches/"]', t('archive.sketches'));
-    setText('label[for="splatFileInput"]', t('archive.loadSplat'));
-    setText('#dropOverlay p', t('archive.dropHint'));
-
-    // Journal Sheet
-    setAttr(dom.journalSheet, 'aria-label', t('journal.title'));
-    setText('#journalSheet .options-head h2', t('journal.title'));
-    setText(dom.btnCloseJournal, t('common.close'));
-    setText(dom.journalLandmarks?.closest('.opt-group')?.querySelector('h3'), t('journal.landmarks'));
-    setText(dom.journalNpcs?.closest('.opt-group')?.querySelector('h3'), t('journal.locals'));
-    const contactHeader = dom.journalPhotos?.closest('.opt-group')?.querySelector('h3');
-    if (contactHeader) {
-      contactHeader.innerHTML = `${escapeHtml(t('journal.contactSheet'))} <span class="journal-hint">${escapeHtml(t('journal.contactHint'))}</span>`;
-    }
-    setText(dom.btnResetJournal, t('journal.clear'));
-
-    // Projector Desk
-    if (dom.projectorDeckBtn) {
-      dom.projectorDeckBtn.innerHTML = `${escapeHtml(t('projector.button'))} <kbd>P</kbd>`;
-    }
-    setAttr(dom.projectorPanel, 'aria-label', t('projector.title'));
-    setText('#projectorPanel .proj-title-wrap h2', t('projector.title'));
-    setText('#projectorPanel .proj-sub', t('projector.subtitle'));
-    setText(dom.btnCloseProjector, t('common.close'));
-    setAttr(dom.btnCloseProjector, 'aria-label', t('projector.closeAria'));
-    const projLabels = document.querySelectorAll('#projectorPanel .proj-label');
-    if (projLabels[0]) projLabels[0].textContent = t('projector.activeFloors');
-    if (projLabels[1]) projLabels[1].textContent = t('projector.playbackMode');
-    setText('#projFloor0 span:last-child', t('projector.f1'));
-    setText('#projFloor1 span:last-child', t('projector.f2'));
-    setText('#projFloor2 span:last-child', t('projector.f3'));
-    setText(dom.projModeReactive, t('projector.mode.reactive'));
-    setText(dom.projModeSynced, t('projector.mode.synced'));
-    setText(dom.projModeFreeze, t('projector.mode.freeze'));
-    setText('label[for="projSpeed"]', t('projector.reelSpeed'));
-    setText('label[for="projDesync"]', t('projector.floorDesync'));
-    setText('label[for="projScrub"]', t('projector.phaseScrub'));
-    const projGridLabel = dom.projGridToggle?.closest('label');
-    if (projGridLabel) {
-      let textNode = Array.from(projGridLabel.childNodes).find(
-        (n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim().length > 0
-      );
-      if (!textNode) {
-        textNode = document.createTextNode('');
-        projGridLabel.appendChild(textNode);
-      }
-      textNode.textContent = ` ${t('projector.calibrationGrid')}`;
-    }
-    setText(dom.projResetBtn, t('projector.reset'));
-
-    // Placard, Dialogue, Bike, Night & Minimap HUD
-    setAttr(dom.placardModal, 'aria-label', t('placard.aria'));
-    setText(dom.btnClosePlacard, t('common.close'));
-    setAttr(dom.btnClosePlacard, 'aria-label', t('placard.closeAria'));
-    const dialogueHint = document.querySelector('#dialogueBox .dialogue-hint');
-    if (dialogueHint) {
-      dialogueHint.innerHTML = `<kbd>E</kbd> ${escapeHtml(t('dialogue.hint'))}`;
-    }
-    setText('#bikeHud .bike-hud-hint', t('bike.hudHint'));
-    setText(dom.nightHint, t('night.hint'));
-    setAttr(dom.minimapBtn, 'title', t('minimap.title'));
-
-    // Refresh dynamic gameplay, journal, and open placard content
-    lastPromptKey = '';
-    gameplay.refreshLanguage?.();
-    renderJournal();
-    if (activePlacard?.id) {
-      const updatedPlacard = gameplay.getPlacardById?.(activePlacard.id);
-      if (updatedPlacard) openPlacard(updatedPlacard);
-    }
-  }
+  const applyLanguage = createLanguageBinder({
+    dom,
+    getAppState: () => appState,
+    getWeatherState: () => weatherState,
+    soundscape,
+    character,
+    gameplay,
+    syncAudioToggleUi,
+    syncFlashlightUi,
+    syncSeasonAndWeatherUi,
+    renderJournal,
+    getActivePlacard: () => activePlacard,
+    openPlacard,
+    resetPromptCache: () => {
+      lastPromptKey = '';
+    },
+  });
 
   dom.titleLangEn?.addEventListener('click', () => setLang('en'));
   dom.titleLangDe?.addEventListener('click', () => setLang('de'));
@@ -2123,191 +1580,70 @@ async function bootstrap() {
     });
   }
 
-  // Rolling 30-frame performance tracker
-  const FRAME_WINDOW = 30;
-  const frameTimesMs = new Float32Array(FRAME_WINDOW);
-  let frameCursor = 0;
-  let frameSamples = 0;
-
-  function getPerformanceStats() {
-    let sum = 0;
-    for (let i = 0; i < frameSamples; i++) sum += frameTimesMs[i];
-    const avgMs = frameSamples > 0 ? sum / frameSamples : 16.67;
-    const fps = avgMs > 0.001 ? 1000 / avgMs : 60;
-    const renderInfo = engine.renderer.info?.render;
-    return {
-      fps: Math.round(fps * 10) / 10,
-      frameTimeMs: Math.round(avgMs * 100) / 100,
-      drawCalls: renderInfo?.calls ?? 0,
-      triangles: renderInfo?.triangles ?? 0,
-    };
-  }
+  // Rolling frame-time / FPS tracker + optional `?perf=1` badge & auto-tier safeguard
+  const explicitTier = params.has('tier') || params.has('quality');
+  const frameStats = createFrameStats(engine, {
+    showOverlay: params.get('perf') === '1',
+    allowAutoDowngrade: !explicitTier,
+    onAutoDowngrade: (nextTier) => applyQualityTier(nextTier),
+  });
 
   // Debug & Automation Handle
-  window.__galoppWorld = {
-    start: () => startExperience(true),
-    setView,
-    setAppState: setBodyState,
-    setCameraMode: (m) => {
-      character.setCameraMode(m);
-      if (dom.optCameraMode) dom.optCameraMode.value = m;
-    },
-    setFlashlight: (on) => toggleFlashlightAction(Boolean(on)),
-    toggleFlashlight: () => toggleFlashlightAction(),
-    triggerGesture: (name) => character.triggerGesture(name),
-    jumpToMinute,
-    teleportPlayer: (wx, wz, yaw = 0) => {
-      if (bicycle.isRiding()) dismountBike(true);
-      const y = terrain.sampleTerrainHeight(wx, wz);
-      const eye = new THREE.Vector3(wx, y + 1.72, wz);
-      const look = new THREE.Vector3(wx - Math.sin(yaw) * 10, y + 1.6, wz - Math.cos(yaw) * 10);
-      physics.teleportEye(eye, look);
-      character.setPoseAt(wx, wz, yaw + Math.PI, y);
-      character.resetCameraSmooth();
-    },
-    teleportToTowerFloor,
-    setExhibitionMinute: (m) => {
-      if (dom.eveningTime) dom.eveningTime.value = String(m);
-      weatherCtrl.setExhibitionMinute(m);
-    },
-    setMode: (mode) => weatherCtrl.setMode(mode),
-    setSeason: (season, opts) => weatherCtrl.setSeason(season, opts),
-    cycleSeason: () => weatherCtrl.cycleSeason(),
-    setWeatherPreset: (p) => {
-      if (dom.weatherPreset) dom.weatherPreset.value = p;
-      weatherCtrl.setWeatherPreset(p);
-    },
-    cycleWeather: () => weatherCtrl.cycleWeatherPreset(),
-    setDynamicWeather: (enabled) => weatherCtrl.setDynamicWeather(enabled),
-    triggerLightning: (opts) => atmosphere.triggerLightning(opts),
-    interact: () => triggerPrimaryInteract(),
-    capturePhoto: () => triggerFieldPhoto(),
-    setJournalOpen,
-    mountBike,
-    dismountBike,
-    ringBikeBell,
-    setProjectorPanelOpen,
-    setProjectorState: (patch) => {
-      const next = projection.setConsoleState(patch);
-      gameplay.recordProjectorUsed();
-      return next;
-    },
-    openPlacard,
-    closePlacard,
-    ensureGolfLoaded,
-    applyQualityTier,
-    getLang,
-    setLang,
-    touchControls,
-    bicycle,
-    projection,
-    gameplay,
-    npcs,
-    bremen2026,
+  window.__galoppWorld = createDebugApi({
+    dom,
+    camera,
+    engine,
+    atmosphere,
+    terrain,
+    roadsAndPlaces,
     realSiteElements,
-    get golf() {
-      return golf;
+    nature,
+    projection,
+    character,
+    sleepingHorse,
+    bremen2026,
+    npcs,
+    bicycle,
+    physics,
+    gameplay,
+    soundscape,
+    touchControls,
+    weatherCtrl,
+    frameStats,
+    loadMs,
+    getState: () => ({
+      golf,
+      splats,
+      weatherState,
+      appState,
+      currentView,
+      optionsOpen,
+      journalOpen,
+      projectorDeskOpen,
+      activePlacard,
+      bellCount,
+      selectedMenuItemId: menuButtons[selectedMenuIdx]?.id ?? null,
+    }),
+    actions: {
+      startExperience,
+      setView,
+      setBodyState,
+      toggleFlashlightAction,
+      jumpToMinute,
+      teleportToTowerFloor,
+      triggerPrimaryInteract,
+      triggerFieldPhoto,
+      setJournalOpen,
+      mountBike,
+      dismountBike,
+      ringBikeBell,
+      setProjectorPanelOpen,
+      openPlacard,
+      closePlacard,
+      ensureGolfLoaded,
+      applyQualityTier,
     },
-    get splats() {
-      return splats;
-    },
-    getTelemetry: () => {
-      const jSnap = gameplay.getJournalSnapshot();
-      const projConsole = projection.getConsoleState();
-      const bikeState = bicycle.getState();
-      return {
-        backend: engine.backendLabel,
-        rapierReady: physics.rapierReady,
-        dgmLoaded: Boolean(terrain.dgmGrid),
-        characterLoaded: character.isLoaded(),
-        characterVisible: character.root.visible,
-        sleepingHorseLoaded: sleepingHorse.isLoaded(),
-        selectedMenuItem: menuButtons[selectedMenuIdx]?.id ?? null,
-        optionsOpen,
-        journalOpen,
-        projectorDeskOpen,
-        placardOpen: Boolean(activePlacard),
-        dialogueOpen: gameplay.isDialogueOpen(),
-        parkedCarCount: bremen2026.parkedCarCount,
-        trafficCount: bremen2026.trafficCount,
-        npcCount: npcs.npcCount,
-        journal: {
-          landmarks: jSnap.discoveredCount,
-          totalLandmarks: jSnap.totalLandmarks,
-          npcsMet: jSnap.metCount,
-          totalNpcs: jSnap.totalNpcs,
-          photos: jSnap.photos.length,
-        },
-        quest: jSnap.quest,
-        projector: {
-          ...projConsole,
-          panelOpen: projectorDeskOpen,
-          visibility: Math.round(projection.visibility * 1000) / 1000,
-          gridVisible: Boolean(dom.gridToggle?.checked),
-        },
-        bicycle: {
-          ...bikeState,
-          speedKmh: Math.round(Math.abs(physics.state.bikeSpeed || 0) * 3.6 * 10) / 10,
-          bellCount,
-        },
-        locomotionMode: physics.getLocomotionMode(),
-        qualityTier: engine.tier,
-        performance: getPerformanceStats(),
-        loadMs,
-        lazyModules: {
-          golf: Boolean(golf),
-          splats: Boolean(splats),
-          rapier: physics.rapierReady,
-          hydrated: {
-            character: character.isLoaded(),
-            bremen2026: bremen2026.isHydrated(),
-            npcs: npcs.isHydrated(),
-            bicycle: bikeState.assetsReady,
-          },
-        },
-        lod: {
-          npcs: npcs.getLodStats(),
-          vehicles: bremen2026.getLodStats(),
-        },
-        touchControls: touchControls.getState(),
-        audio: {
-          enabled: soundscape.enabled,
-          volumes: soundscape.getVolumes(),
-        },
-        lang: getLang(),
-        season: weatherState.season,
-        effectiveSeason: weatherState.effectiveSeason,
-        weatherPreset: weatherState.weatherPreset,
-        dynamicWeather: weatherState.dynamicWeather,
-        weatherDescription: weatherState.description,
-        temperatureC: Math.round(weatherState.weather.temperature_2m * 10) / 10,
-        snowCover: Math.round((weatherState.snowCover ?? 0) * 100) / 100,
-        rainStrength: Math.round((weatherState.rainStrength ?? 0) * 100) / 100,
-        snowStrength: Math.round((weatherState.snowStrength ?? 0) * 100) / 100,
-        stormStrength: Math.round((weatherState.stormStrength ?? 0) * 100) / 100,
-        iceStrength: Math.round((weatherState.iceStrength ?? 0) * 100) / 100,
-        cameraMode: character.getCameraMode(),
-        flashlightOn: character.isFlashlightOn(),
-        activeGesture: character.getActiveGesture(),
-        grounded: physics.state.grounded,
-        vaulting: physics.state.vaulting,
-        vaultableFenceCount: physics.vaultableFenceCount,
-        footTelemetry: character.getFootTelemetry(),
-        appState,
-        view: currentView,
-        treeCount: nature.treeCount,
-        grassCount: nature.grassCount,
-        roadCount: roadsAndPlaces.roadCount,
-        pathCount: roadsAndPlaces.pathCount,
-        realSiteZones: realSiteElements.zoneCount,
-        realSiteFlags: realSiteElements.flagCount,
-        realSiteColliders: realSiteElements.colliderCount,
-        totalStaticColliders: physics.staticColliderCount,
-        cameraPosition: camera.position.toArray().map((n) => Math.round(n * 10) / 10),
-        playerPosition: physics.state.worldPos.toArray().map((n) => Math.round(n * 10) / 10),
-      };
-    },
-  };
+  });
 
   // -------------------------------------------------------------------------
   // Main Real-Time Loop
@@ -2348,9 +1684,7 @@ async function bootstrap() {
     lastFrame = now;
     const nowSec = now * 0.001;
 
-    frameTimesMs[frameCursor] = rawMs;
-    frameCursor = (frameCursor + 1) % FRAME_WINDOW;
-    if (frameSamples < FRAME_WINDOW) frameSamples++;
+    frameStats.recordFrame(rawMs);
 
     let playerPos = null;
     let surfaceType = 'turf';
@@ -2411,7 +1745,9 @@ async function bootstrap() {
       physicsStep = pov;
 
       if (bicycle.isRiding()) {
-        character.setRidingBike(true, pov);
+        // Update bicycle physics/sway/world-matrices BEFORE character IK for zero 1-frame lag!
+        bicycle.update(delta, nowSec, pov.worldPos, pov, weatherState);
+        character.setRidingBike(true, pov, bicycle.getActiveBikeKinematics());
         if (dom.bikeSpeedVal) {
           dom.bikeSpeedVal.textContent = (Math.abs(pov.bikeSpeed || 0) * 3.6).toFixed(1);
         }
@@ -2506,7 +1842,9 @@ async function bootstrap() {
     sleepingHorse.update(nowSec, weatherState, camera.position);
     bremen2026.update(delta, weatherState, camera.position);
     npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState, camera.position);
-    bicycle.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, physicsStep, weatherState);
+    if (!bicycle.isRiding() || currentView !== 'pov' || appState !== 'playing') {
+      bicycle.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, physicsStep, weatherState);
+    }
     gameplay.update(nowSec, appState === 'playing' ? physics.state.worldPos : null);
     atmosphere.update(delta, weatherState);
     nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf ? golf.getBallPhysicsState() : null);

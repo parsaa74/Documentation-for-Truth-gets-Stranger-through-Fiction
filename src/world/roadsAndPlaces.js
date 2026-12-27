@@ -31,7 +31,8 @@ import {
   sampleOvalLoop,
   seededRandom,
 } from '../config/site.js';
-import { loadCachedGltf, cloneStaticGltf } from './gltfAssets.js';
+import { loadCachedGltf, createInstancedGltfGroup } from './gltfAssets.js';
+import { batchStaticMeshes } from '../engine/meshBatcher.js';
 
 const FURNITURE_MODEL_URLS = {
   park_bench: './assets/models/bremen2026/park_bench.glb',
@@ -1069,19 +1070,31 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   let furnitureHydratePromise = null;
   function hydrateAssets() {
     if (furnitureHydratePromise) return furnitureHydratePromise;
+    rootGroup.updateMatrixWorld(true);
+    const collectSlotTransforms = (slots) =>
+      slots.map((slot) => {
+        slot.updateMatrixWorld(true);
+        return { matrix: slot.matrixWorld.clone() };
+      });
     furnitureHydratePromise = Promise.all([
       loadCachedGltf(FURNITURE_MODEL_URLS.park_bench)
         .then((gltf) => {
-          for (const slot of benchSlots) {
-            if (slot.children.length === 0) slot.add(cloneStaticGltf(gltf));
-          }
+          const instBenches = createInstancedGltfGroup(gltf, collectSlotTransforms(benchSlots), {
+            name: 'Instanced Park Benches',
+            castShadow: true,
+            receiveShadow: true,
+          });
+          furnitureGroup.add(instBenches);
         })
         .catch(() => {}),
       loadCachedGltf(FURNITURE_MODEL_URLS.trash_bin)
         .then((gltf) => {
-          for (const slot of binSlots) {
-            if (slot.children.length === 0) slot.add(cloneStaticGltf(gltf));
-          }
+          const instBins = createInstancedGltfGroup(gltf, collectSlotTransforms(binSlots), {
+            name: 'Instanced Street Trash Bins',
+            castShadow: false,
+            receiveShadow: true,
+          });
+          furnitureGroup.add(instBins);
         })
         .catch(() => {}),
     ]);
@@ -1206,6 +1219,12 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       .setHex(0x2c4239)
       .lerp(new THREE.Color(0xcbd6e0), snow * 0.78);
   }
+
+  // Merge static procedural road/sign/stable/bridge/lamp geometry into minimal draw calls
+  batchStaticMeshes(rootGroup, {
+    exclude: [furnitureGroup],
+    label: 'RoadsAndPlaces',
+  });
 
   return {
     rootGroup,

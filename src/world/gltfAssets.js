@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { ensureMeshUvs } from '../engine/meshBatcher.js';
 
 /**
  * Shared Draco-enabled GLTF 2.0 asset loader & cache for 2026 Bremen vehicles,
@@ -20,12 +21,21 @@ gltfLoader.setDRACOLoader(dracoLoader);
 const cache = new Map();
 
 /** Polish MakeHuman/MPFB2 character materials (hair alphaTest, eyelashes, skin, wool). */
-export function polishCharacterMaterials(root) {
+export function polishCharacterMaterials(root, { keepFrustumCulled = true } = {}) {
+  ensureMeshUvs(root);
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = true;
     obj.receiveShadow = true;
-    obj.frustumCulled = false;
+    if (keepFrustumCulled && obj.geometry) {
+      if (!obj.geometry.boundingSphere) obj.geometry.computeBoundingSphere();
+      if (obj.geometry.boundingSphere && obj.isSkinnedMesh) {
+        obj.geometry.boundingSphere.radius = Math.max(obj.geometry.boundingSphere.radius, 2.2);
+      }
+      obj.frustumCulled = true;
+    } else {
+      obj.frustumCulled = false;
+    }
 
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) {
@@ -70,6 +80,7 @@ export function polishCharacterMaterials(root) {
 /** Enable shadow casting & receiving and compute bounding box on static GLTF assets. */
 function prepareStaticAsset(gltf) {
   gltf.scene.updateMatrixWorld(true);
+  ensureMeshUvs(gltf.scene);
   gltf.scene.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = true;
@@ -136,4 +147,72 @@ export function cloneSkinnedGltf(gltf) {
   const clone = SkeletonUtils.clone(gltf.scene);
   polishCharacterMaterials(clone);
   return clone;
+}
+
+/**
+ * Create an instanced group from a static GLB and an array of world placement transforms
+ * `{ x, y, z, yaw?, scale?, matrix? }`. Preserves every sub-mesh local transform inside
+ * the GLB while collapsing N identical clones into 1 InstancedMesh per GLB sub-mesh.
+ */
+export function createInstancedGltfGroup(gltf, placements, options = {}) {
+  const {
+    name = 'InstancedGltfGroup',
+    castShadow = false,
+    receiveShadow = true,
+    groundFlush = false,
+  } = options;
+
+  const group = new THREE.Group();
+  group.name = name;
+  if (!gltf?.scene || !Array.isArray(placements) || placements.length === 0) {
+    return group;
+  }
+
+  gltf.scene.updateMatrixWorld(true);
+  const rootInv = gltf.scene.matrixWorld.clone().invert();
+  const minYOffset = groundFlush && Number.isFinite(gltf.userData?.bbox?.min?.y) ? -gltf.userData.bbox.min.y : 0;
+
+  const subMeshes = [];
+  gltf.scene.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry || !obj.material) return;
+    const localMat = new THREE.Matrix4().multiplyMatrices(rootInv, obj.matrixWorld);
+    if (minYOffset !== 0) {
+      localMat.premultiply(new THREE.Matrix4().makeTranslation(0, minYOffset, 0));
+    }
+    subMeshes.push({ geometry: obj.geometry, material: obj.material, localMat });
+  });
+
+  const placementMat = new THREE.Matrix4();
+  const finalMat = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3(1, 1, 1);
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  for (const sub of subMeshes) {
+    const inst = new THREE.InstancedMesh(sub.geometry, sub.material, placements.length);
+    inst.castShadow = castShadow;
+    inst.receiveShadow = receiveShadow;
+    for (let i = 0; i < placements.length; i++) {
+      const p = placements[i];
+      if (p.matrix) {
+        placementMat.copy(p.matrix);
+      } else {
+        pos.set(p.x || 0, p.y || 0, p.z || 0);
+        euler.set(p.rotX || 0, p.yaw || p.rotY || 0, p.rotZ || 0, 'YXZ');
+        quat.setFromEuler(euler);
+        const s = p.scale ?? 1;
+        scl.set(s, s, s);
+        placementMat.compose(pos, quat, scl);
+      }
+      finalMat.multiplyMatrices(placementMat, sub.localMat);
+      inst.setMatrixAt(i, finalMat);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingBox();
+    inst.computeBoundingSphere();
+    group.add(inst);
+  }
+
+  return group;
 }

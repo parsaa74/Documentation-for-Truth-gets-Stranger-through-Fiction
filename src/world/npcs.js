@@ -9,6 +9,7 @@ import {
   cloneSkinnedGltf,
 } from './gltfAssets.js';
 import { getNpcQuestDialogue } from '../game/questData.js';
+import { computeProAnklingPitch } from './cyclingBiomechanics.js';
 import {
   getLang,
   NPC_ROLES_DE,
@@ -47,12 +48,14 @@ const BIKE_URLS = {
 const NATURAL_WALK_SPEED = 1.45;
 const NATURAL_RUN_SPEED = 4.65;
 
-const LOD_FULL_DIST = 45;
-const LOD_THROTTLE_DIST = 110;
+const LOD_FULL_DIST = 34;
+const LOD_THROTTLE_DIST = 80;
 const CULL_DIST_BY_TIER = {
-  low: 160,
-  medium: 220,
-  high: 320,
+  low: 95,
+  balanced: 95,
+  medium: 135,
+  high: 135,
+  ultra: 215,
 };
 
 const cosTw = Math.cos(TOWER_ROTATION);
@@ -65,9 +68,7 @@ function towerToWorld(lx, lz) {
 }
 
 function resolveCullDist(tier) {
-  if (tier === 'low') return CULL_DIST_BY_TIER.low;
-  if (tier === 'medium') return CULL_DIST_BY_TIER.medium;
-  return CULL_DIST_BY_TIER.high;
+  return CULL_DIST_BY_TIER[tier] ?? CULL_DIST_BY_TIER.high;
 }
 
 function buildPolylineSampler(points) {
@@ -103,6 +104,7 @@ function buildPolylineSampler(points) {
 // Reusable scratch math objects for zero-GC world-space skeletal pose layering
 const _worldUp = new THREE.Vector3(0, 1, 0);
 const _tmpRight = new THREE.Vector3();
+const _tmpBikeFwd = new THREE.Vector3();
 const _tmpParentQ = new THREE.Quaternion();
 const _tmpParentInvQ = new THREE.Quaternion();
 const _tmpLocalAxis = new THREE.Vector3();
@@ -735,24 +737,49 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
     rider.mixer.update(stepDt);
 
     c.bike.root.updateMatrixWorld(true);
-    // Character's local left axis (-charRight) pitches torso/thighs forward!
+    // Character's local left axis (+X) pitches torso forward; forward axis (+Z) rolls laterally
     _tmpRight.set(-Math.cos(p.yaw), 0, Math.sin(p.yaw)).normalize();
-    const pedal = (c.dist / 0.36) * 0.92;
+    const fwdX = Math.sin(p.yaw);
+    const fwdZ = Math.cos(p.yaw);
+    const pedal = (c.dist / 0.35) * 1.18;
+    const powerSin = Math.sin(pedal);
 
-    // Forward commuter lean + arms reaching cleanly to handlebars
-    addWorldBoneRotation(rider.bones.spine_01, _tmpRight, 0.14);
-    addWorldBoneRotation(rider.bones.spine_02, _tmpRight, 0.14);
-    addWorldBoneRotation(rider.bones.head, _tmpRight, -0.22);
-    addWorldBoneRotation(rider.bones.upperarm_l, _tmpRight, -0.82);
-    addWorldBoneRotation(rider.bones.upperarm_r, _tmpRight, -0.82);
-    addWorldBoneRotation(rider.bones.lowerarm_l, _tmpRight, -0.24);
-    addWorldBoneRotation(rider.bones.lowerarm_r, _tmpRight, -0.24);
+    // Subtle cadence bike sway & competitive road posture
+    const swayAxis = _tmpBikeFwd.set(fwdX, 0, fwdZ).normalize();
+    c.bike.root.rotation.z = -powerSin * 0.022;
+    addWorldBoneRotation(rider.bones.pelvis, _tmpRight, 0.12);
+    addWorldBoneRotation(rider.bones.pelvis, swayAxis, powerSin * 0.032);
+    addWorldBoneRotation(rider.bones.spine_01, _tmpRight, 0.18);
+    addWorldBoneRotation(rider.bones.spine_02, _tmpRight, 0.16);
+    addWorldBoneRotation(rider.bones.spine_02, _worldUp, -powerSin * 0.045);
+    addWorldBoneRotation(rider.bones.head, _tmpRight, -0.34);
 
-    // Smooth crank-circle pedaling on left & right thighs/calves
-    addWorldBoneRotation(rider.bones.thigh_l, _tmpRight, -0.62 + Math.sin(pedal) * 0.36);
-    addWorldBoneRotation(rider.bones.calf_l, _tmpRight, 0.74 + Math.cos(pedal) * 0.34);
-    addWorldBoneRotation(rider.bones.thigh_r, _tmpRight, -0.62 - Math.sin(pedal) * 0.36);
-    addWorldBoneRotation(rider.bones.calf_r, _tmpRight, 0.74 - Math.cos(pedal) * 0.34);
+    // Athletic shock-absorbing reach onto handlebars
+    addWorldBoneRotation(rider.bones.upperarm_l, _tmpRight, -0.84 + powerSin * 0.03);
+    addWorldBoneRotation(rider.bones.upperarm_r, _tmpRight, -0.84 - powerSin * 0.03);
+    addWorldBoneRotation(rider.bones.lowerarm_l, _tmpRight, -0.28);
+    addWorldBoneRotation(rider.bones.lowerarm_r, _tmpRight, -0.28);
+
+    // Phase-accurate circular crank-stroke kinematics (thigh + 90°-lagged calf + 16°-20° pro ankling!)
+    const lPhase = pedal + Math.PI;
+    const rPhase = pedal;
+    const lThigh = -0.68 - Math.cos(lPhase - 0.25) * 0.36;
+    const lCalf = 0.86 + Math.sin(lPhase + 0.55) * 0.42;
+    const rThigh = -0.68 - Math.cos(rPhase - 0.25) * 0.36;
+    const rCalf = 0.86 + Math.sin(rPhase + 0.55) * 0.42;
+
+    addWorldBoneRotation(rider.bones.thigh_l, _tmpRight, lThigh);
+    addWorldBoneRotation(rider.bones.calf_l, _tmpRight, lCalf);
+    addWorldBoneRotation(rider.bones.thigh_r, _tmpRight, rThigh);
+    addWorldBoneRotation(rider.bones.calf_r, _tmpRight, rCalf);
+
+    // Natural competitive ankling (16°-20° ROM)
+    if (rider.bones.foot_l) {
+      addWorldBoneRotation(rider.bones.foot_l, _tmpRight, -0.18 - computeProAnklingPitch(lPhase, 0.35));
+    }
+    if (rider.bones.foot_r) {
+      addWorldBoneRotation(rider.bones.foot_r, _tmpRight, -0.18 - computeProAnklingPitch(rPhase, 0.35));
+    }
   }
 
   // =========================================================================

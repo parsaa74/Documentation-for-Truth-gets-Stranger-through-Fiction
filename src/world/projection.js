@@ -582,10 +582,11 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
         const { i, x, z, gy, targetH, rotY, baseTiltX, baseTiltZ } = hp;
         const poseIdx = Math.min(poseCount - 1, Math.floor(seededRandom(i, 84) * poseCount));
         const model = new THREE.Group();
+        const castHorseShadow = i < 6;
         matNames.forEach((n) => {
           if (!poseFrames[poseIdx][n]) return;
           const m = new THREE.Mesh(poseFrames[poseIdx][n], matMap[n]);
-          m.castShadow = true;
+          m.castShadow = castHorseShadow;
           m.receiveShadow = true;
           model.add(m);
         });
@@ -607,6 +608,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
           model,
           x,
           z,
+          gy,
           baseScale: targetH,
           baseTiltX,
           baseTiltZ,
@@ -899,14 +901,41 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     // Update film, spill light, volumetric beams & dust motes each frame
     applyFloorOpticalState(lastInsideTower, energy);
 
-    // Draw 3-floor fractured Muybridge frames onto canvases
+    // Draw 3-floor fractured Muybridge frames onto canvases (throttled to ~24 FPS, skipped when hidden/static)
     const sliceGain = mode === 'reactive' ? desyncAmount / 0.65 : mode === 'synced' ? desyncAmount * 0.65 : 0;
+    const minDrawIntervalMs = isInsideTower ? 33 : energy > 0.04 ? 48 : 120;
     projectionFloors.forEach((f, floorIdx) => {
-      if (f.power <= 0.004 && !consoleState.floorsEnabled[floorIdx]) return;
+      if ((f.power <= 0.004 && !consoleState.floorsEnabled[floorIdx]) || !f.filmSurface.visible) return;
       const { canvas, ctx, texture: tex, video } = f;
       const w = canvas.width;
       const h = canvas.height;
       const ready = video.readyState >= 2;
+
+      // Skip redundant software Canvas2D renders + GPU texture uploads when image hasn't changed
+      const drawSig = `${mode}|${showGrid ? 1 : 0}|${ready ? video.currentTime.toFixed(2) : 'buf'}|${energy.toFixed(2)}|${f.phase.toFixed(2)}`;
+      if (f.lastDrawSig === drawSig && f.hasFrame) return;
+      if (f.lastCanvasDrawMs && nowMs - f.lastCanvasDrawMs < minDrawIntervalMs && f.hasFrame && !showGrid) {
+        return;
+      }
+      f.lastDrawSig = drawSig;
+      f.lastCanvasDrawMs = nowMs;
+
+      // Cache edge-feather gradients once per floor canvas
+      if (!f.hGrad) {
+        const hg = ctx.createLinearGradient(0, 0, w, 0);
+        hg.addColorStop(0, 'rgba(255,255,255,.58)');
+        hg.addColorStop(0.16, 'rgba(255,255,255,.92)');
+        hg.addColorStop(0.5, 'rgba(255,255,255,1)');
+        hg.addColorStop(0.84, 'rgba(255,255,255,.92)');
+        hg.addColorStop(1, 'rgba(255,255,255,.58)');
+        const vg = ctx.createLinearGradient(0, 0, 0, h);
+        vg.addColorStop(0, 'rgba(255,255,255,.72)');
+        vg.addColorStop(0.48, 'rgba(255,255,255,1)');
+        vg.addColorStop(1, 'rgba(255,255,255,.68)');
+        f.hGrad = hg;
+        f.vGrad = vg;
+      }
+
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
       ctx.filter = 'none';
@@ -930,23 +959,24 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
         ctx.drawImage(video, 0, 0, w, h);
         ctx.restore();
 
-        const slices = 9 + Math.floor(energy * 18);
-        for (let i = 0; i < slices && energy > 0.035 && sliceGain > 0.01; i++) {
-          const sy = Math.floor((i * video.videoHeight) / slices);
-          const sh = Math.ceil(video.videoHeight / slices);
-          const dy = Math.floor((i * h) / slices);
-          const dh = Math.ceil(h / slices) + 1;
-          const wave = Math.sin(elapsed * 8 + i * 2.31 + f.phase * 5);
-          const jump = (wave * energy * (20 + floorIdx * 17) + (Math.random() - 0.5) * energy * 18) * sliceGain;
+        const slices = Math.min(10, 5 + Math.floor(energy * 6));
+        if (energy > 0.045 && sliceGain > 0.01) {
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
-          ctx.globalAlpha = (0.14 + energy * 0.5) * Math.min(1.2, sliceGain);
-          ctx.filter = `grayscale(1) invert(1) contrast(2.3) sepia(1) saturate(4.5) hue-rotate(${floorIdx * 92 + i * 3}deg)`;
-          ctx.drawImage(video, 0, sy, video.videoWidth, sh, jump, dy, w, dh);
+          ctx.globalAlpha = (0.14 + energy * 0.45) * Math.min(1.2, sliceGain);
+          ctx.filter = `grayscale(1) invert(1) contrast(2.2) sepia(1) saturate(4.2) hue-rotate(${floorIdx * 92}deg)`;
+          for (let i = 0; i < slices; i++) {
+            const sy = Math.floor((i * video.videoHeight) / slices);
+            const sh = Math.ceil(video.videoHeight / slices);
+            const dy = Math.floor((i * h) / slices);
+            const dh = Math.ceil(h / slices) + 1;
+            const wave = Math.sin(elapsed * 8 + i * 2.31 + f.phase * 5);
+            const jump = (wave * energy * (20 + floorIdx * 17) + (Math.random() - 0.5) * energy * 18) * sliceGain;
+            ctx.drawImage(video, 0, sy, video.videoWidth, sh, jump, dy, w, dh);
+          }
           ctx.restore();
         }
       } else if (!f.hasFrame) {
-        // Warm archival placeholder silhouette while WebM stream initializes
         ctx.fillStyle = 'rgba(232, 224, 200, 0.85)';
         ctx.font = '500 20px Moderat, system-ui, sans-serif';
         ctx.fillText('Muybridge 1887 · buffering optical feed…', 28, 138);
@@ -954,7 +984,7 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
 
       if (energy > 0.1) {
         ctx.fillStyle = `rgba(235, 226, 192, ${energy * 0.34})`;
-        for (let i = 0; i < Math.floor(energy * 20); i++) {
+        for (let i = 0; i < Math.floor(energy * 16); i++) {
           const y = (i * 71 + floorIdx * 29 + Math.floor(elapsed * 90)) % h;
           ctx.fillRect(0, y, w, 1 + (i % 3));
         }
@@ -968,19 +998,9 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       if (!showGrid) {
         ctx.save();
         ctx.globalCompositeOperation = 'destination-in';
-        const hGrad = ctx.createLinearGradient(0, 0, w, 0);
-        hGrad.addColorStop(0, 'rgba(255,255,255,.58)');
-        hGrad.addColorStop(0.16, 'rgba(255,255,255,.92)');
-        hGrad.addColorStop(0.5, 'rgba(255,255,255,1)');
-        hGrad.addColorStop(0.84, 'rgba(255,255,255,.92)');
-        hGrad.addColorStop(1, 'rgba(255,255,255,.58)');
-        ctx.fillStyle = hGrad;
+        ctx.fillStyle = f.hGrad;
         ctx.fillRect(0, 0, w, h);
-        const vGrad = ctx.createLinearGradient(0, 0, 0, h);
-        vGrad.addColorStop(0, 'rgba(255,255,255,.72)');
-        vGrad.addColorStop(0.48, 'rgba(255,255,255,1)');
-        vGrad.addColorStop(1, 'rgba(255,255,255,.68)');
-        ctx.fillStyle = vGrad;
+        ctx.fillStyle = f.vGrad;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
       } else {
@@ -1002,11 +1022,10 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       tex.needsUpdate = true;
     });
 
-    // Subtle breathing on the 15 stationary white horses
+    // Subtle breathing on the 15 stationary white horses (using precomputed ground elevation)
     whiteHorses.forEach((horse) => {
       const p = nowMs * 0.00055 + horse.phase;
-      const gy = terrainAtTrackLocal(horse.x, horse.z) + 0.02;
-      horse.group.position.set(horse.x, gy + Math.sin(p) * 0.006, horse.z);
+      horse.group.position.set(horse.x, horse.gy + Math.sin(p) * 0.006, horse.z);
       horse.group.rotation.z = horse.baseTiltZ + Math.sin(p * 0.73) * 0.0025;
       horse.group.rotation.x = horse.baseTiltX + Math.cos(p * 0.61) * 0.0015;
       const breath = 1 + Math.sin(p * 1.17) * 0.0018;

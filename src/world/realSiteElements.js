@@ -18,6 +18,7 @@ import {
   sampleOvalLoop,
   seededRandom,
 } from '../config/site.js';
+import { batchStaticMeshes } from '../engine/meshBatcher.js';
 
 /**
  * Real-world 2025/2026 Galopprennbahn Bremen site elements grounded directly in the
@@ -2054,6 +2055,12 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     sandFootingMat.roughness = THREE.MathUtils.lerp(0.94, 0.62, wet * 0.7);
     sandFootingMat.color.setHex(0xd4c39c).lerp(new THREE.Color(0xd8e2ec), snow * 0.76);
   }
+
+  // Merge ~875 static site-element meshes by material & shadow state while preserving wind-rotated flags
+  batchStaticMeshes(root, {
+    exclude: windFlags.map((wf) => wf.mesh),
+    label: 'RealSite2026',
+  });
 
   return {
     root,

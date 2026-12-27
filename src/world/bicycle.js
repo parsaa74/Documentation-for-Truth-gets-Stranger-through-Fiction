@@ -1,13 +1,14 @@
 import * as THREE from 'three/webgpu';
 import { TOWER_ROTATION, towerLocalToWorld } from '../config/site.js';
 import { loadCachedGltf, cloneStaticGltf } from './gltfAssets.js';
+import { BIKE_GEOMETRY, createCyclingController } from './cyclingBiomechanics.js';
 
 const BIKE_GLB_URL = './assets/models/bremen2026/bike_ebike.glb';
-const WHEEL_RADIUS = 0.35;
-const FRONT_HUB_Y = 0.31;
-const FRONT_HUB_Z = 0.44;
-const REAR_HUB_Y = 0.31;
-const REAR_HUB_Z = -0.55;
+const WHEEL_RADIUS = BIKE_GEOMETRY.wheelRadius;
+const FRONT_HUB_Y = BIKE_GEOMETRY.frontHub.y;
+const FRONT_HUB_Z = BIKE_GEOMETRY.frontHub.z;
+const REAR_HUB_Y = BIKE_GEOMETRY.rearHub.y;
+const REAR_HUB_Z = BIKE_GEOMETRY.rearHub.z;
 const PARKED_TILT_RAD = 0.11;
 const PICKUP_RING_MAX_DIST = 10.0;
 
@@ -249,6 +250,8 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
       tiltZ: PARKED_TILT_RAD,
       slopePitch: 0,
       hydrated: false,
+      shadowMeshes: [],
+      castingShadow: false,
     };
   });
 
@@ -256,6 +259,15 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
   let hydratePromise = null;
   let riding = false;
   let activeBikeIndex = -1;
+  const cyclingCtrl = createCyclingController();
+  const activeKinematics = {
+    bio: cyclingCtrl.getState(),
+    tiltWorldMatrix: new THREE.Matrix4(),
+    rootWorldMatrix: new THREE.Matrix4(),
+    position: new THREE.Vector3(),
+    yaw: 0,
+    slopePitch: 0,
+  };
 
   function hydrateAssets() {
     if (hydratePromise) return hydratePromise;
@@ -265,6 +277,15 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
           if (bike.hydrated) continue;
           const clone = cloneStaticGltf(gltf);
           const { frontPivot, rearPivot } = setupWheelPivots(clone);
+          const sMeshes = [];
+          clone.traverse((o) => {
+            if (o.isMesh) {
+              o.castShadow = false;
+              sMeshes.push(o);
+            }
+          });
+          bike.shadowMeshes = sMeshes;
+          bike.castingShadow = false;
           bike.modelHolder.add(clone);
           bike.frontPivot = frontPivot;
           bike.rearPivot = rearPivot;
@@ -320,6 +341,7 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
 
     riding = true;
     activeBikeIndex = idx;
+    cyclingCtrl.reset();
     for (const b of bikes) {
       b.pickupRing.visible = false;
     }
@@ -426,6 +448,20 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
     for (const bike of bikes) {
       const isActive = riding && bike.index === activeBikeIndex;
 
+      // Distance-gated real-time shadows (contact shadow decal covers far view)
+      if (bike.shadowMeshes.length > 0) {
+        const distToPlayer = playerPos
+          ? Math.hypot(playerPos.x - bike.root.position.x, playerPos.z - bike.root.position.z)
+          : 999;
+        const shouldCast = isActive || distToPlayer < 42;
+        if (bike.castingShadow !== shouldCast) {
+          bike.castingShadow = shouldCast;
+          for (let i = 0; i < bike.shadowMeshes.length; i++) {
+            bike.shadowMeshes[i].castShadow = shouldCast;
+          }
+        }
+      }
+
       if (isActive) {
         const posSrc = bikeMotionState?.worldPos || playerPos;
         if (posSrc) {
@@ -439,7 +475,6 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
         bike.yaw = heading;
         bike.root.rotation.set(0, heading, 0);
 
-        const lean = typeof bikeMotionState?.bikeLean === 'number' ? bikeMotionState.bikeLean : 0;
         const signedSpeed = typeof bikeMotionState?.bikeSpeed === 'number'
           ? bikeMotionState.bikeSpeed
           : (bikeMotionState?.speed ?? 0);
@@ -458,11 +493,24 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
         const targetPitch = THREE.MathUtils.clamp(-Math.atan2(hAhead - hBehind, 1.1), -0.32, 0.32);
         bike.slopePitch += (targetPitch - bike.slopePitch) * tiltBlend;
 
-        // Zero kickstand tilt when ridden; bank naturally with bikeLean
-        bike.tiltZ += (lean - bike.tiltZ) * tiltBlend;
-        bike.tiltGroup.rotation.set(bike.slopePitch, 0, bike.tiltZ);
+        // Step competitive cycling biomechanics (corner lean + counter-phase Wiegetritt bike sway!)
+        const bio = cyclingCtrl.step(dt, bikeMotionState, bike.slopePitch);
 
-        // Spin both wheels around exact hub axle pivots without mutating shared geometries
+        // Bank frame smoothly with corner lean + rhythmic out-of-saddle sprint rock
+        const bankBlend = 1 - Math.exp(-dt * 18);
+        bike.tiltZ += (bio.totalBikeBank - bike.tiltZ) * bankBlend;
+        bike.tiltGroup.rotation.set(bike.slopePitch, 0, bike.tiltZ);
+        bike.root.updateMatrixWorld(true);
+
+        // Publish exact same-frame world matrices for millimeter-locked rider Arm & Leg IK
+        activeKinematics.bio = bio;
+        activeKinematics.tiltWorldMatrix.copy(bike.tiltGroup.matrixWorld);
+        activeKinematics.rootWorldMatrix.copy(bike.root.matrixWorld);
+        activeKinematics.position.copy(bike.root.position);
+        activeKinematics.yaw = bike.yaw;
+        activeKinematics.slopePitch = bike.slopePitch;
+
+        // Spin both wheels around exact concentric hub axle pivots
         const dWheel = (signedSpeed * dt) / WHEEL_RADIUS;
         if (bike.frontPivot) bike.frontPivot.rotation.x += dWheel;
         if (bike.rearPivot) bike.rearPivot.rotation.x += dWheel;
@@ -524,6 +572,10 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
     }
   }
 
+  function getActiveBikeKinematics() {
+    return riding && activeBikeIndex >= 0 ? activeKinematics : null;
+  }
+
   return {
     root: systemRoot,
     hydrateAssets,
@@ -531,6 +583,7 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
     dismount,
     getNearestMountableBike,
     getBikeMarkers,
+    getActiveBikeKinematics,
     isRiding: () => riding,
     getActiveBikeIndex: () => activeBikeIndex,
     getStationCount: () => bikes.length,
