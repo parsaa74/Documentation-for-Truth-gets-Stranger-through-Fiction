@@ -1016,12 +1016,13 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
   function step(delta, keys, camera, weatherState, reduceMotion, onFootstep, analogMove = null) {
     syncDoorColliders();
 
+    const wasdHeld = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD');
     const kbForward =
-      (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
-      (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      (keys.has('KeyW') || (!wasdHeld && keys.has('ArrowUp')) ? 1 : 0) -
+      (keys.has('KeyS') || (!wasdHeld && keys.has('ArrowDown')) ? 1 : 0);
     const kbStrafe =
-      (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
-      (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      (keys.has('KeyD') || (!wasdHeld && keys.has('ArrowRight')) ? 1 : 0) -
+      (keys.has('KeyA') || (!wasdHeld && keys.has('ArrowLeft')) ? 1 : 0);
 
     let forwardInput = kbForward;
     let strafeInput = kbStrafe;

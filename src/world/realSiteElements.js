@@ -19,6 +19,7 @@ import {
   seededRandom,
 } from '../config/site.js';
 import { batchStaticMeshes } from '../engine/meshBatcher.js';
+import { createWorldPbrMaterial } from '../engine/pbrTextures.js';
 
 /**
  * Real-world 2025/2026 Galopprennbahn Bremen site elements grounded directly in the
@@ -267,6 +268,135 @@ function makeDistancePostTexture(label) {
   return tex;
 }
 
+function makeReadyToRideTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 512, 512);
+  ctx.save();
+  ctx.font = '900 132px "Inter", "Helvetica Neue", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  // Slight 3D steel-cut edge highlight + signature Galopprennbahn cobalt steel blue (#355e9c)
+  ctx.fillStyle = '#1f3961';
+  ctx.fillText('Ready', 262, 168);
+  ctx.fillText('to ride?', 262, 344);
+  ctx.fillStyle = '#3867ab';
+  ctx.fillText('Ready', 256, 162);
+  ctx.fillText('to ride?', 256, 338);
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeAbsperrbandTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f2f1eb';
+  ctx.fillRect(0, 0, 256, 32);
+  ctx.fillStyle = '#c92522';
+  for (let x = -32; x < 288; x += 48) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 24, 0);
+    ctx.lineTo(x + 12, 32);
+    ctx.lineTo(x - 12, 32);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(6, 1);
+  return tex;
+}
+
+function makeSchulgelaendePlankTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 144;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#8b8779';
+  ctx.fillRect(0, 0, 512, 144);
+  for (let y = 0; y < 144; y += 6) {
+    ctx.fillStyle = y % 12 === 0 ? 'rgba(42,38,30,0.12)' : 'rgba(220,218,205,0.06)';
+    ctx.fillRect(0, y, 512, 3);
+  }
+  ctx.fillStyle = '#255a3b';
+  ctx.font = '800 44px "Inter", "Helvetica Neue", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SCHULGELÄNDE', 256, 38);
+  ctx.strokeStyle = '#235e86';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(68, 72);
+  ctx.bezierCurveTo(150, 58, 210, 86, 256, 72);
+  ctx.bezierCurveTo(302, 58, 362, 86, 444, 72);
+  ctx.stroke();
+  ctx.fillStyle = '#214d70';
+  ctx.font = '700 22px "Inter", "Helvetica Neue", sans-serif';
+  ctx.fillText('der', 256, 72);
+  ctx.font = '700 32px "Inter", "Helvetica Neue", sans-serif';
+  ctx.fillText('Oberschule Sebaldsbrück', 256, 112);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeSchulgebietPoleSignTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 360;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#ecece6';
+  ctx.fillRect(0, 0, 256, 360);
+  ctx.strokeStyle = '#2c302e';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 244, 348);
+  ctx.fillStyle = '#1b1f1d';
+  ctx.font = '800 32px "Inter", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Schulgebiet', 128, 44);
+  // Mini site map inset
+  ctx.fillStyle = '#d8dfd0';
+  ctx.fillRect(26, 66, 204, 110);
+  ctx.fillStyle = '#cf5a8a';
+  ctx.beginPath();
+  ctx.arc(178, 128, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#333834';
+  ctx.font = '600 13px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Schulgebiet · Oberschule Sebaldsbrück', 24, 198);
+  // 4 red prohibition rings (dogs, swimming, fishing, litter)
+  for (let i = 0; i < 4; i++) {
+    const cx = 46 + i * 54;
+    const cy = 266;
+    ctx.strokeStyle = '#bd2624';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy - 12);
+    ctx.lineTo(cx + 12, cy + 12);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#404542';
+  ctx.font = '600 11px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('FREIE HANSESTADT BREMEN', 128, 330);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeMeshNetTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -353,26 +483,32 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     return mesh;
   }
 
-  // Shared PBR Materials
-  const whitePaintMat = new THREE.MeshStandardNodeMaterial({ color: 0xebeae3, roughness: 0.58, metalness: 0.03 });
-  const redPaintMat = new THREE.MeshStandardNodeMaterial({ color: 0xb82924, roughness: 0.48, metalness: 0.08 });
-  const bluePaintMat = new THREE.MeshStandardNodeMaterial({ color: 0x25537a, roughness: 0.52, metalness: 0.06 });
-  const darkSlateMat = new THREE.MeshStandardNodeMaterial({ color: 0x353c3d, roughness: 0.72, metalness: 0.16 });
-  const galvSteelMat = new THREE.MeshStandardNodeMaterial({ color: 0x9aa4a6, roughness: 0.34, metalness: 0.74 });
-  const darkSteelMat = new THREE.MeshStandardNodeMaterial({ color: 0x283032, roughness: 0.44, metalness: 0.66 });
-  const larchWoodMat = new THREE.MeshStandardNodeMaterial({ color: 0x8b6743, roughness: 0.86, metalness: 0.02 });
-  const weatheredOakMat = new THREE.MeshStandardNodeMaterial({ color: 0x6c5742, roughness: 0.90, metalness: 0.01 });
-  const darkTimberMat = new THREE.MeshStandardNodeMaterial({ color: 0x4b3b2c, roughness: 0.88, metalness: 0.02 });
-  const concreteMat = new THREE.MeshStandardNodeMaterial({ color: 0xb9bcb5, roughness: 0.90, metalness: 0.02 });
-  const creamCanvasMat = new THREE.MeshStandardNodeMaterial({ color: 0xede6d5, roughness: 0.84, metalness: 0.0, side: THREE.DoubleSide });
-  const brushHedgeMat = new THREE.MeshStandardNodeMaterial({ color: 0x363d24, roughness: 0.96, metalness: 0.0 });
-  const sportGreenMat = new THREE.MeshStandardNodeMaterial({ color: 0x1e6b44, roughness: 0.55, metalness: 0.22 });
-  const wagonTealMat = new THREE.MeshStandardNodeMaterial({ color: 0x245c5e, roughness: 0.64, metalness: 0.06 });
-  const wagonOchreMat = new THREE.MeshStandardNodeMaterial({ color: 0xc99238, roughness: 0.68, metalness: 0.04 });
-  const richSoilMat = new THREE.MeshStandardNodeMaterial({ color: 0x35281c, roughness: 0.97, metalness: 0.0 });
-  const cropGreenMat = new THREE.MeshStandardNodeMaterial({ color: 0x39682e, roughness: 0.92, metalness: 0.0 });
-  const sandFootingMat = new THREE.MeshStandardNodeMaterial({ color: 0xd4c39c, roughness: 0.94, metalness: 0.0 });
-  const mirrorMat = new THREE.MeshStandardNodeMaterial({ color: 0xe6f0ef, roughness: 0.05, metalness: 0.94 });
+  // Shared World-Space Triplanar 512px PBR Materials (crisp 1:1 physical wood, pavers, steel, canvas & slate on every prop!)
+  const whitePaintMat = createWorldPbrMaterial('wood_painted', 0xe2e0d7, { tileMeters: 1.1, roughness: 0.88, normalStrength: 1.2 });
+  const redPaintMat = createWorldPbrMaterial('wood_painted', 0xb8342d, { tileMeters: 1.1, roughness: 0.85, normalStrength: 1.2 });
+  const bluePaintMat = createWorldPbrMaterial('wood_painted', 0x31608a, { tileMeters: 1.1, roughness: 0.85, normalStrength: 1.2 });
+  const darkSlateMat = createWorldPbrMaterial('slate_roof', 0x434a4c, { tileMeters: 1.5, roughness: 0.88, metalness: 0.05, normalStrength: 1.35 });
+  const galvSteelMat = createWorldPbrMaterial('metal_weathered', 0x98a2a4, { tileMeters: 1.2, roughness: 0.66, metalness: 0.42, envMapIntensity: 0.26, normalStrength: 1.05 });
+  const darkSteelMat = createWorldPbrMaterial('metal_weathered', 0x374042, { tileMeters: 1.1, roughness: 0.70, metalness: 0.36, envMapIntensity: 0.24, normalStrength: 1.05 });
+  const larchWoodMat = createWorldPbrMaterial('wood_weathered', 0x987551, { tileMeters: 1.05, roughness: 0.92, normalStrength: 1.4 });
+  const weatheredOakMat = createWorldPbrMaterial('wood_weathered', 0x7a634c, { tileMeters: 1.1, roughness: 0.94, normalStrength: 1.4 });
+  const darkTimberMat = createWorldPbrMaterial('wood_weathered', 0x5c4a38, { tileMeters: 1.1, roughness: 0.94, normalStrength: 1.35 });
+  const concreteMat = createWorldPbrMaterial('concrete_paver', 0xb6b9b2, { tileMeters: 1.6, roughness: 0.94, normalStrength: 1.25, envMapIntensity: 0.18 });
+  const creamCanvasMat = createWorldPbrMaterial('fabric_woven', 0xe6dfd0, { tileMeters: 0.75, roughness: 0.93, metalness: 0.0, side: THREE.DoubleSide, normalStrength: 1.15 });
+  const brushHedgeMat = createWorldPbrMaterial('soil_turf', 0x424c2d, { tileMeters: 0.85, roughness: 0.97, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.14 });
+  const sportGreenMat = createWorldPbrMaterial('metal_weathered', 0x2b7550, { tileMeters: 1.2, roughness: 0.76, metalness: 0.18, envMapIntensity: 0.24, normalStrength: 1.0 });
+  const cobaltContainerMat = createWorldPbrMaterial('metal_weathered', 0x2d5e96, { tileMeters: 1.35, roughness: 0.74, metalness: 0.22, envMapIntensity: 0.24, normalStrength: 1.2 });
+  const limeCheekMat = createWorldPbrMaterial('wood_painted', 0x57ba46, { tileMeters: 1.0, roughness: 0.86, normalStrength: 1.25 });
+  const pastelBlueCheekMat = createWorldPbrMaterial('wood_painted', 0x99cbd6, { tileMeters: 1.0, roughness: 0.86, normalStrength: 1.25 });
+  const paverMat = createWorldPbrMaterial('paver_blocks', 0x969891, { tileMeters: 0.95, roughness: 0.94, normalStrength: 1.45, envMapIntensity: 0.16 });
+  const darkEarthMoundMat = createWorldPbrMaterial('soil_turf', 0x493b2c, { tileMeters: 0.75, roughness: 0.98, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.12 });
+  const charcoalWagonMat = createWorldPbrMaterial('wood_painted', 0x35393d, { tileMeters: 1.15, roughness: 0.88, normalStrength: 1.25 });
+  const wagonTealMat = createWorldPbrMaterial('wood_painted', 0x306a6d, { tileMeters: 1.1, roughness: 0.86, normalStrength: 1.2 });
+  const wagonOchreMat = createWorldPbrMaterial('wood_painted', 0xd19b41, { tileMeters: 1.1, roughness: 0.86, normalStrength: 1.2 });
+  const richSoilMat = createWorldPbrMaterial('soil_turf', 0x453526, { tileMeters: 0.8, roughness: 0.98, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.12 });
+  const cropGreenMat = createWorldPbrMaterial('soil_turf', 0x447536, { tileMeters: 0.75, roughness: 0.95, metalness: 0.0, normalStrength: 1.35, envMapIntensity: 0.14 });
+  const sandFootingMat = createWorldPbrMaterial('soil_turf', 0xd6c6a0, { tileMeters: 0.9, roughness: 0.96, metalness: 0.0, normalStrength: 1.25, envMapIntensity: 0.14 });
+  const mirrorMat = new THREE.MeshStandardNodeMaterial({ color: 0xdbe6e5, roughness: 0.08, metalness: 0.90, envMapIntensity: 0.65 });
   const polyTunnelMat = new THREE.MeshPhysicalNodeMaterial({
     color: 0xe4ece8,
     roughness: 0.36,
@@ -545,32 +681,82 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       racingGroup.add(g);
     }
 
-    // 1D. 5 Standing Steeplechase Brush Hurdles (Jagdrennen-Hindernisse) from 2025 DOP10 orthophoto!
+    // 1D. Standing Steeplechase Obstacles — mix of historic brush hurdles & real Dec 19
+    //     chunky weathered-timber A-frame steeplechase jumps with red-and-white striped wing poles!
     const hurdleDefs = [
-      { x: 39.0, z: -153.0, yaw: TRACK_ROTATION + 0.04, w: 12.5 },
-      { x: 73.0, z: -145.0, yaw: TRACK_ROTATION + 0.04, w: 12.0 },
-      { x: 118.0, z: -132.0, yaw: TRACK_ROTATION + 1.48, w: 11.5 },
-      { x: 107.0, z: -83.0, yaw: TRACK_ROTATION + 0.72, w: 10.5 },
-      { x: 366.0, z: -84.0, yaw: TRACK_ROTATION + 1.52, w: 11.0 },
+      { x: 39.0, z: -153.0, yaw: TRACK_ROTATION + 0.04, w: 12.5, style: 'brush' },
+      { x: 73.0, z: -145.0, yaw: TRACK_ROTATION + 0.04, w: 12.0, style: 'aframe' },
+      { x: 118.0, z: -132.0, yaw: TRACK_ROTATION + 1.48, w: 11.5, style: 'brush' },
+      { x: 107.0, z: -83.0, yaw: TRACK_ROTATION + 0.72, w: 10.5, style: 'aframe' },
+      { x: 366.0, z: -84.0, yaw: TRACK_ROTATION + 1.52, w: 11.0, style: 'brush' },
     ];
     for (const hd of hurdleDefs) {
       const hy = sampleTerrainHeight(hd.x, hd.z);
       const hg = new THREE.Group();
       hg.position.set(hd.x, hy, hd.z);
       hg.rotation.y = hd.yaw;
-      // Timber jump crib + dense sloped birch-brush fill + white take-off guard rail + flared white wings
-      addBox(hg, [hd.w, 0.56, 0.65], [0, 0.28, 0], weatheredOakMat);
-      addBox(hg, [hd.w - 0.15, 0.92, 0.58], [0, 0.88, -0.06], brushHedgeMat, [-0.22, 0, 0]);
-      addBox(hg, [hd.w + 0.2, 0.14, 0.12], [0, 0.44, 0.42], whitePaintMat);
-      for (const sx of [-1, 1]) {
-        const wingX = sx * (hd.w * 0.5 + 0.55);
-        addBox(hg, [0.10, 1.52, 0.10], [wingX, 0.76, 0.0], whitePaintMat);
-        addBox(hg, [0.10, 1.12, 0.10], [wingX + sx * 0.52, 0.56, 0.78], whitePaintMat);
-        addBox(hg, [1.05, 0.10, 0.07], [wingX + sx * 0.25, 1.15, 0.36], whitePaintMat, [0, -sx * 0.62, -sx * 0.28]);
-        addBox(hg, [1.05, 0.10, 0.07], [wingX + sx * 0.25, 0.62, 0.36], whitePaintMat, [0, -sx * 0.62, -sx * 0.12]);
+      if (hd.style === 'aframe') {
+        // Photo-exact Dec 19 (C0063–C0066) chunky slatted timber A-frame ramp obstacle + red/white diagonal poles
+        const span = 5.4;
+        addBox(hg, [1.85, 1.38, 2.35], [0, 0.69, 0], weatheredOakMat);
+        // Slatted sloping timber ramp decks on left & right shoulders
+        addBox(hg, [2.45, 0.14, 2.30], [-1.85, 0.74, 0], weatheredOakMat, [0, 0, 0.56]);
+        addBox(hg, [2.45, 0.14, 2.30], [1.85, 0.74, 0], weatheredOakMat, [0, 0, -0.56]);
+        // Heavy vertical timber posts
+        for (const px of [-0.95, 0.95]) {
+          for (const pz of [-1.05, 1.05]) {
+            addBox(hg, [0.16, 1.85, 0.16], [px, 0.92, pz], darkTimberMat);
+          }
+        }
+        // Signature thick red-and-white striped diagonal wing poles meeting at the peak (front & rear faces!)
+        const poleGeoDiag = new THREE.CylinderGeometry(0.068, 0.068, 0.72, 8);
+        for (const fz of [-1.22, 1.22]) {
+          for (const sx of [-1, 1]) {
+            for (let seg = 0; seg < 4; seg++) {
+              const t = (seg + 0.5) / 4;
+              const px = sx * THREE.MathUtils.lerp(0.18, 2.92, t);
+              const py = THREE.MathUtils.lerp(2.05, 0.34, t);
+              const segMesh = new THREE.Mesh(poleGeoDiag, seg % 2 === 0 ? redPaintMat : whitePaintMat);
+              segMesh.position.set(px, py, fz);
+              segMesh.rotation.z = sx * 1.01;
+              segMesh.castShadow = true;
+              hg.add(segMesh);
+            }
+          }
+        }
+        racingGroup.add(hg);
+        registerCollider(hd.x, hy + 0.85, hd.z, span, 1.7, 2.5, hd.yaw);
+      } else {
+        // Timber jump crib + dense sloped birch-brush fill + white take-off guard rail + flared white wings
+        addBox(hg, [hd.w, 0.56, 0.65], [0, 0.28, 0], weatheredOakMat);
+        addBox(hg, [hd.w - 0.15, 0.92, 0.58], [0, 0.88, -0.06], brushHedgeMat, [-0.22, 0, 0]);
+        addBox(hg, [hd.w + 0.2, 0.14, 0.12], [0, 0.44, 0.42], whitePaintMat);
+        for (const sx of [-1, 1]) {
+          const wingX = sx * (hd.w * 0.5 + 0.55);
+          addBox(hg, [0.10, 1.52, 0.10], [wingX, 0.76, 0.0], whitePaintMat);
+          addBox(hg, [0.10, 1.12, 0.10], [wingX + sx * 0.52, 0.56, 0.78], whitePaintMat);
+          addBox(hg, [1.05, 0.10, 0.07], [wingX + sx * 0.25, 1.15, 0.36], whitePaintMat, [0, -sx * 0.62, -sx * 0.28]);
+          addBox(hg, [1.05, 0.10, 0.07], [wingX + sx * 0.25, 0.62, 0.36], whitePaintMat, [0, -sx * 0.62, -sx * 0.12]);
+        }
+        racingGroup.add(hg);
+        registerCollider(hd.x, hy + 0.65, hd.z, hd.w + 1.0, 1.3, 0.9, hd.yaw, { vaultable: true });
       }
-      racingGroup.add(hg);
-      registerCollider(hd.x, hy + 0.65, hd.z, hd.w + 1.0, 1.3, 0.9, hd.yaw, { vaultable: true });
+    }
+
+    // 1D2. Real Dark-Steel Overhead Track Service / Timing Gantry Frame (Dec 19 track_rails.jpg & P1188329)
+    {
+      const [gx, gz] = trackToWorld(126.0, -36.0);
+      const gy = sampleTerrainHeight(gx, gz);
+      const gantryG = new THREE.Group();
+      gantryG.name = 'Track Overhead Steel Gantry';
+      gantryG.position.set(gx, gy, gz);
+      gantryG.rotation.y = TRACK_ROTATION;
+      addBox(gantryG, [0.18, 4.65, 0.18], [0, 2.32, -4.4], darkSteelMat);
+      addBox(gantryG, [0.18, 4.65, 0.18], [0, 2.32, 4.4], darkSteelMat);
+      addBox(gantryG, [0.18, 0.18, 9.0], [0, 4.62, 0], darkSteelMat);
+      racingGroup.add(gantryG);
+      registerCollider(gx, gy + 2.2, gz - 4.4, 0.35, 4.5, 0.35, TRACK_ROTATION);
+      registerCollider(gx, gy + 2.2, gz + 4.4, 0.35, 4.5, 0.35, TRACK_ROTATION);
     }
 
     // 1E. On-site 2026 Grandstand Details (commentator-tower-ground-2026.jpg & grandstand.jpg)
@@ -782,6 +968,161 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       accum = (accum + segLen) % 22.0;
     }
 
+    // 2B. Real Dec 19 Sculptural Blue "Ready to ride?" Sign + Red/White Striped Absperrband Ribbon Trail!
+    {
+      const [rx, rz] = towerToWorld(28.0, -59.5);
+      const ry = sampleTerrainHeight(rx, rz);
+      const rtrG = new THREE.Group();
+      rtrG.name = 'Ready to ride? Sculptural Sign & Flatterband';
+      rtrG.position.set(rx, ry, rz);
+      rtrG.rotation.y = TOWER_ROTATION + 0.22;
+
+      // Twin slightly tilted dark steel posts holding laser-cut cobalt blue "Ready / to ride?" sign
+      addBox(rtrG, [0.055, 2.55, 0.055], [-0.42, 1.26, 0], darkSteelMat, [0, 0, 0.07]);
+      addBox(rtrG, [0.055, 2.38, 0.055], [0.46, 1.18, 0], darkSteelMat, [0, 0, 0.07]);
+      const rtrMat = new THREE.MeshStandardNodeMaterial({
+        map: makeReadyToRideTexture(),
+        alphaTest: 0.42,
+        transparent: false,
+        side: THREE.DoubleSide,
+        roughness: 0.42,
+        metalness: 0.28,
+      });
+      const rtrPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.95, 1.95), rtrMat);
+      rtrPanel.position.set(0.04, 1.92, 0.04);
+      rtrPanel.rotation.z = 0.05;
+      rtrPanel.castShadow = true;
+      rtrG.add(rtrPanel);
+
+      // Authentic red-and-white striped Absperrband (Flatterband) on wooden stakes behind the sign!
+      const bandTex = makeAbsperrbandTexture();
+      const bandMat = new THREE.MeshStandardNodeMaterial({
+        map: bandTex,
+        side: THREE.DoubleSide,
+        roughness: 0.36,
+        metalness: 0.02,
+      });
+      const stakeCoords = [
+        [-8.5, -2.2], [-4.5, -1.8], [-0.8, -2.0], [3.2, -1.9], [7.4, -2.3], [11.5, -2.8],
+        [-7.2, -5.8], [-2.8, -5.4], [1.6, -5.6], [6.2, -5.9], [10.4, -6.2],
+      ];
+      for (const [sx, sz] of stakeCoords) {
+        const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 1.12, 6), larchWoodMat);
+        stake.position.set(sx, 0.56, sz);
+        stake.castShadow = true;
+        rtrG.add(stake);
+      }
+      const addBandSpan = (ax, az, bx, bz, yH) => {
+        const len = Math.hypot(bx - ax, bz - az);
+        const ang = -Math.atan2(bz - az, bx - ax);
+        const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.085), bandMat);
+        ribbon.position.set((ax + bx) * 0.5, yH, (az + bz) * 0.5);
+        ribbon.rotation.y = ang;
+        rtrG.add(ribbon);
+      };
+      for (let i = 0; i < 5; i++) {
+        addBandSpan(stakeCoords[i][0], stakeCoords[i][1], stakeCoords[i + 1][0], stakeCoords[i + 1][1], 0.92);
+        addBandSpan(stakeCoords[i][0], stakeCoords[i][1], stakeCoords[i + 1][0], stakeCoords[i + 1][1], 0.56);
+      }
+      for (let i = 6; i < 10; i++) {
+        addBandSpan(stakeCoords[i][0], stakeCoords[i][1], stakeCoords[i + 1][0], stakeCoords[i + 1][1], 0.88);
+      }
+      flatterGroup.add(rtrG);
+      registerCollider(rx, ry + 1.2, rz, 1.1, 2.4, 0.35, TOWER_ROTATION + 0.22);
+    }
+
+    // 2C. Real Dec 19 Lime-Green & Pastel-Blue Timber Reclining Lounger Benches (Liegebänke)
+    //     on interlocking gray concrete-paver pads beside the Flatterweg & meadow paths (C0053/C0054/P1188335)!
+    const loungerDefs = [
+      { x: 26.5, z: 48.0, yaw: -0.62, cheekMat: limeCheekMat, twinMat: pastelBlueCheekMat },
+      { x: 52.0, z: 22.0, yaw: -1.15, cheekMat: limeCheekMat, twinMat: pastelBlueCheekMat },
+      { x: 96.0, z: -42.0, yaw: 0.72, cheekMat: pastelBlueCheekMat, twinMat: limeCheekMat },
+      { x: 146.0, z: -122.0, yaw: -0.35, cheekMat: limeCheekMat, twinMat: null },
+    ];
+    for (const lg of loungerDefs) {
+      const ly = sampleTerrainHeight(lg.x, lg.z);
+      const lGroup = new THREE.Group();
+      lGroup.position.set(lg.x, ly, lg.z);
+      lGroup.rotation.y = lg.yaw;
+
+      // Interlocking concrete paver pad flush with meadow grass
+      addBox(lGroup, [lg.twinMat ? 4.8 : 2.9, 0.10, 2.75], [lg.twinMat ? 1.0 : 0, 0.05, 0], paverMat, null, false);
+
+      const buildLounger = (ox, cheekMat) => {
+        // Bold painted side cheeks (lime-green / pastel-blue!)
+        for (const sx of [-0.74, 0.74]) {
+          addBox(lGroup, [0.09, 0.56, 1.18], [ox + sx, 0.34, 0.14], cheekMat);
+          addBox(lGroup, [0.09, 0.94, 0.54], [ox + sx, 0.62, -0.48], cheekMat, [-0.34, 0, 0]);
+        }
+        // Horizontal weathered-timber seat slats + reclined backrest slats
+        for (let s = 0; s < 5; s++) {
+          addBox(lGroup, [1.52, 0.055, 0.16], [ox, 0.44 + s * 0.015, 0.62 - s * 0.19], weatheredOakMat, [0.08, 0, 0]);
+        }
+        for (let b = 0; b < 5; b++) {
+          addBox(lGroup, [1.52, 0.055, 0.16], [ox, 0.64 + b * 0.155, -0.32 - b * 0.068], weatheredOakMat, [-1.18, 0, 0]);
+        }
+      };
+
+      buildLounger(0, lg.cheekMat);
+      if (lg.twinMat) buildLounger(2.15, lg.twinMat);
+
+      // Slender galvanized curved-hood Bremen park path lamp beside the paver pad (visible in C0054)
+      const poleM = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.058, 4.15, 8), galvSteelMat);
+      poleM.position.set(-1.75, 2.08, -1.15);
+      poleM.castShadow = true;
+      const lampCap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.11, 10), darkSlateMat);
+      lampCap.position.set(-1.75, 4.18, -1.15);
+      const lampGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.06, 10), floodlightLedMat);
+      lampGlow.position.set(-1.75, 4.11, -1.15);
+      lGroup.add(poleM, lampCap, lampGlow);
+
+      flatterGroup.add(lGroup);
+      registerGrassExclude(lg.x, lg.z, lg.twinMat ? 5.8 : 3.6, 3.6, lg.yaw);
+      registerCollider(lg.x, ly + 0.55, lg.z, 1.6, 1.1, 1.35, lg.yaw);
+    }
+
+    // 2D. Authentic Bremen Meadow Molehills (Maulwurfshügel — Dec 19 green_lounger.jpg & galoppgarten.jpg!)
+    //     Single lightweight InstancedMesh (~92 lumpy dark-earth mounds clustered organically across meadow turf)
+    {
+      const moleGeo = new THREE.DodecahedronGeometry(0.24, 1);
+      moleGeo.scale(1.15, 0.56, 1.05);
+      const molePos = [];
+      const clusterCenters = [
+        [20, -16], [42, 20], [88, -38], [156, -98], [176, -86],
+        [-12, -46], [56, -68], [122, -74], [210, -45], [312, 52],
+      ];
+      for (let c = 0; c < clusterCenters.length; c++) {
+        const [cx, cz] = clusterCenters[c];
+        const count = 8 + Math.floor(seededRandom(c, 401) * 4);
+        for (let k = 0; k < count; k++) {
+          const idx = c * 20 + k;
+          const ang = seededRandom(idx, 402) * Math.PI * 2;
+          const rad = 2.0 + seededRandom(idx, 403) * 14.0;
+          const mx = cx + Math.cos(ang) * rad;
+          const mz = cz + Math.sin(ang) * rad;
+          const my = sampleTerrainHeight(mx, mz);
+          if (my < -0.5) continue;
+          molePos.push([mx, my, mz, 0.72 + seededRandom(idx, 404) * 0.65, seededRandom(idx, 405) * Math.PI * 2]);
+        }
+      }
+      if (molePos.length > 0) {
+        const moleInst = new THREE.InstancedMesh(moleGeo, darkEarthMoundMat, molePos.length);
+        moleInst.name = 'Bremen Meadow Molehills (Maulwurfshügel)';
+        moleInst.castShadow = false;
+        moleInst.receiveShadow = true;
+        const mDummy = new THREE.Object3D();
+        molePos.forEach(([mx, my, mz, sc, rot], idx) => {
+          mDummy.position.set(mx, my + 0.04 * sc, mz);
+          mDummy.rotation.set(0, rot, 0);
+          mDummy.scale.set(sc, sc * 0.85, sc);
+          mDummy.updateMatrix();
+          moleInst.setMatrixAt(idx, mDummy.matrix);
+        });
+        moleInst.instanceMatrix.needsUpdate = true;
+        flatterGroup.add(moleInst);
+      }
+    }
+
     // Real OSM Infield Perimeter Timber/Wire Fences (hedges[0] & hedges[9] in site-nature.json!)
     const fencePosts = [];
     const fenceRails = [];
@@ -878,13 +1219,16 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
           wg.add(rim);
         }
       }
-      // Painted timber cabin body + ochre corner pilasters
-      addBox(wg, [7.8, 2.22, 2.52], [0, 2.0, 0], wagonTealMat);
+      // Painted charcoal timber cabin body + crimson framing pilasters (exact Dec 19 galoppgarten.jpg!)
+      addBox(wg, [7.8, 2.22, 2.52], [0, 2.0, 0], charcoalWagonMat);
       for (const cx of [-3.86, 0, 3.86]) {
         for (const cz of [-1.24, 1.24]) {
-          addBox(wg, [0.14, 2.26, 0.14], [cx, 2.0, cz], wagonOchreMat);
+          addBox(wg, [0.14, 2.26, 0.14], [cx, 2.0, cz], redPaintMat);
         }
       }
+      // Subtle colorful mural art panels & green info poster on the dark Zirkuswagen flank
+      addBox(wg, [1.45, 1.15, 0.04], [-1.35, 1.72, 1.28], wagonTealMat, null, false);
+      addBox(wg, [0.88, 1.22, 0.04], [2.75, 1.92, 1.28], sportGreenMat, null, false);
       // Signature symmetrical arched barrel roof crown (+X -> +Y under rotation.z = PI/2)
       const barrelRoof = new THREE.Mesh(
         new THREE.CylinderGeometry(1.52, 1.52, 8.35, 16, 1, false, Math.PI * 0.14, Math.PI * 0.72),
@@ -894,32 +1238,36 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       barrelRoof.position.set(0, 2.36, 0);
       barrelRoof.castShadow = true;
       wg.add(barrelRoof);
-      // Warm evening windows with ochre frames + chimney pipe
+      // Warm evening windows with crimson frames + chimney pipe
       for (const fx of [-2.1, 0.2, 2.2]) {
-        addBox(wg, [0.92, 0.88, 0.08], [fx, 2.15, 1.28], wagonOchreMat);
+        addBox(wg, [0.92, 0.88, 0.08], [fx, 2.15, 1.28], redPaintMat);
         addBox(wg, [0.76, 0.72, 0.09], [fx, 2.15, 1.29], warmCabinWindowMat, null, false);
-        addBox(wg, [0.92, 0.88, 0.08], [fx, 2.15, -1.28], wagonOchreMat);
+        addBox(wg, [0.92, 0.88, 0.08], [fx, 2.15, -1.28], redPaintMat);
         addBox(wg, [0.76, 0.72, 0.09], [fx, 2.15, -1.29], warmCabinWindowMat, null, false);
       }
       const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.95, 8), darkSteelMat);
       chimney.position.set(-2.6, 4.25, 0.55);
       wg.add(chimney);
-      // Rear/side wooden entrance steps & striped awning porch
+      // Rear/side wooden entrance steps + iconic raised open-frame wooden canopy with white pitched roof (galoppgarten.jpg!)
       addBox(wg, [1.15, 0.14, 0.95], [4.35, 0.90, 0], larchWoodMat);
       for (let st = 0; st < 4; st++) {
         addBox(wg, [0.28, 0.12, 0.90], [4.95 + st * 0.26, 0.72 - st * 0.21, 0], larchWoodMat);
       }
-      addBox(wg, [4.6, 0.06, 2.1], [0.2, 2.98, 2.15], creamCanvasMat, [0.18, 0, 0]);
-      for (const px of [-1.95, 2.35]) {
-        addBox(wg, [0.08, 2.75, 0.08], [px, 1.38, 3.08], larchWoodMat);
+      addBox(wg, [3.2, 0.14, 2.1], [-2.2, 1.02, 2.55], weatheredOakMat);
+      for (const px of [-3.65, -0.75]) {
+        for (const pz of [1.62, 3.48]) {
+          addBox(wg, [0.10, 2.25, 0.10], [px, 1.12, pz], larchWoodMat);
+        }
       }
+      addBox(wg, [3.55, 0.08, 1.38], [-2.2, 2.55, 2.05], whitePaintMat, [-0.52, 0, 0]);
+      addBox(wg, [3.55, 0.08, 1.38], [-2.2, 2.55, 3.05], whitePaintMat, [0.52, 0, 0]);
 
       ggGroup.add(wg);
       registerGrassExclude(wx, wz, 10.5, 6.2, yaw);
       registerCollider(wx, wy + 1.8, wz, 8.2, 3.6, 2.9, yaw);
     }
 
-    // 3B. Sportgarten Rental Container (Verleih-Container) with bold signage at (186.5, -96.0)
+    // 3B. Sportgarten Cobalt-Blue 20ft Corrugated Rental Container (Dec 19 galoppgarten.jpg!) at (186.5, -96.0)
     {
       const cx = 186.5;
       const cz = -96.0;
@@ -929,10 +1277,13 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       cg.name = 'Sportgarten Verleih-Container';
       cg.position.set(cx, cy, cz);
       cg.rotation.y = yaw;
-      addBox(cg, [6.06, 2.58, 2.44], [0, 1.29, 0], sportGreenMat);
-      // Corrugated vertical steel ribs along sides
+      addBox(cg, [6.06, 2.58, 2.44], [0, 1.29, 0], cobaltContainerMat);
+      // Corrugated vertical steel ribs along sides + galvanized vertical door locking bars
       for (let i = -9; i <= 9; i++) {
-        addBox(cg, [0.07, 2.32, 2.52], [i * 0.30, 1.29, 0], sportGreenMat, null, false);
+        addBox(cg, [0.07, 2.32, 2.52], [i * 0.30, 1.29, 0], cobaltContainerMat, null, false);
+      }
+      for (const lx of [-2.4, -0.9, 0.9, 2.4]) {
+        addBox(cg, [0.04, 2.42, 0.05], [lx, 1.29, 1.26], galvSteelMat, null, false);
       }
       const ggSignTex = makeSignTexture({
         width: 512,
@@ -1149,6 +1500,47 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       dsGroup.add(cg);
       registerGrassExclude(cx, cz, 10.5, 9.0, yaw);
       registerCollider(cx, cy + 1.8, cz, 8.2, 3.6, 5.6, yaw);
+    }
+
+    // 4A2. Real Dec 19 "SCHULGELÄNDE der Oberschule Sebaldsbrück" Wooden Gate + Official "Schulgebiet" Pole Sign (schul_gate.jpg!)
+    {
+      const gx = 368.5;
+      const gz = 93.0;
+      const gy = sampleTerrainHeight(gx, gz);
+      const yaw = -0.52;
+      const gateG = new THREE.Group();
+      gateG.name = 'Schulgelände Oberschule Sebaldsbrück Entry Gate';
+      gateG.position.set(gx, gy, gz);
+      gateG.rotation.y = yaw;
+
+      // Rustic 3-plank horizontal weathered oak fence with hand-painted top sign plank
+      for (const px of [-1.45, 1.45]) {
+        addBox(gateG, [0.15, 1.32, 0.15], [px, 0.66, 0], weatheredOakMat);
+      }
+      addBox(gateG, [3.15, 0.24, 0.06], [0, 0.36, 0.08], weatheredOakMat);
+      addBox(gateG, [3.15, 0.24, 0.06], [0, 0.72, 0.08], weatheredOakMat);
+      const plankMat = new THREE.MeshStandardNodeMaterial({ map: makeSchulgelaendePlankTexture(), roughness: 0.86 });
+      const signPlank = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.34, 0.06), [
+        weatheredOakMat, weatheredOakMat, weatheredOakMat, weatheredOakMat, plankMat, plankMat,
+      ]);
+      signPlank.position.set(0, 1.12, 0.09);
+      signPlank.castShadow = true;
+      gateG.add(signPlank);
+
+      // Official white metal "Schulgebiet" German warning pole sign standing right behind the timber gate
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 2.78, 8), galvSteelMat);
+      pole.position.set(0.18, 1.39, -0.18);
+      pole.castShadow = true;
+      const metalSignMat = new THREE.MeshStandardNodeMaterial({ map: makeSchulgebietPoleSignTexture(), roughness: 0.38 });
+      const metalSign = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.96, 0.03), [
+        galvSteelMat, galvSteelMat, galvSteelMat, galvSteelMat, metalSignMat, whitePaintMat,
+      ]);
+      metalSign.position.set(0.18, 2.38, -0.16);
+      metalSign.castShadow = true;
+      gateG.add(pole, metalSign);
+
+      dsGroup.add(gateG);
+      registerCollider(gx, gy + 0.68, gz, 3.2, 1.36, 0.35, yaw, { vaultable: true });
     }
 
     // 4B. School Tool Shed & Rainwater Barrels at exact 2025 orthophoto spot (398.0, 113.0)
@@ -2056,9 +2448,48 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     sandFootingMat.color.setHex(0xd4c39c).lerp(new THREE.Color(0xd8e2ec), snow * 0.76);
   }
 
-  // Merge ~875 static site-element meshes by material & shadow state while preserving wind-rotated flags
+  // 9. Distant Bremen Lowland Wind Turbine (Windkraftanlage — visible above horizon treeline in Dec 19 track_rails.jpg!)
+  const turbineRotor = new THREE.Group();
+  {
+    const tx = 415.0;
+    const tz = -540.0;
+    const ty = sampleTerrainHeight(tx, tz);
+    const turbineG = new THREE.Group();
+    turbineG.name = 'Distant Bremen Lowland Wind Turbine';
+    turbineG.position.set(tx, ty, tz);
+    turbineG.rotation.y = -0.35;
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.85, 68.0, 10), whitePaintMat);
+    mast.position.y = 34.0;
+    mast.castShadow = false;
+    const nacelle = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.3, 6.2), whitePaintMat);
+    nacelle.position.set(0, 68.4, 0.4);
+    turbineRotor.position.set(0, 68.4, 3.6);
+    const hub = new THREE.Mesh(new THREE.SphereGeometry(1.15, 10, 8), whitePaintMat);
+    turbineRotor.add(hub);
+    const bladeGeo = new THREE.BoxGeometry(0.95, 24.5, 0.24);
+    bladeGeo.translate(0, 12.25, 0);
+    for (let b = 0; b < 3; b++) {
+      const blade = new THREE.Mesh(bladeGeo, whitePaintMat);
+      blade.rotation.z = (b * Math.PI * 2) / 3;
+      turbineRotor.add(blade);
+    }
+    turbineG.add(mast, nacelle, turbineRotor);
+    root.add(turbineG);
+  }
+
+  function update(delta, nowSec, state) {
+    const windStr = state?.windStrength ?? 0.45;
+    turbineRotor.rotation.z -= delta * (0.28 + windStr * 0.95);
+  }
+
+  // Merge ~875 static site-element meshes by material & shadow state while preserving wind-rotated flags & wind turbine rotor
+  const excludeList = windFlags.map((wf) => wf.mesh);
+  turbineRotor.traverse((obj) => {
+    if (obj.isMesh) excludeList.push(obj);
+  });
   batchStaticMeshes(root, {
-    exclude: windFlags.map((wf) => wf.mesh),
+    exclude: excludeList,
     label: 'RealSite2026',
   });
 
@@ -2070,5 +2501,6 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     getColliders: () => colliders,
     isExcludedForGrass,
     updateFromWeather,
+    update,
   };
 }

@@ -38,6 +38,7 @@ import {
   TRACK_ROTATION,
   sampleOvalLoop,
 } from '../config/site.js';
+import { getPbrTextureSet, createWorldPbrMaterial } from '../engine/pbrTextures.js';
 
 function fallbackRawHeight(x, z) {
   return Math.sin(x * 0.012) * 0.38 + Math.sin(z * 0.018 + 0.7) * 0.25 + Math.sin((x + z) * 0.032) * 0.09;
@@ -357,10 +358,12 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   });
 
   // 3. Reality-Grounded Multi-Biome PBR Terrain Material (TSL + Real Micro-Normal Relief)
+  const closeTurfSet = getPbrTextureSet('soil_turf', 1, 1, maxAniso);
   function createTerrainMaterial(baseOrthoTex, isDetail = false) {
     const mat = new THREE.MeshStandardNodeMaterial({
       metalness: 0.0,
-      roughness: 0.92,
+      roughness: 0.95,
+      envMapIntensity: 0.20,
     });
 
     const worldSiteUv = Fn(() =>
@@ -432,13 +435,25 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const seasonalTurf = col.mul(seasonMul);
       col = mix(col, seasonalTurf, turfMask.mul(0.74).mul(float(1.0).sub(hardMask)));
 
-      // Rich micro-textured turf blended tightly with real DOP10 hue
-      let turfBlendTint = vec3(0.76, 0.90, 0.56);
-      turfBlendTint = mix(turfBlendTint, vec3(0.74, 0.98, 0.52), uSpringMix);
-      turfBlendTint = mix(turfBlendTint, vec3(1.06, 0.80, 0.42), uAutumnMix);
-      turfBlendTint = mix(turfBlendTint, vec3(0.72, 0.76, 0.66), uWinterMix);
-      const naturalTurf = col.mul(mix(turfBlendTint, grassTile.mul(1.52), 0.45));
+      // Rich micro-textured turf blended tightly with real DOP10 hue + crisp close-up 512px meadow earth/thatch detail
+      let turfBlendTint = vec3(0.84, 0.98, 0.62);
+      turfBlendTint = mix(turfBlendTint, vec3(0.80, 1.06, 0.56), uSpringMix);
+      turfBlendTint = mix(turfBlendTint, vec3(1.14, 0.88, 0.46), uAutumnMix);
+      turfBlendTint = mix(turfBlendTint, vec3(0.78, 0.82, 0.72), uWinterMix);
+      const naturalTurf = col.mul(mix(turfBlendTint, grassTile.mul(1.62), 0.48));
       col = mix(col, naturalTurf, turfMask.mul(closeFactor.mul(0.78).add(0.18)));
+
+      // Crisp near-field photographic meadow turf & clover (< 34 m) so the ground around your boots looks rich & real!
+      const nearDetail = smoothstep(34.0, 3.5, dist);
+      const crispA = texture(closeTurfSet.map, positionWorld.xz.mul(0.48)).rgb;
+      const crispB = texture(closeTurfSet.map, positionWorld.xz.mul(1.25).add(vec2(0.41, 0.19))).rgb;
+      const crispMeadow = mix(crispA, crispB, 0.44).mul(1.18);
+      let nearSeasonTint = vec3(1.02, 1.06, 0.92);
+      nearSeasonTint = mix(nearSeasonTint, vec3(0.96, 1.16, 0.86), uSpringMix);
+      nearSeasonTint = mix(nearSeasonTint, vec3(1.18, 1.00, 0.78), uAutumnMix);
+      nearSeasonTint = mix(nearSeasonTint, vec3(0.88, 0.92, 0.96), uWinterMix);
+      const turfNearCol = mix(col, crispMeadow.mul(nearSeasonTint), nearDetail.mul(0.68).mul(turfMask).mul(float(1.0).sub(hardMask)));
+      col = turfNearCol;
 
       // Subtle spring daisy/clover wildflower flecks & autumn fallen-leaf litter dappling on turf
       const speckNoise = vnoise(positionWorld.xz.mul(2.85));
@@ -513,14 +528,17 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
         smoothstep(OVAL_SPEC.rOuter - 0.8, OVAL_SPEC.rOuter + 0.8, rOval)
           .mul(smoothstep(OVAL_SPEC.rSandOuter + 1.2, OVAL_SPEC.rSandOuter - 1.2, rOval));
 
-      const turfN = texture(turfNormalTex, positionWorld.xz.mul(0.28)).rgb;
-      const sandN = texture(sandNormalTex, positionWorld.xz.mul(0.45)).rgb;
-      const hardN = texture(asphaltNormalTex, positionWorld.xz.mul(0.65)).rgb;
+      const turfN = texture(turfNormalTex, positionWorld.xz.mul(0.32)).rgb;
+      const closeN = texture(closeTurfSet.normalMap, positionWorld.xz.mul(1.35)).rgb;
+      const nearMicro = smoothstep(32.0, 3.0, dist);
+      const combinedTurfN = mix(turfN, closeN, nearMicro.mul(0.68));
+      const sandN = texture(sandNormalTex, positionWorld.xz.mul(0.55)).rgb;
+      const hardN = texture(asphaltNormalTex, positionWorld.xz.mul(0.75)).rgb;
 
-      let blended = mix(turfN, hardN, mask.b);
+      let blended = mix(combinedTurfN, hardN, mask.b);
       blended = mix(blended, sandN, onSandLane);
       const snowSoften = float(1.0).sub(evalSnowAmount().mul(0.55));
-      const strength = nearWeight.mul(float(1.0).sub(puddleAmount().mul(0.85))).mul(snowSoften).mul(0.95);
+      const strength = nearWeight.mul(float(1.0).sub(puddleAmount().mul(0.85))).mul(snowSoften).mul(1.28);
       return normalMap(blended, vec2(strength, strength));
     })();
 
@@ -530,16 +548,17 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const micro = microDetail();
       const puddle = puddleAmount();
       const snowAmt = evalSnowAmount();
-      const baseRough = mix(0.95, 0.78, mask.b).add(micro.sub(0.5).mul(0.14));
-      const bankRough = mix(baseRough, float(0.32), bankWet.mul(0.85));
-      const wetRough = mix(bankRough, float(0.44), uWetness.mul(0.7));
+      const baseRough = mix(0.96, 0.86, mask.b).add(micro.sub(0.5).mul(0.10));
+      const bankRough = mix(baseRough, float(0.42), bankWet.mul(0.80));
+      const wetGlaze = smoothstep(0.28, 0.92, uWetness);
+      const wetRough = mix(bankRough, float(0.46), wetGlaze.mul(0.75));
       const ripple = sin(length(fract(positionWorld.xz.mul(1.8)).sub(0.5)).mul(28.0).sub(time.mul(9.0)))
         .mul(0.5)
         .add(0.5);
       const puddleRough = float(0.045).add(ripple.mul(uRainStrength).mul(0.055));
       const liquidRough = mix(wetRough, puddleRough, puddle);
-      const snowRough = float(0.66).sub(micro.mul(0.12));
-      return clamp(mix(liquidRough, snowRough, snowAmt), 0.03, 0.98);
+      const snowRough = float(0.76).sub(micro.mul(0.10));
+      return clamp(mix(liquidRough, snowRough, snowAmt), 0.04, 0.99);
     })();
 
     mat.metalnessNode = Fn(() => puddleAmount().mul(0.18).mul(float(1.0).sub(evalSnowAmount())))();
@@ -574,7 +593,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   scene.add(detailMesh);
 
   // 3b. Seamless 4.2 km Surrounding Bremen Lowland Horizon Skirt (zero edge streaking, smooth countryside blend!)
-  const skirtMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0.0 });
+  const skirtMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.97, metalness: 0.0, envMapIntensity: 0.18 });
   skirtMat.colorNode = Fn(() => {
     const n1 = vnoise(positionWorld.xz.mul(0.011));
     const n2 = vnoise(positionWorld.xz.mul(0.042));
@@ -699,34 +718,74 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   const sandSouthArc = sandBoundaryLoop.filter(([x, z]) => z > -92 && x > -95 && x < 245);
   addCurvedRailLoop(sandSouthArc, false, publicPathGap);
 
-  const railMat = new THREE.MeshStandardNodeMaterial({ color: 0xe6eae3, roughness: 0.56, metalness: 0.03 });
+  const railMat = createWorldPbrMaterial('pvc_weathered', 0xe2e4dc, {
+    tileMeters: 0.9,
+    roughness: 0.87,
+    metalness: 0.01,
+    envMapIntensity: 0.18,
+    normalStrength: 1.0,
+    maxAniso,
+  });
   const dummy = new THREE.Object3D();
 
-  const railBarMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.11, 0.065), railMat, railSegments.length);
+  // Photo-exact Galopprennbahn Bremen twin-tube white PVC running rail (Dec 19 track_rails footage):
+  // two parallel horizontal round tubes at top (z = ±0.105 m) + lower single rail, bridged by transverse rungs at posts
+  const railTubeGeo = new THREE.CylinderGeometry(0.052, 0.052, 1, 8);
+  railTubeGeo.rotateZ(Math.PI / 2);
+  const twinRailCount = railSegments.length + Math.ceil(railSegments.length * 0.5);
+  const railBarMesh = new THREE.InstancedMesh(railTubeGeo, railMat, twinRailCount);
   railBarMesh.castShadow = true;
   railBarMesh.receiveShadow = true;
-  railSegments.forEach((s, i) => {
-    dummy.position.set(s.x, s.y, s.z);
-    dummy.rotation.set(0, s.yaw, 0);
-    dummy.scale.set(s.len, 1, 1);
-    dummy.updateMatrix();
-    railBarMesh.setMatrixAt(i, dummy.matrix);
-  });
+  let barIdx = 0;
+  for (let i = 0; i < railSegments.length; i++) {
+    const s = railSegments[i];
+    const isTop = i % 2 === 0;
+    if (isTop) {
+      // Twin parallel top PVC pipes spaced 0.21 m apart
+      const nx = Math.sin(s.yaw);
+      const nz = Math.cos(s.yaw);
+      for (const off of [-0.105, 0.105]) {
+        dummy.position.set(s.x + nx * off, s.y, s.z + nz * off);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(s.len, 1, 1);
+        dummy.updateMatrix();
+        railBarMesh.setMatrixAt(barIdx++, dummy.matrix);
+      }
+    } else {
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.set(s.len, 0.72, 0.72);
+      dummy.updateMatrix();
+      railBarMesh.setMatrixAt(barIdx++, dummy.matrix);
+    }
+  }
+  railBarMesh.count = barIdx;
   railBarMesh.instanceMatrix.needsUpdate = true;
   racecourseGroup.add(railBarMesh);
 
-  const railPostMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.1, 1.18, 0.1), railMat, railPosts.length);
+  // White posts + horizontal transverse PVC spacer rungs linking the twin top tubes at every post
+  const railPostMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.095, 1.14, 0.095), railMat, railPosts.length);
   railPostMesh.castShadow = true;
   railPostMesh.receiveShadow = true;
+  const rungGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.25, 6);
+  rungGeo.rotateX(Math.PI / 2);
+  const railRungMesh = new THREE.InstancedMesh(rungGeo, railMat, railPosts.length);
+  railRungMesh.castShadow = false;
+  railRungMesh.receiveShadow = true;
   railPosts.forEach((p, i) => {
     dummy.position.set(p.x, p.y, p.z);
     dummy.rotation.set(0, p.yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     railPostMesh.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(p.x, p.y + 0.47, p.z);
+    dummy.updateMatrix();
+    railRungMesh.setMatrixAt(i, dummy.matrix);
   });
   railPostMesh.instanceMatrix.needsUpdate = true;
-  racecourseGroup.add(railPostMesh);
+  railRungMesh.instanceMatrix.needsUpdate = true;
+  racecourseGroup.add(railPostMesh, railRungMesh);
 
   // 4b. Ludwig-Roselius-Allee Streetlamps & Tramway Catenary Poles (real OSM polylines!)
   const uLampGlow = uniform(0.35);

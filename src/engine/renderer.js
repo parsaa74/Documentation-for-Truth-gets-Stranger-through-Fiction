@@ -1,5 +1,22 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, screenUV } from 'three/tsl';
+import {
+  Fn,
+  pass,
+  mrt,
+  output,
+  normalView,
+  screenUV,
+  vec2,
+  vec3,
+  float,
+  dot,
+  mix,
+  smoothstep,
+  sin,
+  fract,
+  length,
+  time,
+} from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
@@ -192,11 +209,42 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       bloomNode = null;
     }
 
-    if (pipelineFailed || (!cfg.useGTAO && !cfg.useBloom)) {
+    if (pipelineFailed) {
       renderPipeline = null;
       bloomNode = null;
       return cfg;
     }
+
+    // 35mm Kodak Portra / North-German Exhibition Film Color Grading Pass:
+    //  - Lifts crushed shadows with North-Sea slate-teal depth (Grandstand colonnade & tree cores)
+    //  - Warms sunlit midtones into cohesive honey-ochre documentary harmony
+    //  - Applies gentle 35mm cinema lens vignette + ultra-fine analog silver-halide film grain
+    const applyFilmGrade = Fn(([inputNode]) => {
+      const rgb = inputNode.rgb.max(vec3(0.0));
+      const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+
+      // Natural earthy film vibrance (richer moss greens, terracotta Klinker & golden timber without neon clip)
+      let col = mix(vec3(luma), rgb, float(1.13));
+
+      // Split-tone: cool slate-teal shadow lift + warm golden sunlit midtone-highlights
+      const shadW = smoothstep(0.30, 0.01, luma);
+      const warmW = smoothstep(0.14, 0.90, luma);
+      const shadowTint = mix(vec3(1.0), vec3(0.95, 0.99, 1.05), shadW.mul(0.42));
+      const warmTint = mix(vec3(1.0), vec3(1.045, 1.012, 0.952), warmW.mul(0.46));
+      col = col.mul(shadowTint).mul(warmTint).add(vec3(0.007, 0.011, 0.015).mul(shadW));
+
+      // Soft optical 35mm cinema lens vignette framing the composition
+      const centered = screenUV.sub(vec2(0.5, 0.5)).mul(vec2(1.26, 1.0));
+      const vig = mix(float(1.0), float(0.84), smoothstep(0.40, 0.94, length(centered)));
+      col = col.mul(vig);
+
+      // Subtle living analog 35mm grain (luminance-weighted so bright skies stay clean)
+      const grainSeed = screenUV.mul(vec2(1280.0, 720.0)).add(vec2(fract(time.mul(1.73)).mul(137.0), fract(time.mul(2.31)).mul(91.0)));
+      const grain = fract(sin(dot(grainSeed, vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
+      const grainWeight = float(1.0).sub(smoothstep(0.28, 1.25, luma)).mul(0.72).add(0.28);
+      col = col.add(grain.mul(0.010).mul(grainWeight)).max(vec3(0.0));
+      return col;
+    });
 
     try {
       const pipeline = new THREE.RenderPipeline(renderer);
@@ -216,21 +264,22 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
         const aoTex = aoPass.getTextureNode();
         const litWithAo = sceneColorBase.mul(aoTex.sample(screenUV).r.mix(1.0, 0.55));
         if (cfg.useBloom) {
-          bloomNode = bloom(litWithAo, 0.14, 0.35, 2.2);
-          pipeline.outputNode = litWithAo.add(bloomNode);
+          // Clamp ultra-high HDR sky spikes before bloom so sunlight never washes out the viewport
+          bloomNode = bloom(litWithAo.min(vec3(3.0)), 0.0, 0.28, 2.4);
+          pipeline.outputNode = applyFilmGrade(litWithAo.add(bloomNode));
         } else {
           bloomNode = null;
-          pipeline.outputNode = litWithAo;
+          pipeline.outputNode = applyFilmGrade(litWithAo);
         }
       } else {
         const sceneColor = scenePass.getTextureNode('output');
         if (cfg.useBloom) {
-          // High HDR threshold (2.2) so daytime sky never blooms white, while glowing dusk projections halo softly
-          bloomNode = bloom(sceneColor, 0.14, 0.35, 2.2);
-          pipeline.outputNode = sceneColor.add(bloomNode);
+          // Clamped HDR dusk-only bloom: zero daytime whiteout, soft halo on night projections & lamps
+          bloomNode = bloom(sceneColor.min(vec3(3.0)), 0.0, 0.28, 2.4);
+          pipeline.outputNode = applyFilmGrade(sceneColor.add(bloomNode));
         } else {
           bloomNode = null;
-          pipeline.outputNode = sceneColor;
+          pipeline.outputNode = applyFilmGrade(sceneColor);
         }
       }
       renderPipeline = pipeline;

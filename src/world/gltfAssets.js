@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { ensureMeshUvs } from '../engine/meshBatcher.js';
+import { getPbrTextureSet, upgradeCharacterPbrMaterial } from '../engine/pbrTextures.js';
 
 /**
  * Shared Draco-enabled GLTF 2.0 asset loader & cache for 2026 Bremen vehicles,
@@ -20,9 +21,10 @@ gltfLoader.setDRACOLoader(dracoLoader);
 
 const cache = new Map();
 
-/** Polish MakeHuman/MPFB2 character materials (hair alphaTest, eyelashes, skin, wool). */
+/** Polish MakeHuman/MPFB2 character materials with true TSL 512px normal + albedo textures (skin, twill, wool, leather). */
 export function polishCharacterMaterials(root, { keepFrustumCulled = true } = {}) {
   ensureMeshUvs(root);
+
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = true;
@@ -37,9 +39,10 @@ export function polishCharacterMaterials(root, { keepFrustumCulled = true } = {}
       obj.frustumCulled = false;
     }
 
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const m of mats) {
-      if (!m) continue;
+    const isArray = Array.isArray(obj.material);
+    const mats = isArray ? obj.material : [obj.material];
+    const upgraded = mats.map((m) => {
+      if (!m) return m;
       const n = (m.name || '').toLowerCase();
       if (n.includes('short') || n.includes('hair')) {
         if (!n.includes('bobhair')) {
@@ -48,39 +51,86 @@ export function polishCharacterMaterials(root, { keepFrustumCulled = true } = {}
           m.alphaTest = 0.36;
           m.depthWrite = true;
         }
-        m.roughness = 0.56;
-      } else if (n.includes('eyebrow') || n.includes('eyelash')) {
+        m.roughness = 0.86;
+        m.metalness = 0.0;
+        m.envMapIntensity = 0.16;
+        m.needsUpdate = true;
+        return m;
+      }
+      if (n.includes('eyebrow') || n.includes('eyelash')) {
         m.side = THREE.DoubleSide;
         m.transparent = true;
         m.alphaTest = 0.14;
         m.depthWrite = false;
-        m.roughness = 0.76;
-      } else if (n.includes('high-poly') || n.includes('eye')) {
+        m.roughness = 0.86;
+        m.envMapIntensity = 0.14;
+        m.needsUpdate = true;
+        return m;
+      }
+      if (n.includes('high-poly') || n.includes('eye')) {
         m.transparent = true;
         m.alphaTest = 0.05;
-        m.roughness = 0.05;
+        m.roughness = 0.08;
         m.metalness = 0.02;
-      } else if (n.includes('body')) {
-        m.roughness = 0.48;
-        m.metalness = 0.0;
-        if (m.normalScale) m.normalScale.set(0.35, 0.35);
-      } else if (n.includes('shoe')) {
-        m.roughness = 0.34;
-        m.metalness = 0.06;
-      } else if (n.includes('beanie') || n.includes('scarf')) {
-        m.roughness = 0.90;
-        m.metalness = 0.0;
-        m.envMapIntensity = 0.48;
+        m.envMapIntensity = 0.45;
+        m.needsUpdate = true;
+        return m;
       }
-      m.needsUpdate = true;
-    }
+      if (n.includes('body') || n.includes('skin')) {
+        return upgradeCharacterPbrMaterial(m, 'skin_micro', {
+          detailScale: 11.0,
+          albedoMix: 0.24,
+          albedoBoost: 1.09,
+          normalStrength: 0.32,
+          baseNormalScale: 0.40,
+          roughness: 0.80,
+          envMapIntensity: 0.14,
+        });
+      }
+      if (n.includes('shoe') || n.includes('boot')) {
+        return upgradeCharacterPbrMaterial(m, 'leather_worn', {
+          detailScale: 6.0,
+          albedoMix: 0.62,
+          albedoBoost: 1.28,
+          normalStrength: 1.2,
+          roughness: 0.72,
+          metalness: 0.04,
+          envMapIntensity: 0.20,
+        });
+      }
+      if (n.includes('scarf') || n.includes('beanie') || n.includes('knit') || n.includes('sweater') || n.includes('wool')) {
+        return upgradeCharacterPbrMaterial(m, 'knit_wool', {
+          detailScale: 6.5,
+          albedoMix: 0.64,
+          albedoBoost: 1.28,
+          normalStrength: 1.32,
+          roughness: 0.95,
+          sheen: 0.20,
+          envMapIntensity: 0.15,
+        });
+      }
+      // Every coat, jacket, blazer, trouser & shirt gets crisp woven twill normal + albedo texture!
+      return upgradeCharacterPbrMaterial(m, 'fabric_woven', {
+        detailScale: 10.5,
+        albedoMix: 0.66,
+        albedoBoost: 1.32,
+        normalStrength: 1.18,
+        roughness: 0.93,
+        sheen: 0.16,
+        envMapIntensity: 0.16,
+      });
+    });
+    obj.material = isArray ? upgraded : upgraded[0];
   });
 }
 
-/** Enable shadow casting & receiving and compute bounding box on static GLTF assets. */
+/** Enable shadow casting & receiving, add real normal/albedo grain to untextured GLB surfaces, and compute bounding box. */
 function prepareStaticAsset(gltf) {
   gltf.scene.updateMatrixWorld(true);
   ensureMeshUvs(gltf.scene);
+  const woodTex = getPbrTextureSet('wood_weathered', 2, 2, 8);
+  const grainTex = getPbrTextureSet('concrete_paver', 2, 2, 8);
+  const metalTex = getPbrTextureSet('metal_weathered', 2, 2, 8);
   gltf.scene.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.castShadow = true;
@@ -88,9 +138,33 @@ function prepareStaticAsset(gltf) {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const m of mats) {
       if (!m) continue;
-      // Guard against overly dark or fully transparent glass looking missing under outdoor sky
+      const n = (m.name || '').toLowerCase();
+      const isGlass = Boolean(m.transparent || n.includes('glass') || n.includes('window') || n.includes('lens'));
+      const isCarPaint = (m.metalness ?? 0) > 0.35 || n.includes('paint') || n.includes('chrome') || n.includes('rim');
       if (m.transparent && m.opacity < 0.18 && m.transmission === 0) {
         m.opacity = 0.35;
+      }
+      if (!isGlass) {
+        if (isCarPaint) {
+          m.roughness = Math.max(m.roughness ?? 0.34, 0.30);
+          m.envMapIntensity = Math.min(m.envMapIntensity ?? 1.0, 0.42);
+        } else {
+          m.roughness = Math.max(m.roughness ?? 0.84, 0.82);
+          m.envMapIntensity = Math.min(m.envMapIntensity ?? 1.0, 0.22);
+          if (!m.map && !m.normalMap) {
+            const pick = n.includes('wood') || n.includes('plank') || n.includes('slat')
+              ? woodTex
+              : n.includes('metal') || n.includes('steel') || n.includes('iron')
+                ? metalTex
+                : grainTex;
+            m.map = pick.map;
+            m.normalMap = pick.normalMap;
+            m.normalScale = new THREE.Vector2(0.85, 0.85);
+            m.roughnessMap = pick.roughnessMap;
+          }
+        }
+      } else {
+        m.envMapIntensity = Math.min(m.envMapIntensity ?? 1.0, 0.50);
       }
       m.needsUpdate = true;
     }

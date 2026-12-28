@@ -40,6 +40,7 @@ import {
   towerLocalToWorld,
 } from '../config/site.js';
 import { loadCachedGltf } from './gltfAssets.js';
+import { getPbrTextureSet } from '../engine/pbrTextures.js';
 
 const HORSE_VIDEO_URL = './assets/video/muybridge-race-horse.webm';
 const OVAL_HORSE_GLB_URL = './assets/models/oval-horse.glb';
@@ -457,20 +458,27 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
   horseField.rotation.y = TRACK_ROTATION;
   scene.add(horseField);
 
+  const horseCoatTex = getPbrTextureSet('horse_coat', 3, 3, 8);
   const horseBodyMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xf4f3ec,
-    emissive: 0x262622,
-    emissiveIntensity: 0.08,
-    roughness: 0.54,
-    metalness: 0.02,
+    color: 0xece8df,
+    map: horseCoatTex.map,
+    normalMap: horseCoatTex.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughnessMap: horseCoatTex.roughnessMap,
+    roughness: 0.87,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
     side: THREE.DoubleSide,
   });
-  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.22, metalness: 0.06 });
+  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.20, metalness: 0.05, envMapIntensity: 0.42 });
   const horseHairMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xe2e3da,
-    emissive: 0x1c1c18,
-    emissiveIntensity: 0.06,
-    roughness: 0.84,
+    color: 0xe0dcd3,
+    map: horseCoatTex.map,
+    normalMap: horseCoatTex.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.16,
     side: THREE.DoubleSide,
     alphaTest: 0.48,
   });

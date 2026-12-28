@@ -3,6 +3,8 @@ import {
   Fn,
   uv,
   uniform,
+  texture,
+  normalMap,
   instanceIndex,
   positionWorld,
   normalWorld,
@@ -25,7 +27,8 @@ import {
 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { batchStaticMeshes } from '../engine/meshBatcher.js';
+import { batchStaticMeshes, ensureMeshUvs } from '../engine/meshBatcher.js';
+import { getPbrTextureSet, createWorldPbrMaterial } from '../engine/pbrTextures.js';
 import {
   CONTEXT_UTM_ORIGIN,
   FLOOR_SPECS,
@@ -180,8 +183,9 @@ function makeArchitecturalMaps(kind = 'render', maxAniso = 8) {
 function makeMat(color, opts = {}) {
   return new THREE.MeshStandardNodeMaterial({
     color,
-    roughness: opts.roughness ?? 0.85,
+    roughness: opts.roughness ?? 0.88,
     metalness: opts.metalness ?? 0.02,
+    envMapIntensity: opts.envMapIntensity ?? 0.22,
     map: opts.map || null,
     bumpMap: opts.bumpMap || null,
     bumpScale: opts.bumpScale ?? 0.02,
@@ -207,19 +211,23 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   const renderMaps = makeArchitecturalMaps('render', maxAniso);
   const masonryMaps = makeArchitecturalMaps('masonry', maxAniso);
   const metalMaps = makeArchitecturalMaps('corrugated', maxAniso);
+  const paintedWoodMaps = getPbrTextureSet('wood_painted', 3, 2, maxAniso);
+  const slateMaps = getPbrTextureSet('slate_roof', 3, 2, maxAniso);
+  const weatheredMetalMaps = getPbrTextureSet('metal_weathered', 2, 2, maxAniso);
+  const foliageGroundMaps = getPbrTextureSet('soil_turf', 3, 2, maxAniso);
 
-  const concrete = makeMat(0xcfd2cb, { ...renderMaps, roughness: 0.94, bumpScale: 0.028 });
-  const concreteDark = makeMat(0x88908a, { ...renderMaps, roughness: 0.96, bumpScale: 0.032 });
-  const masonryConcrete = makeMat(0xd4d6ce, { ...masonryMaps, roughness: 0.96, bumpScale: 0.036 });
-  const roofFelt = makeMat(0x565e5b, { roughness: 0.9, metalness: 0.05 });
-  const steel = makeMat(0x2e3533, { metalness: 0.56, roughness: 0.36 });
-  const agedGalvanized = makeMat(0x919b99, { ...metalMaps, metalness: 0.72, roughness: 0.42, bumpScale: 0.045 });
-  const stairSteel = makeMat(0x747e7a, { metalness: 0.68, roughness: 0.42 });
-  const stairDarkSteel = makeMat(0x323a38, { metalness: 0.74, roughness: 0.34 });
-  const shutterMat = makeMat(0x232928, { metalness: 0.38, roughness: 0.52 });
-  const drainMat = makeMat(0x59635f, { metalness: 0.52, roughness: 0.52 });
-  const weedMat = makeMat(0x385239, { roughness: 0.92, metalness: 0 });
-  const warmWood = makeMat(0xdfd9cc, { roughness: 0.84, metalness: 0.02 });
+  const concrete = createWorldPbrMaterial('concrete_paver', 0xd6d8d0, { tileMeters: 2.6, roughness: 0.94, normalStrength: 0.72, maxAniso });
+  const concreteDark = createWorldPbrMaterial('concrete_paver', 0x909892, { tileMeters: 2.4, roughness: 0.95, normalStrength: 0.80, maxAniso });
+  const masonryConcrete = createWorldPbrMaterial('paver_blocks', 0xcfd1c9, { tileMeters: 1.8, roughness: 0.95, normalStrength: 0.95, maxAniso });
+  const roofFelt = createWorldPbrMaterial('slate_roof', 0x525a5d, { tileMeters: 1.6, roughness: 0.90, metalness: 0.04, normalStrength: 1.35, maxAniso });
+  const steel = createWorldPbrMaterial('metal_weathered', 0x3b4341, { tileMeters: 1.2, roughness: 0.64, metalness: 0.42, envMapIntensity: 0.28, normalStrength: 1.0, maxAniso });
+  const agedGalvanized = makeMat(0x98a2a0, { ...metalMaps, metalness: 0.48, roughness: 0.62, bumpScale: 0.045, envMapIntensity: 0.28 });
+  const stairSteel = createWorldPbrMaterial('metal_weathered', 0x7b8581, { tileMeters: 1.1, roughness: 0.66, metalness: 0.44, envMapIntensity: 0.28, normalStrength: 1.0, maxAniso });
+  const stairDarkSteel = createWorldPbrMaterial('metal_weathered', 0x3c4543, { tileMeters: 1.1, roughness: 0.64, metalness: 0.44, envMapIntensity: 0.26, normalStrength: 1.0, maxAniso });
+  const shutterMat = createWorldPbrMaterial('metal_weathered', 0x2c3332, { tileMeters: 1.0, roughness: 0.68, metalness: 0.30, envMapIntensity: 0.24, normalStrength: 1.1, maxAniso });
+  const drainMat = createWorldPbrMaterial('metal_weathered', 0x626c68, { tileMeters: 0.9, roughness: 0.66, metalness: 0.40, envMapIntensity: 0.26, normalStrength: 1.0, maxAniso });
+  const weedMat = createWorldPbrMaterial('soil_turf', 0x456343, { tileMeters: 0.7, roughness: 0.95, metalness: 0, envMapIntensity: 0.16, normalStrength: 1.25, maxAniso });
+  const warmWood = createWorldPbrMaterial('wood_painted', 0xdcd6c6, { tileMeters: 1.15, roughness: 0.88, metalness: 0.02, normalStrength: 1.25, maxAniso });
 
   const archLinkGlass = new THREE.MeshPhysicalNodeMaterial({
     color: 0xbcd4cf,
@@ -983,6 +991,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         TOWER_POSITION.z - CONTEXT_UTM_ORIGIN.z + TOWER_UTM_ORIGIN.z
       );
       const lod2WallMat = makeBremenDistrictFacadeMat('lod2_context');
+      ensureMeshUvs(officialContext);
       officialContext.traverse((obj) => {
         if (!obj.isMesh) return;
         obj.castShadow = true;
@@ -990,18 +999,13 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         const nextMats = mats.map((m) => {
           if (m.name?.includes('Roof')) {
-            m.color?.setHex(0x464d4b);
-            m.roughness = 0.86;
-            return m;
+            return grandstandSlateMat;
           }
           if (m.name?.includes('Ground') || m.name?.includes('Base')) {
-            m.color?.setHex(0x313835);
-            m.roughness = 0.96;
-            return m;
+            return concreteDark;
           }
-          // Per-fragment world-space TSL facade shader: preserves crisp warm-grey Bremen plaster
-          // on the Hero Complex (ATLANTIC Hotel + 1907 Grandstand + Tote) while upgrading every
-          // other merged LoD2 building (Vahr apartments, commercial blocks) with 2026 windows & dusk glow!
+          // Per-fragment world-space TSL facade shader: real 512px Bremen stucco plaster
+          // on the Hero Complex (ATLANTIC Hotel + 1907 Grandstand + Tote) + Klinker brick & windows!
           return lod2WallMat;
         });
         obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
@@ -1081,12 +1085,12 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       .mul(0.68);
   })();
 
-  const grandstandWoodMat = makeMat(0xdfdcd2, { roughness: 0.84, metalness: 0.02 });
-  const grandstandInteriorMat = makeMat(0x282d29, { roughness: 0.94, metalness: 0.02 });
-  const grandstandBenchMat = makeMat(0xb8b8ae, { roughness: 0.86, metalness: 0.04 });
-  const grandstandSlateMat = makeMat(0x3f4648, { roughness: 0.76, metalness: 0.12 });
-  const hedgeMat = makeMat(0x233820, { roughness: 0.95, metalness: 0.0 });
-  const hotelWhiteMat = makeMat(0xdce0da, { ...renderMaps, roughness: 0.88, bumpScale: 0.02 });
+  const grandstandWoodMat = createWorldPbrMaterial('wood_painted', 0xe2dfd4, { tileMeters: 1.35, roughness: 0.89, normalStrength: 0.85, maxAniso });
+  const grandstandInteriorMat = createWorldPbrMaterial('wood_weathered', 0x3b403c, { tileMeters: 1.3, roughness: 0.95, normalStrength: 0.95, envMapIntensity: 0.14, maxAniso });
+  const grandstandBenchMat = createWorldPbrMaterial('wood_weathered', 0x9b7f61, { tileMeters: 1.1, roughness: 0.91, normalStrength: 1.05, maxAniso });
+  const grandstandSlateMat = createWorldPbrMaterial('slate_roof', 0x869098, { tileMeters: 1.8, roughness: 0.88, metalness: 0.04, normalStrength: 1.25, maxAniso });
+  const hedgeMat = createWorldPbrMaterial('soil_turf', 0x2f4d28, { tileMeters: 0.85, roughness: 0.96, metalness: 0.0, normalStrength: 1.25, envMapIntensity: 0.14, maxAniso });
+  const hotelWhiteMat = createWorldPbrMaterial('concrete_paver', 0xdddfd9, { tileMeters: 2.8, roughness: 0.92, normalStrength: 0.62, maxAniso });
   const pergolaGlassMat = new THREE.MeshPhysicalNodeMaterial({
     color: 0x6ea6ad,
     roughness: 0.1,
@@ -1408,17 +1412,17 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const isBrick = style === 'klinker';
     const isModern = style === 'modernist' || isLod2;
     const wallBaseA = isBrick
-      ? vec3(0.46, 0.25, 0.20)
+      ? vec3(0.46, 0.24, 0.18)
       : isModern
-        ? vec3(0.76, 0.78, 0.74)
-        : vec3(0.56, 0.59, 0.57);
+        ? vec3(0.64, 0.65, 0.62)
+        : vec3(0.52, 0.54, 0.52);
     const wallBaseB = isBrick
-      ? vec3(0.36, 0.19, 0.15)
+      ? vec3(0.36, 0.18, 0.14)
       : isModern
-        ? vec3(0.64, 0.67, 0.65)
-        : vec3(0.45, 0.48, 0.47);
+        ? vec3(0.54, 0.56, 0.54)
+        : vec3(0.42, 0.44, 0.43);
     const roofBase = isBrick
-      ? vec3(0.38, 0.18, 0.13)
+      ? vec3(0.38, 0.19, 0.14)
       : isModern
         ? vec3(0.24, 0.26, 0.27)
         : vec3(0.26, 0.28, 0.29);
@@ -1429,13 +1433,15 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const sinInv = float(Math.sin(-TOWER_ROTATION));
     const twX = float(TOWER_POSITION.x);
     const twZ = float(TOWER_POSITION.z);
+    const stuccoSet = getPbrTextureSet('concrete_paver', 1, 1, maxAniso);
+    const klinkerSet = getPbrTextureSet('klinker_brick', 1, 1, maxAniso);
 
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.86, metalness: 0.04 });
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.93, metalness: 0.02, envMapIntensity: 0.20 });
 
     const facadeEval = () => {
       const n = normalWorld;
       const isRoof = smoothstep(0.42, 0.65, abs(n.y));
-      // For merged LoD2 context mesh, keep clean Bremen plaster on Hero Complex (Hotel/Grandstand/Tote)
+      // For merged LoD2 context mesh, keep crisp textured Bremen plaster on Hero Complex (Hotel/Grandstand/Tote)
       let applyFacade = float(1.0);
       if (isLod2) {
         const ddx = positionWorld.x.sub(twX);
@@ -1467,31 +1473,36 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       const windowMask = winX.mul(winY).mul(abovePlinth).mul(float(1.0).sub(isRoof)).mul(applyFacade);
       const glassMask = windowMask.mul(mullion);
 
-      // Subtle architectural spandrel & brick course variation (south of Ludwig-Roselius-Allee uses warm Bremen Klinker!)
+      // Real 512px Nano Banana Bremen concrete plaster & authentic red Klinker brick!
       const isSouthKlinker = isLod2 ? step(196.0, positionWorld.z) : float(isBrick ? 1.0 : 0.0);
-      const courseBand = mix(
-        smoothstep(0.0, 0.14, vFloor).mul(0.05),
-        sin(positionWorld.y.mul(22.0)).mul(0.035),
-        isSouthKlinker
-      );
-      const baseMix = mix(
-        mix(wallBaseA, wallBaseB, bldHash),
-        mix(vec3(0.49, 0.27, 0.21), vec3(0.38, 0.21, 0.16), bldHash),
-        isSouthKlinker
-      );
-      const heroPlaster = vec3(0.70, 0.71, 0.68);
-      const wallCol = mix(heroPlaster, baseMix.add(courseBand), applyFacade);
+      const wallUv = vec2(horiz, positionWorld.y).mul(0.36);
+      const brickUv = vec2(horiz, positionWorld.y).mul(0.42);
+      const stuccoSample = texture(stuccoSet.map, wallUv).rgb.mul(1.24);
+      const brickSample = texture(klinkerSet.map, brickUv).rgb.mul(1.28);
+      const stuccoNorm = texture(stuccoSet.normalMap, wallUv).rgb;
+      const brickNorm = texture(klinkerSet.normalMap, brickUv).rgb;
+      const wallNorm = mix(stuccoNorm, brickNorm, isSouthKlinker);
+
+      const modernWall = mix(wallBaseA, wallBaseB, bldHash).mul(stuccoSample);
+      // Klinker brick already carries authentic kiln-fired terracotta + sandy mortar color!
+      const klinkerWall = brickSample.mul(mix(vec3(0.92, 0.90, 0.88), vec3(1.08, 1.04, 0.98), bldHash));
+      const districtWall = mix(modernWall, klinkerWall, isSouthKlinker);
+      const plinthDirty = smoothstep(2.2, 0.0, positionWorld.y).mul(0.14);
+      const floorSeam = smoothstep(0.0, 0.045, vFloor).mul(0.07).add(0.93);
+
+      const heroPlaster = vec3(0.68, 0.68, 0.64).mul(stuccoSample).mul(floorSeam).mul(float(1.0).sub(plinthDirty));
+      const wallCol = mix(heroPlaster, districtWall.mul(float(1.0).sub(plinthDirty)), applyFacade);
 
       // Rooftop 2026 Bremen solar PV panels on select flat modernist roofs
       const pvU = fract(positionWorld.x.mul(0.38));
       const pvV = fract(positionWorld.z.mul(0.24));
       const pvCell = step(0.14, pvU).mul(step(pvU, 0.86)).mul(step(0.18, pvV).mul(step(pvV, 0.82)));
       const hasSolar = step(0.58, bldHash).mul(isModern ? 1.0 : 0.35);
-      const baseRoofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75));
-      const roofCol = mix(baseRoofCol, vec3(0.74, 0.79, 0.86), uSnowCoverArch.mul(0.86));
+      const baseRoofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75)).mul(stuccoSample);
+      const roofCol = mix(baseRoofCol, vec3(0.76, 0.81, 0.88), uSnowCoverArch.mul(0.86));
 
-      const frameCol = mix(vec3(0.16, 0.18, 0.20), vec3(0.84, 0.84, 0.80), isSouthKlinker);
-      const glassDay = mix(vec3(0.08, 0.11, 0.15), vec3(0.26, 0.34, 0.40), uDaylightArch);
+      const frameCol = mix(vec3(0.16, 0.18, 0.20), vec3(0.72, 0.72, 0.68), isSouthKlinker);
+      const glassDay = mix(vec3(0.08, 0.11, 0.15), vec3(0.24, 0.32, 0.38), uDaylightArch);
 
       const cellSeed = fract(sin(bayId.mul(19.17).add(floorId.mul(47.31)).add(bldHash.mul(113.0))).mul(43758.5453));
       const litMask = step(0.62, cellSeed).mul(glassMask);
@@ -1499,11 +1510,16 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       const wallWithFrame = mix(wallCol, frameCol, windowMask);
       const wallFinal = mix(wallWithFrame, glassDay, glassMask);
       const finalCol = mix(wallFinal, roofCol, isRoof);
-      return { finalCol, litMask, glassMask, cellSeed };
+      return { finalCol, litMask, glassMask, cellSeed, wallNorm, isRoof };
     };
 
     mat.colorNode = Fn(() => facadeEval().finalCol)();
-    mat.roughnessNode = Fn(() => mix(float(0.88), float(0.16), facadeEval().glassMask))();
+    mat.normalNode = Fn(() => {
+      const f = facadeEval();
+      const nStr = float(0.66).mul(float(1.0).sub(f.glassMask)).mul(float(1.0).sub(f.isRoof.mul(0.5)));
+      return normalMap(f.wallNorm, vec2(nStr, nStr));
+    })();
+    mat.roughnessNode = Fn(() => mix(float(0.93), float(0.18), facadeEval().glassMask))();
     mat.emissiveNode = Fn(() => {
       const f = facadeEval();
       const warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.92, 0.86, 0.72), fract(f.cellSeed.mul(7.3)));

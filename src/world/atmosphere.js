@@ -26,14 +26,14 @@ export function createAtmosphere(scene, renderer, lights) {
   sky.scale.setScalar(4200);
   sky.turbidity.value = 4.2;
   sky.rayleigh.value = 1.85;
-  sky.mieCoefficient.value = 0.0055;
-  sky.mieDirectionalG.value = 0.82;
+  sky.mieCoefficient.value = 0.0028;
+  sky.mieDirectionalG.value = 0.74;
   sky.cloudScale.value = 0.00024;
   sky.cloudSpeed.value = 0.000028;
   sky.cloudCoverage.value = 0.55;
   sky.cloudDensity.value = 0.48;
   sky.cloudElevation.value = 0.48;
-  sky.showSunDisc.value = 1;
+  sky.showSunDisc.value = 0;
   scene.add(sky);
 
   // 2. Twilight / Night, Overcast, Storm & Lightning Atmospheric Dome overlay
@@ -358,9 +358,10 @@ export function createAtmosphere(scene, renderer, lights) {
       scene.environment = envRT.texture;
       const stormDim = 1 - (weatherState.stormStrength ?? 0) * 0.34;
       const snowLift = 1 + snowCov * 0.14 * weatherState.daylight;
+      // Keep specular sky-IBL low so matte fabrics, skin & wood NEVER turn shiny/plastic!
       scene.environmentIntensity =
-        THREE.MathUtils.lerp(0.42, 0.72, weatherState.daylight) *
-        (1 - weatherState.cloud * 0.14) *
+        THREE.MathUtils.lerp(0.16, 0.24, weatherState.daylight) *
+        (1 - weatherState.cloud * 0.16) *
         stormDim *
         snowLift;
     } catch (err) {
@@ -390,35 +391,38 @@ export function createAtmosphere(scene, renderer, lights) {
       weather,
     } = state;
 
-    // Physical Preetham sky + volumetric clouds (adapted to season, storm & golden haze)
+    // Physical Preetham sky + sculpted North-German coastal cumulus clouds (Caspar David Friedrich lowland sky!)
     sky.sunPosition.value.copy(sunDirection).multiplyScalar(450000);
     sky.turbidity.value = THREE.MathUtils.lerp(
-      1.75,
+      2.35,
       8.8,
       THREE.MathUtils.clamp(cloud * 0.58 + humidity * 0.28 + hazeStrength * 0.45 + snowStrength * 0.28, 0, 1)
     );
     const springSkyBoost = 1 + foliageSpring * 0.12;
     sky.rayleigh.value =
-      THREE.MathUtils.lerp(2.75 * springSkyBoost, 0.85, cloud * 0.65) *
-      THREE.MathUtils.lerp(0.35, 1.0, daylight) *
-      (1 - snowCover * 0.15);
+      THREE.MathUtils.lerp(3.05 * springSkyBoost, 1.05, cloud * 0.62) *
+      THREE.MathUtils.lerp(0.38, 1.0, daylight) *
+      (1 - snowCover * 0.14);
     sky.mieCoefficient.value = THREE.MathUtils.lerp(
       0.0018,
-      0.0068,
+      0.0044,
       THREE.MathUtils.clamp(humidity * 0.38 + goldenHour * 0.45 + hazeStrength * 0.55, 0, 1)
     );
-    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.89, 0.76, Math.max(cloud, hazeStrength * 0.6));
+    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.76, 0.66, Math.max(cloud, hazeStrength * 0.6));
 
     const lowCloud = (weather.cloud_cover_low ?? weather.cloud_cover) / 100;
-    sky.cloudCoverage.value = THREE.MathUtils.clamp(0.10 + cloud * 0.82 + stormStrength * 0.12, 0.08, 0.98);
+    // Sculpt distinct puffy coastal cumulus even on clear days (0.36 floor instead of flat empty sky!)
+    sky.cloudScale.value = 0.00030;
+    sky.cloudCoverage.value = THREE.MathUtils.clamp(0.36 + cloud * 0.58 + stormStrength * 0.10, 0.34, 0.98);
     sky.cloudDensity.value = THREE.MathUtils.clamp(
-      0.24 + lowCloud * 0.62 + rainStrength * 0.2 + stormStrength * 0.24 + snowStrength * 0.18,
-      0.15,
+      0.46 + lowCloud * 0.48 + rainStrength * 0.16 + stormStrength * 0.22 + snowStrength * 0.14,
+      0.42,
       0.98
     );
-    sky.cloudElevation.value = THREE.MathUtils.lerp(0.64, 0.24, Math.min(1, lowCloud + stormStrength * 0.25));
-    sky.cloudSpeed.value = 0.000012 + (weather.wind_speed_10m / 30) * 0.00006;
-    sky.showSunDisc.value = cloud < 0.86 && stormStrength < 0.3 && snowStrength < 0.5 && solar.altitude > -1 ? 1 : 0;
+    sky.cloudElevation.value = THREE.MathUtils.lerp(0.56, 0.24, Math.min(1, lowCloud + stormStrength * 0.25));
+    sky.cloudSpeed.value = 0.000016 + (weather.wind_speed_10m / 30) * 0.00006;
+    // Keep showSunDisc off so Preetham HDR sun radiance spikes never bleach the camera when facing south
+    sky.showSunDisc.value = 0;
 
     // Night, overcast, thunderstorm & winter snow veil
     uSunDir.value.copy(sunDirection);
@@ -466,7 +470,7 @@ export function createAtmosphere(scene, renderer, lights) {
 
     const sunDirectIntensity =
       directSun *
-      2.65 *
+      2.75 *
       (1 - cloud * 0.68) *
       (1 - stormStrength * 0.78) *
       (1 - snowStrength * 0.55);
@@ -488,9 +492,9 @@ export function createAtmosphere(scene, renderer, lights) {
       .lerp(new THREE.Color(0xb4c8d4), daylight)
       .lerp(new THREE.Color(0xaec6e2), snowCover * 0.45);
 
-    // Hemisphere sky/ground bounce (snowy winter brightens ground bounce cleanly!)
+    // Clean natural daylight diffuse hemisphere fill (bright readable textures & shadows, zero specular shine!)
     lights.hemiLight.intensity =
-      THREE.MathUtils.lerp(0.76, 0.88, daylight) *
+      THREE.MathUtils.lerp(0.68, 1.12, daylight) *
       (1 - rainStrength * 0.14) *
       (1 - stormStrength * 0.28) *
       (1 + snowCover * 0.22 * daylight);
@@ -512,43 +516,42 @@ export function createAtmosphere(scene, renderer, lights) {
       .lerp(dayGroundCol, daylight)
       .lerp(new THREE.Color(0x2c3829), state.wetness * 0.35);
 
-    // Fog / aerial perspective (crisp clear, warm haze, dense mist, stormy squall, snowy blizzard!)
+    // Painterly North-German atmospheric aerial perspective (softens distant Vahr blocks into misty depth!)
     const visFactor = 1 - THREE.MathUtils.smoothstep(weather.visibility_m ?? 18000, 1400, 26000);
     scene.fog.density =
-      0.00014 +
-      humidity * 0.00014 +
-      rainStrength * 0.00058 +
+      0.00052 +
+      humidity * 0.00018 +
+      rainStrength * 0.00062 +
       stormStrength * 0.00072 +
       snowStrength * 0.00145 +
-      mistStrength * 0.00140 +
-      hazeStrength * 0.00052 +
+      mistStrength * 0.00145 +
+      hazeStrength * 0.00058 +
       visFactor * 0.00072;
 
     scene.fog.color
       .setHex(0x162230)
-      .lerp(new THREE.Color(0xb6bec0), daylight * 0.85)
-      .lerp(new THREE.Color(0xdfa072), Math.min(1, goldenHour * (1 - cloud * 0.45) * 0.54 + hazeStrength * daylight * 0.46))
-      .lerp(new THREE.Color(0x788082), cloud * 0.48 + rainStrength * 0.22)
+      .lerp(new THREE.Color(0xc2ccd0), daylight * 0.88)
+      .lerp(new THREE.Color(0xdcc09b), Math.min(1, daylight * 0.26 + goldenHour * (1 - cloud * 0.45) * 0.56 + hazeStrength * daylight * 0.46))
+      .lerp(new THREE.Color(0x7c868a), cloud * 0.48 + rainStrength * 0.22)
       .lerp(new THREE.Color(0x343e4c), stormStrength * 0.65)
       .lerp(
         new THREE.Color(0x223042).lerp(new THREE.Color(0xd2dde8), daylight),
         THREE.MathUtils.clamp(snowStrength * 0.78 + snowCover * 0.36, 0, 0.92)
       );
 
-    // Calibrated ACES exposure (gently balances bright white snow vs dark storm skies)
+    // Natural bright-yet-matte documentary ACES exposure (textures pop cleanly; bloom & sun glare stay OFF in daylight)
     const highSun = THREE.MathUtils.smoothstep(solar.altitude, 6, 26);
     baseExposure =
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.04, 0.56, daylight), 0.48, highSun) *
-      (1 + cloud * 0.14 * daylight) *
-      (1 - snowCover * 0.13 * daylight) *
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.02, 0.72, daylight), 0.66, highSun) *
+      (1 + cloud * 0.12 * daylight) *
+      (1 - snowCover * 0.14 * daylight) *
       (1 - stormStrength * 0.12 * daylight);
     renderer.toneMappingExposure = baseExposure;
 
     if (lights?.bloomNode?.strength) {
-      lights.bloomNode.strength.value =
-        THREE.MathUtils.lerp(0.22, 0.015, daylight) +
-        goldenHour * 0.045 +
-        hazeStrength * 0.04 * daylight;
+      // Strictly dusk/night bloom only (0.0 throughout daylight so sky & bright facades never glare)
+      const duskBloom = (1 - THREE.MathUtils.smoothstep(daylight, 0.10, 0.40)) * 0.14;
+      lights.bloomNode.strength.value = duskBloom;
     }
 
     refreshEnvironment(state);

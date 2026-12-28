@@ -1099,6 +1099,7 @@ export function createGameplaySystem({
   return {
     root,
     isDialogueOpen: () => Boolean(activeDialogue),
+    getActiveDialogueTarget: () => activeDialogue?.npc?.worldPos || null,
     openDialogue,
     advanceDialogue,
     closeDialogue,

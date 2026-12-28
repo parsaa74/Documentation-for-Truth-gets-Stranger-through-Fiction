@@ -11,6 +11,14 @@ import {
 import { getNpcQuestDialogue } from '../game/questData.js';
 import { computeProAnklingPitch } from './cyclingBiomechanics.js';
 import {
+  shortestAngleDiff,
+  alignContactShadow,
+  sampleSlopePitch,
+  stepSteeringWalker,
+  applyLivingNpcPosture,
+  stepCompanionDog,
+} from './npcBehavior.js';
+import {
   getLang,
   NPC_ROLES_DE,
   getNpcBaseDialogueDe,
@@ -48,14 +56,14 @@ const BIKE_URLS = {
 const NATURAL_WALK_SPEED = 1.45;
 const NATURAL_RUN_SPEED = 4.65;
 
-const LOD_FULL_DIST = 34;
-const LOD_THROTTLE_DIST = 80;
+const LOD_FULL_DIST = 42;
+const LOD_THROTTLE_DIST = 95;
 const CULL_DIST_BY_TIER = {
-  low: 95,
-  balanced: 95,
-  medium: 135,
-  high: 135,
-  ultra: 215,
+  low: 125,
+  balanced: 125,
+  medium: 185,
+  high: 185,
+  ultra: 240,
 };
 
 const cosTw = Math.cos(TOWER_ROTATION);
@@ -141,12 +149,13 @@ function setAgentShadows(agent, enabled) {
  * Exposes `root` immediately on frame 0 so positions, dialogue, and minimap pins never wait.
  * Returns `{ ...state, loadAsset }` so callers can load immediately or defer hydration.
  */
-function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } = {}) {
+function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true, statureScale = 1.0 } = {}) {
   const root = new THREE.Group();
   root.name = `NPC_${modelId}`;
 
+  let contactShadow = null;
   if (withShadow) {
-    const shadow = new THREE.Mesh(
+    contactShadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.42, 16),
       new THREE.MeshBasicMaterial({
         color: 0x050806,
@@ -157,21 +166,27 @@ function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } 
         polygonOffsetFactor: -2,
       })
     );
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.025;
-    root.add(shadow);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.025;
+    root.add(contactShadow);
   }
 
   let loadPromise = null;
   const state = {
     root,
+    contactShadow,
     ready: false,
     model: null,
     mixer: null,
     actions: {},
     bones: {},
+    clothingMats: [],
     smoothSpeed: 0,
     lookYaw: 0,
+    greetNodTimer: 0,
+    greetedRecently: false,
+    intimateBack: 0,
+    statureScale,
     phase: initialPhase,
     shadowsEnabled: true,
     lodAccum: 0,
@@ -180,12 +195,24 @@ function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } 
       loadPromise = loadCachedGltf(NPC_URLS[modelId] || NPC_URLS.maren, { isCharacter: true })
         .then((gltf) => {
           const clone = cloneSkinnedGltf(gltf);
+          if (Math.abs(statureScale - 1.0) > 0.005) {
+            clone.scale.setScalar(statureScale);
+          }
           clone.traverse((obj) => {
             if (obj.isBone) {
               state.bones[obj.name] = obj;
             }
             if (obj.isMesh) {
               obj.castShadow = state.shadowsEnabled;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (m && typeof m.roughness === 'number' && !state.clothingMats.includes(m)) {
+                  if (m.userData._baseRoughness === undefined) {
+                    m.userData._baseRoughness = m.roughness;
+                  }
+                  state.clothingMats.push(m);
+                }
+              }
             }
           });
           root.add(clone);
@@ -215,12 +242,22 @@ function createSkinnedNpcAgent(modelId, { initialPhase = 0, withShadow = true } 
   return state;
 }
 
-/** Drive Idle / Walk / Run / LookAround clip weights smoothly from real world speed. */
+/** Drive Idle / Walk / Run / LookAround clip weights smoothly from real world speed + living posture layering. */
 function updateSkinnedLocomotion(
   agent,
   speed,
   dt,
-  { lookYawTarget = 0, isTalking = false, nowSec = 0, enableHeadTrack = true } = {}
+  {
+    yaw = 0,
+    yawRate = 0,
+    slopePitch = 0,
+    lookYawTarget = 0,
+    isTalking = false,
+    playerDist = 999,
+    weatherState = null,
+    nowSec = 0,
+    enableHeadTrack = true,
+  } = {}
 ) {
   if (!agent.ready || !agent.mixer) return;
   agent.smoothSpeed += (speed - agent.smoothSpeed) * (1 - Math.exp(-dt * 8.0));
@@ -260,15 +297,29 @@ function updateSkinnedLocomotion(
 
   agent.mixer.update(dt);
 
-  // Smooth world-space head & neck look-at toward the player or calm scenic scan
-  if (enableHeadTrack) {
-    agent.lookYaw += (lookYawTarget - agent.lookYaw) * (1 - Math.exp(-dt * 5.2));
-    if (Math.abs(agent.lookYaw) > 0.005) {
-      agent.root.updateMatrixWorld(true);
-      addWorldBoneRotation(agent.bones.neck_01, _worldUp, agent.lookYaw * 0.38);
-      addWorldBoneRotation(agent.bones.head, _worldUp, agent.lookYaw * 0.62);
+  // Subtle weather-coupled damp sheen on jackets & coats strictly during rain/mist (never dry skin!)
+  if (weatherState && agent.clothingMats.length) {
+    const wet = THREE.MathUtils.smoothstep(weatherState.wetness ?? 0.15, 0.30, 0.90);
+    for (let i = 0; i < agent.clothingMats.length; i++) {
+      const m = agent.clothingMats[i];
+      const mn = (m.name || '').toLowerCase();
+      if (mn.includes('body') || mn.includes('skin') || mn.includes('hair') || mn.includes('eye')) continue;
+      const baseR = m.userData._baseRoughness ?? 0.90;
+      m.roughness = THREE.MathUtils.lerp(baseR, Math.max(0.46, baseR * 0.62), wet * 0.70);
     }
   }
+
+  applyLivingNpcPosture(agent, dt, nowSec, {
+    yaw,
+    speed: sp,
+    yawRate,
+    slopePitch,
+    lookYawTarget,
+    isTalking,
+    playerDist,
+    weatherState,
+    enableDetail: enableHeadTrack,
+  });
 }
 
 /** Real textured German Shepherd companion mounted asynchronously (`dog_shepherd.glb`). */
@@ -563,6 +614,8 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       patrolDir: 1,
       pauseTimer: 0,
       curSpeed: 0,
+      smoothYawRate: 0,
+      smoothSlope: 0,
       talking: false,
       met: false,
     };
@@ -574,7 +627,8 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
   const ambientWalkers = [];
 
   function addAmbientPatrol(waypoints, speed, modelId, opts = {}) {
-    const agent = createSkinnedNpcAgent(modelId, { initialPhase: opts.phase ?? 0 });
+    const statureScale = opts.statureScale ?? (0.96 + ((ambientWalkers.length * 0.031) % 0.09));
+    const agent = createSkinnedNpcAgent(modelId, { initialPhase: opts.phase ?? 0, statureScale });
     ambientLoadTasks.push(() => agent.loadAsset());
     const sampler = buildPolylineSampler(waypoints);
     const startDist = opts.startDist ?? 0;
@@ -600,7 +654,18 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       dog,
       sampler,
       dist: startDist,
+      x: p0.x,
+      z: p0.z,
+      yaw: p0.yaw,
+      baseSpeed: speed,
       speed,
+      curSpeed: speed,
+      smoothAvoidLat: 0,
+      smoothYawRate: 0,
+      smoothSlope: 0,
+      scenicPause: 0,
+      scenicCooldown: 14.0 + ambientWalkers.length * 6.5,
+      withDog: Boolean(opts.withDog),
       isJogger: Boolean(opts.isJogger),
       phase: opts.phase ?? 0,
     });
@@ -804,8 +869,9 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
         ? Math.hypot(lodRef.x - npc.worldPos.x, lodRef.z - npc.worldPos.z)
         : 0;
 
-      // Patrol advancement runs continuously so NPCs stay naturally positioned
-      let curSpeed = 0;
+      // Patrol advancement with realistic momentum, acceleration, turn banking & slope posture
+      let targetSpeed = 0;
+      const prevYaw = npc.agent.root.rotation.y;
       if (npc.patrolEnd && !npc.talking && distPlayer > 4.2) {
         if (npc.pauseTimer > 0) {
           npc.pauseTimer -= dt;
@@ -815,32 +881,36 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
           const bx = npc.patrolEnd[0];
           const bz = npc.patrolEnd[1];
           const segLen = Math.max(1, Math.hypot(bx - ax, bz - az));
-          npc.patrolT += (npc.patrolDir * npc.speed * dt) / segLen;
+          const rainPace = 1 + (weatherState?.rainStrength ?? 0) * 0.14;
+          targetSpeed = npc.speed * rainPace;
+          npc.curSpeed += (targetSpeed - npc.curSpeed) * (1 - Math.exp(-dt * 3.8));
+          npc.patrolT += (npc.patrolDir * npc.curSpeed * dt) / segLen;
           if (npc.patrolT >= 1) {
             npc.patrolT = 1;
             npc.patrolDir = -1;
-            npc.pauseTimer = 3.2;
+            npc.pauseTimer = 3.6;
           } else if (npc.patrolT <= 0) {
             npc.patrolT = 0;
             npc.patrolDir = 1;
-            npc.pauseTimer = 3.2;
+            npc.pauseTimer = 3.6;
           }
           const nx = ax + (bx - ax) * npc.patrolT;
           const nz = az + (bz - az) * npc.patrolT;
           const ny = sampleH(nx, nz);
           npc.agent.root.position.set(nx, ny, nz);
           const targetYaw = Math.atan2((bx - ax) * npc.patrolDir, (bz - az) * npc.patrolDir);
-          const diff = Math.atan2(
-            Math.sin(targetYaw - npc.agent.root.rotation.y),
-            Math.cos(targetYaw - npc.agent.root.rotation.y)
-          );
-          npc.agent.root.rotation.y += diff * (1 - Math.exp(-dt * 5.5));
-          curSpeed = npc.speed;
+          const diff = shortestAngleDiff(npc.agent.root.rotation.y, targetYaw);
+          npc.agent.root.rotation.y += diff * (1 - Math.exp(-dt * 4.8));
         }
       }
-      npc.curSpeed = curSpeed;
+      if (targetSpeed === 0) {
+        npc.curSpeed += (0 - npc.curSpeed) * (1 - Math.exp(-dt * 5.2));
+      }
+      const curSpeed = npc.curSpeed;
+      const yawRateNow = shortestAngleDiff(prevYaw, npc.agent.root.rotation.y) / Math.max(0.008, dt);
+      npc.smoothYawRate += (THREE.MathUtils.clamp(yawRateNow, -3, 3) - npc.smoothYawRate) * (1 - Math.exp(-dt * 7));
 
-      // Distance culling (never cull an NPC currently in dialogue)
+      // Smooth horizon culling (no harsh pop-in!)
       if (distLod > cullDist && !npc.talking) {
         npc.agent.root.visible = false;
         setAgentShadows(npc.agent, false);
@@ -848,31 +918,39 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
         continue;
       }
       npc.agent.root.visible = true;
+      const fadeOutSc = npc.talking ? 1.0 : THREE.MathUtils.smoothstep(cullDist, cullDist - 16, distLod);
+      npc.agent.root.scale.setScalar(0.01 + 0.99 * fadeOutSc);
 
       if (distLod <= LOD_FULL_DIST || npc.talking) {
         countFull++;
         setAgentShadows(npc.agent, true);
         npc.agent.lodAccum = 0;
 
-        // Smoothly face player when conversing or approached closely
-        let headLookYaw = Math.sin(nowSec * 0.42 + npc.phase) * 0.16;
-        if (playerPos && (npc.talking || distPlayer < 6.8)) {
+        const rawSlope = sampleSlopePitch(npc.worldPos.x, npc.worldPos.z, npc.agent.root.rotation.y, sampleH);
+        npc.smoothSlope += (rawSlope - npc.smoothSlope) * (1 - Math.exp(-dt * 6));
+        alignContactShadow(npc.agent.contactShadow, npc.worldPos.x, npc.worldPos.z, npc.agent.root.rotation.y, sampleH);
+
+        // Hall's Proxemics: scenic scan in public zone -> social awareness glance -> full body engagement
+        let headLookYaw = Math.sin(nowSec * 0.36 + npc.phase) * 0.20 + Math.sin(nowSec * 0.13 + npc.phase * 2) * 0.12;
+        if (playerPos && (npc.talking || distPlayer < 9.5)) {
           const toPlayerYaw = Math.atan2(playerPos.x - npc.worldPos.x, playerPos.z - npc.worldPos.z);
-          const bodyDiff = Math.atan2(
-            Math.sin(toPlayerYaw - npc.agent.root.rotation.y),
-            Math.cos(toPlayerYaw - npc.agent.root.rotation.y)
-          );
-          if (npc.talking || distPlayer < 3.8) {
-            npc.agent.root.rotation.y += bodyDiff * (1 - Math.exp(-dt * 5.2));
-            headLookYaw = THREE.MathUtils.clamp(bodyDiff * 0.35, -0.35, 0.35);
+          const bodyDiff = shortestAngleDiff(npc.agent.root.rotation.y, toPlayerYaw);
+          if (npc.talking || distPlayer < 4.2) {
+            npc.agent.root.rotation.y += bodyDiff * (1 - Math.exp(-dt * 5.0));
+            headLookYaw = THREE.MathUtils.clamp(bodyDiff * 0.38, -0.38, 0.38);
           } else {
-            headLookYaw = THREE.MathUtils.clamp(bodyDiff, -0.72, 0.72);
+            headLookYaw = THREE.MathUtils.clamp(bodyDiff, -0.76, 0.76);
           }
         }
 
         updateSkinnedLocomotion(npc.agent, curSpeed, dt, {
+          yaw: npc.agent.root.rotation.y,
+          yawRate: npc.smoothYawRate,
+          slopePitch: npc.smoothSlope,
           lookYawTarget: headLookYaw,
           isTalking: npc.talking,
+          playerDist: distPlayer,
+          weatherState,
           nowSec,
           enableHeadTrack: true,
         });
@@ -884,14 +962,16 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
           const stepDt = npc.agent.lodAccum;
           npc.agent.lodAccum = 0;
           updateSkinnedLocomotion(npc.agent, curSpeed, stepDt, {
+            yaw: npc.agent.root.rotation.y,
             lookYawTarget: 0,
             isTalking: false,
+            weatherState,
             nowSec,
             enableHeadTrack: false,
           });
         }
       } else {
-        // 110m .. cullDist: visible mesh, paused AnimationMixer
+        // 95m .. cullDist: visible mesh, paused AnimationMixer
         countPaused++;
         setAgentShadows(npc.agent, false);
       }
@@ -904,11 +984,11 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       }
     }
 
-    // 2. Ambient joggers, dog-walker & strollers (real Run / Walk skeletal clips!)
+    // 2. Ambient joggers, dog-walker & strollers (momentum steering, social-force avoidance, slope & proxemics!)
     for (const w of ambientWalkers) {
-      w.dist = (w.dist + w.speed * dt) % w.sampler.totalLen;
-      const p = w.sampler.sample(w.dist);
-      const distLod = lodRef ? Math.hypot(lodRef.x - p.x, lodRef.z - p.z) : 0;
+      const st = stepSteeringWalker(w, dt, nowSec, playerPos, sampleH, weatherState);
+      w.speed = st.speed;
+      const distLod = lodRef ? Math.hypot(lodRef.x - st.x, lodRef.z - st.z) : 0;
 
       if (distLod > cullDist) {
         w.agent.root.visible = false;
@@ -925,9 +1005,10 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       }
 
       w.agent.root.visible = true;
-      const wy = sampleH(p.x, p.z);
-      w.agent.root.position.set(p.x, wy, p.z);
-      w.agent.root.rotation.y = p.yaw;
+      const wFadeSc = THREE.MathUtils.smoothstep(cullDist, cullDist - 16, distLod);
+      w.agent.root.scale.setScalar(0.01 + 0.99 * wFadeSc);
+      w.agent.root.position.set(st.x, st.y, st.z);
+      w.agent.root.rotation.y = st.yaw;
 
       const enableShadows = distLod <= LOD_FULL_DIST;
       setAgentShadows(w.agent, enableShadows);
@@ -935,10 +1016,19 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       if (distLod <= LOD_FULL_DIST) {
         countFull++;
         w.agent.lodAccum = 0;
-        updateSkinnedLocomotion(w.agent, w.speed, dt, {
-          lookYawTarget: 0,
+        alignContactShadow(w.agent.contactShadow, st.x, st.z, st.yaw, sampleH);
+        const lookYaw = st.speed < 0.15
+          ? Math.sin(nowSec * 0.48 + w.phase) * 0.42
+          : st.glanceYaw;
+        updateSkinnedLocomotion(w.agent, st.speed, dt, {
+          yaw: st.yaw,
+          yawRate: st.yawRate,
+          slopePitch: st.slopePitch,
+          lookYawTarget: lookYaw,
+          playerDist: st.playerDist,
+          weatherState,
           nowSec,
-          enableHeadTrack: false,
+          enableHeadTrack: true,
         });
       } else if (distLod <= LOD_THROTTLE_DIST) {
         countThrottled++;
@@ -946,8 +1036,10 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
         if (w.agent.lodAccum >= 1 / 10) {
           const stepDt = w.agent.lodAccum;
           w.agent.lodAccum = 0;
-          updateSkinnedLocomotion(w.agent, w.speed, stepDt, {
+          updateSkinnedLocomotion(w.agent, st.speed, stepDt, {
+            yaw: st.yaw,
             lookYawTarget: 0,
+            weatherState,
             nowSec,
             enableHeadTrack: false,
           });
@@ -958,24 +1050,12 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
 
       if (w.dog) {
         w.dog.root.visible = true;
+        w.dog.root.scale.setScalar(0.01 + 0.99 * wFadeSc);
         if (w.dog.shadowsEnabled !== enableShadows) {
           w.dog.shadowsEnabled = enableShadows;
           applyMeshShadows(w.dog.model, enableShadows);
         }
-        // Real textured German Shepherd trotting happily 1.55 m ahead & slightly right!
-        const dp = w.sampler.sample(w.dist + 1.55);
-        const rx = -Math.cos(dp.yaw) * 0.72;
-        const rz = Math.sin(dp.yaw) * 0.72;
-        const dx = dp.x + rx;
-        const dz = dp.z + rz;
-        w.dog.root.position.set(dx, sampleH(dx, dz), dz);
-        w.dog.root.rotation.y = dp.yaw;
-        if (distLod <= LOD_THROTTLE_DIST) {
-          const trot = nowSec * 9.2 + w.phase;
-          w.dog.bodyPivot.position.y = Math.abs(Math.sin(trot)) * 0.038;
-          w.dog.bodyPivot.rotation.x = Math.sin(trot) * 0.045;
-          w.dog.bodyPivot.rotation.z = Math.cos(trot) * 0.04;
-        }
+        stepCompanionDog(w.dog, st, dt, nowSec, playerPos, sampleH);
       }
     }
 

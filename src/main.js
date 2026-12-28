@@ -9,6 +9,7 @@ import {
 } from './config/site.js';
 import { WeatherController } from './data/weather.js';
 import { createWorldRenderer, detectDefaultQualityTier } from './engine/renderer.js';
+import { createCameraRig } from './engine/cameraRig.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
 import { createNatureSystem } from './world/nature.js';
@@ -27,7 +28,7 @@ import { createPhysicsWorld } from './physics/worldPhysics.js';
 import { createSoundscape } from './audio/soundscape.js';
 import { createMinimap } from './ui/minimap.js';
 import { createTouchControls } from './ui/touchControls.js';
-import { queryDomRefs, escapeHtml, smoothstepEase as ease } from './ui/domRefs.js';
+import { queryDomRefs, escapeHtml } from './ui/domRefs.js';
 import {
   getLocalizedSeasonName,
   getLocalizedWeatherName,
@@ -69,7 +70,10 @@ async function bootstrap() {
 
   const controls = new OrbitControls(camera, dom.canvas);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.06;
+  controls.dampingFactor = 0.075;
+  controls.rotateSpeed = 0.85;
+  controls.panSpeed = 0.85;
+  controls.zoomSpeed = 0.9;
   controls.minDistance = 6;
   controls.maxDistance = 950;
   controls.maxPolarAngle = Math.PI * 0.495;
@@ -89,6 +93,9 @@ async function bootstrap() {
   // 3. Surveyed Bremen DGM1 Terrain + Weather Puddles + Real OSM Ponds
   if (dom.loadingText) dom.loadingText.textContent = 'Loading Bremen DGM1 terrain & orthophoto';
   const terrain = await createTerrainSystem(scene, engine.renderer, null);
+
+  // 3B. Firm, Dynamic & Cinematic Camera Rig (Steadicam springs, curved crane transitions, context lenses)
+  const cameraRig = createCameraRig(camera, terrain);
 
   // 4. Rebuilt Photo-Grounded Roads, Bremen Red-Brick Cycleways, Bus 25, Führring, Stables & Places
   const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain, { deferAssets: isTitleInitial });
@@ -110,7 +117,10 @@ async function bootstrap() {
   const projection = createProjectionSystem(scene, architecture.tower, terrain);
 
   // 8. Realistic Rigged & Animated Blender Playable Character (`visitor.glb`) + Volumetric Night Flashlight
-  const character = createCharacterSystem(scene, terrain, engine.renderer, { deferModel: isTitleInitial });
+  const character = createCharacterSystem(scene, terrain, engine.renderer, {
+    deferModel: isTitleInitial,
+    cameraRig,
+  });
 
   // 8B. Calm Sleeping Black Thoroughbred (`sleeping-horse.glb`, Running Thunder opening tableau!)
   const sleepingHorse = createSleepingHorseSystem(scene, terrain, engine.renderer);
@@ -446,7 +456,6 @@ async function bootstrap() {
       bikeLean: 0,
       bikeSteer: 0,
     });
-    character.resetCameraSmooth();
     syncBikeHudVisibility(true);
     if (dom.bikeSpeedVal) dom.bikeSpeedVal.textContent = '0.0';
     gameplay.recordBikeRidden();
@@ -467,7 +476,6 @@ async function bootstrap() {
     const lookZ = stepOff.z - Math.cos(physics.state.viewYaw) * 10;
     physics.teleportEye(eye, new THREE.Vector3(lookX, gy + 1.62, lookZ));
     character.setPoseAt(stepOff.x, stepOff.z, heading, gy);
-    character.resetCameraSmooth();
     syncBikeHudVisibility(false);
     if (!silent) {
       showToast(t('toast.bikeParked'), 'bike');
@@ -672,7 +680,6 @@ async function bootstrap() {
   let appState = 'title';
   let currentView = 'pov'; // 'pov' (3rd/1st person walk) | 'golf' | 'projector' | 'aerial'
   let optionsOpen = false;
-  let cameraTween = null;
   const movementKeys = new Set();
 
   // Keyboard & pointer synchronized menu navigation (Start / Options / Exit)
@@ -787,7 +794,8 @@ async function bootstrap() {
 
     if (isGolf) {
       controls.enabled = false;
-      cameraTween = null;
+      cameraRig.cancelTransition();
+      cameraRig.reset();
       character.setVisible(false);
       gameplay.closeDialogue();
       setJournalOpen(false);
@@ -814,34 +822,29 @@ async function bootstrap() {
 
     if (name === 'pov') {
       controls.enabled = false;
-      character.resetCameraSmooth();
-      camera.fov = character.getCameraMode() === 'third' ? 50 : 62;
-      camera.updateProjectionMatrix();
       if (appState === 'playing' && bicycle.isRiding()) {
         syncBikeHudVisibility(true);
       }
-      if (!instant && appState === 'playing') {
-        const wp = physics.state.worldPos;
-        const footY = wp.y - 0.90;
-        const yaw = physics.state.viewYaw;
-        const fwdX = -Math.sin(yaw);
-        const fwdZ = -Math.cos(yaw);
-        const rightX = Math.cos(yaw);
-        const rightZ = -Math.sin(yaw);
-        const destP =
-          character.getCameraMode() === 'third'
-            ? new THREE.Vector3(wp.x - fwdX * 3.25 + rightX * 0.42, footY + 1.68, wp.z - fwdZ * 3.25 + rightZ * 0.42)
-            : new THREE.Vector3(wp.x, footY + 1.72, wp.z);
-        const destT = new THREE.Vector3(wp.x + rightX * 0.42 + fwdX * 1.4, footY + 1.54, wp.z + rightZ * 0.42 + fwdZ * 1.4);
-        cameraTween = {
-          fromP: camera.position.clone(),
-          toP: destP,
-          fromT: openingTargetBase.clone(),
-          toT: destT,
-          start: performance.now(),
-          duration: reduceMotion ? 1 : 1250,
-          onDone: () => character.resetCameraSmooth(),
-        };
+      const followGoal = cameraRig.getRestingFollowFrame(
+        physics.state.worldPos,
+        physics.state.viewYaw,
+        character.getCameraMode()
+      );
+      if (!instant && appState === 'playing' && !reduceMotion) {
+        const fromTarget = prev === 'pov' ? openingTargetBase : controls.target;
+        cameraRig.startTransition({
+          fromPos: camera.position,
+          toPos: followGoal.position,
+          fromTarget,
+          toTarget: followGoal.target,
+          fromFov: camera.fov,
+          toFov: followGoal.fov,
+          durationMs: 1350,
+          arcHeight: prev === 'pov' ? 1.85 : 0,
+        });
+      } else {
+        cameraRig.cancelTransition();
+        character.resetCameraSmooth(followGoal.fov);
       }
       return;
     }
@@ -852,28 +855,40 @@ async function bootstrap() {
     character.setVisible(true);
     const preset = cameraPresets[name] || cameraPresets.aerial;
     const presetPos = preset.position || preset.pos;
-    camera.fov = preset.fov ?? 46;
-    camera.updateProjectionMatrix();
+    const presetFov = preset.fov ?? 46;
     if (instant || reduceMotion) {
+      cameraRig.cancelTransition();
+      cameraRig.reset(presetFov);
       camera.position.copy(presetPos);
       controls.target.copy(preset.target);
       controls.update();
-      cameraTween = null;
     } else {
-      cameraTween = {
-        fromP: camera.position.clone(),
-        toP: presetPos.clone(),
-        fromT: controls.target.clone(),
-        toT: preset.target.clone(),
-        start: performance.now(),
-        duration: 950,
-      };
+      const fromTarget =
+        prev === 'pov'
+          ? cameraRig.getRestingFollowFrame(
+              physics.state.worldPos,
+              physics.state.viewYaw,
+              character.getCameraMode()
+            ).target
+          : controls.target;
+      cameraRig.startTransition({
+        fromPos: camera.position,
+        toPos: presetPos,
+        fromTarget,
+        toTarget: preset.target,
+        fromFov: camera.fov,
+        toFov: presetFov,
+        durationMs: 1100,
+      });
     }
   }
 
   function startExperience(instant = false) {
     triggerDeferredHydration();
     setOptionsOpen(false);
+    if (journalOpen) setJournalOpen(false);
+    if (projectorDeskOpen) setProjectorPanelOpen(false);
+    if (activePlacard) closePlacard();
     const wasTitle = appState === 'title';
     setBodyState('playing');
     if (!isAudioManuallyMuted() && !soundscape.enabled) {
@@ -885,11 +900,18 @@ async function bootstrap() {
         .catch(() => {});
     }
     setView(currentView, instant || !wasTitle);
-    dom.canvas.focus();
+    resetHoverLook();
+    dom.canvas.focus({ preventScroll: true });
   }
 
   // Opening / Pause Side Menu Actions
-  dom.btnStart?.addEventListener('click', () => startExperience(false));
+  // Do NOT auto-engage hardware Pointer Lock on Start/click: on Wayland/Linux laptops,
+  // re-locking after Esc/workspace switch causes broken relative deltas and forces click-drag.
+  // Zero-click mousemove hover-look + smooth edge-pan + two-finger scroll works reliably forever!
+  dom.btnStart?.addEventListener('click', () => {
+    const wasTitle = appState === 'title';
+    startExperience(!wasTitle);
+  });
   dom.btnOptions?.addEventListener('click', () => setOptionsOpen(!optionsOpen));
   dom.btnCloseOptions?.addEventListener('click', () => setOptionsOpen(false));
   dom.btnExit?.addEventListener('click', () => {
@@ -909,8 +931,8 @@ async function bootstrap() {
       architecture.setViewMode('pov');
       projection.setViewMode('pov');
       setBodyState('title');
-      camera.fov = 38;
-      camera.updateProjectionMatrix();
+      cameraRig.cancelTransition();
+      cameraRig.reset(38);
     } else {
       soundscape.setEnabled(false);
       syncAudioToggleUi(false);
@@ -963,10 +985,6 @@ async function bootstrap() {
   // Options Controls Wiring
   dom.optCameraMode?.addEventListener('change', () => {
     character.setCameraMode(dom.optCameraMode.value);
-    if (currentView === 'pov') {
-      camera.fov = character.getCameraMode() === 'third' ? 50 : 62;
-      camera.updateProjectionMatrix();
-    }
   });
   dom.optActivity?.addEventListener('change', () => {
     const val = dom.optActivity.value;
@@ -1211,23 +1229,60 @@ async function bootstrap() {
     });
   }
 
-  // Desktop Mouse Look (supports BOTH effortless click-drag orbit AND Pointer Lock; ignores touch pointers)
-  let draggingLook = false;
-  let lastDragX = 0;
-  let lastDragY = 0;
+  // Desktop Zero-Click Free-Look Camera (100% reliable before & after Pause/Esc/Options/Tab switch!):
+  //  - Moving cursor or gliding finger on trackpad ALWAYS rotates the camera immediately — NO clicking required
+  //  - Smooth quadratic 12% viewport edge-pan allows effortless infinite 360° turning without Pointer Lock
+  //  - Two-finger trackpad scroll (wheel) also pans camera smoothly in POV mode
+  //  - Hardware Pointer Lock is strictly optional (press L to toggle), never auto-engaged on click/Start
+  let hasHoverLook = false;
+  let lastHoverX = 0;
+  let lastHoverY = 0;
+  let hoverEdgeTurn = 0;
+  let lastTouchEventMs = -1e9;
+  let autoWalk = false;
   let golfDragging = false;
   let golfDragLastX = 0;
+
+  function isFreeLookBlocked() {
+    return Boolean(
+      appState !== 'playing' ||
+      optionsOpen ||
+      journalOpen ||
+      projectorDeskOpen ||
+      activePlacard ||
+      gameplay.isDialogueOpen()
+    );
+  }
+
+  function isInteractiveHudTarget(target) {
+    return Boolean(
+      target?.closest?.(
+        'button, input, select, a, .options-sheet.open, .journal-sheet.open, .projector-panel:not([hidden]), .dialogue-box.open, .minimap-wrap'
+      )
+    );
+  }
+
+  function resetHoverLook() {
+    hasHoverLook = false;
+    hoverEdgeTurn = 0;
+  }
+
+  window.addEventListener(
+    'touchstart',
+    () => {
+      lastTouchEventMs = performance.now();
+    },
+    { passive: true }
+  );
 
   dom.canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'touch') return;
     if (appState !== 'playing') return;
     if (currentView === 'pov') {
-      draggingLook = true;
-      lastDragX = e.clientX;
-      lastDragY = e.clientY;
-      if (e.button === 2 || e.detail === 2) {
-        requestPointerLock();
-      }
+      hasHoverLook = true;
+      lastHoverX = e.clientX;
+      lastHoverY = e.clientY;
+      dom.canvas.focus({ preventScroll: true });
     } else if (currentView === 'golf') {
       golfDragging = true;
       golfDragLastX = e.clientX;
@@ -1238,32 +1293,110 @@ async function bootstrap() {
   });
   window.addEventListener('pointerup', (e) => {
     if (e.pointerType === 'touch') return;
-    draggingLook = false;
     golfDragging = false;
   });
-  window.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'touch') return;
-    if (appState !== 'playing') return;
-    if (currentView === 'pov' && draggingLook && document.pointerLockElement !== dom.canvas) {
-      const dx = e.clientX - lastDragX;
-      const dy = e.clientY - lastDragY;
-      lastDragX = e.clientX;
-      lastDragY = e.clientY;
-      physics.state.yaw -= dx * 0.0042;
-      physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0036, -0.68, 0.56);
-    } else if (currentView === 'golf' && golfDragging && golf) {
-      const dx = e.clientX - golfDragLastX;
-      golfDragLastX = e.clientX;
-      golf.adjustAim(dx * 0.0032);
+  document.addEventListener('mouseout', (e) => {
+    // Only reset edge-pan when cursor actually leaves the browser viewport, never on child element crossings
+    if (!e.relatedTarget) {
+      resetHoverLook();
     }
   });
-  document.addEventListener('mousemove', (e) => {
-    if (appState !== 'playing' || currentView !== 'pov' || document.pointerLockElement !== dom.canvas) return;
-    const mx = THREE.MathUtils.clamp(e.movementX, -500, 500);
-    const my = THREE.MathUtils.clamp(e.movementY, -500, 500);
-    physics.state.yaw -= mx * 0.0021;
-    physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0021, -0.68, 0.56);
+  document.addEventListener('pointerlockchange', resetHoverLook);
+
+  // Unified mousemove handler: works identically in unlocked zero-click hover mode AND optional Pointer Lock
+  window.addEventListener('mousemove', (e) => {
+    if (performance.now() - lastTouchEventMs < 600) return;
+    if (appState !== 'playing') {
+      resetHoverLook();
+      return;
+    }
+
+    if (currentView === 'golf') {
+      if (golfDragging && golf) {
+        const dx = e.clientX - golfDragLastX;
+        golfDragLastX = e.clientX;
+        golf.adjustAim(dx * 0.0032);
+      }
+      return;
+    }
+
+    if (currentView !== 'pov') return;
+    if (isFreeLookBlocked()) {
+      resetHoverLook();
+      return;
+    }
+
+    if (document.pointerLockElement === dom.canvas) {
+      const mx = THREE.MathUtils.clamp(e.movementX || 0, -450, 450);
+      const my = THREE.MathUtils.clamp(e.movementY || 0, -450, 450);
+      physics.state.yaw -= mx * 0.0024;
+      physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0020, -0.68, 0.56);
+      hoverEdgeTurn = 0;
+      return;
+    }
+
+    if (isInteractiveHudTarget(e.target)) {
+      resetHoverLook();
+      return;
+    }
+
+    if (!hasHoverLook) {
+      lastHoverX = e.clientX;
+      lastHoverY = e.clientY;
+      hasHoverLook = true;
+      // Apply first-frame movementX/Y if available so waking from hover feels instant (zero dead first motion!)
+      const initDx = THREE.MathUtils.clamp(e.movementX || 0, -60, 60);
+      const initDy = THREE.MathUtils.clamp(e.movementY || 0, -60, 60);
+      if (initDx !== 0 || initDy !== 0) {
+        physics.state.yaw -= initDx * 0.0044;
+        physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - initDy * 0.0034, -0.68, 0.56);
+      }
+      return;
+    }
+
+    let dx = e.clientX - lastHoverX;
+    let dy = e.clientY - lastHoverY;
+    if (dx === 0 && dy === 0 && (e.movementX || e.movementY)) {
+      dx = e.movementX;
+      dy = e.movementY;
+    }
+    dx = THREE.MathUtils.clamp(dx, -140, 140);
+    dy = THREE.MathUtils.clamp(dy, -140, 140);
+    lastHoverX = e.clientX;
+    lastHoverY = e.clientY;
+
+    physics.state.yaw -= dx * 0.0046;
+    physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0035, -0.68, 0.56);
+
+    // Smooth quadratic edge-pan in outer 12% viewport margins so trackpad 360° turning never hits a dead wall
+    const vw = Math.max(320, window.innerWidth || 1280);
+    const edgePx = vw * 0.12;
+    if (e.clientX < edgePx) {
+      const t = 1 - e.clientX / edgePx;
+      hoverEdgeTurn = t * t;
+    } else if (e.clientX > vw - edgePx) {
+      const t = 1 - (vw - e.clientX) / edgePx;
+      hoverEdgeTurn = -(t * t);
+    } else {
+      hoverEdgeTurn = 0;
+    }
   });
+
+  // Two-finger trackpad scroll pan in POV mode (allows smooth 360° turning without moving cursor!)
+  dom.canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (appState !== 'playing' || currentView !== 'pov' || isFreeLookBlocked()) return;
+      e.preventDefault();
+      const sx = THREE.MathUtils.clamp(e.deltaX, -120, 120);
+      const sy = THREE.MathUtils.clamp(e.deltaY, -120, 120);
+      if (Math.abs(sx) > 0.1) physics.state.yaw -= sx * 0.0042;
+      if (Math.abs(sy) > 0.1) {
+        physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - sy * 0.0024, -0.68, 0.56);
+      }
+    },
+    { passive: false }
+  );
 
   function isPlayerNearOrInsideTower() {
     const wp = physics.state.worldPos;
@@ -1422,8 +1555,12 @@ async function bootstrap() {
       const next = character.getCameraMode() === 'third' ? 'first' : 'third';
       character.setCameraMode(next);
       if (dom.optCameraMode) dom.optCameraMode.value = next;
-      camera.fov = next === 'third' ? 49 : 62;
-      camera.updateProjectionMatrix();
+      return;
+    }
+    if (e.code === 'KeyL' && !e.repeat && currentView === 'pov' && !isFreeLookBlocked()) {
+      if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
+      else requestPointerLock();
+      e.preventDefault();
       return;
     }
     if (e.code === 'KeyF' && !e.repeat && currentView === 'pov') {
@@ -1526,13 +1663,25 @@ async function bootstrap() {
       e.preventDefault();
       return;
     }
+    if (e.code === 'Tab' && !e.repeat && !gameplay.isDialogueOpen()) {
+      autoWalk = !autoWalk;
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'KeyS' && autoWalk) {
+      autoWalk = false;
+    }
     if (moveCodes.has(e.code)) {
       movementKeys.add(e.code);
       e.preventDefault();
     }
   });
   window.addEventListener('keyup', (e) => movementKeys.delete(e.code));
-  window.addEventListener('blur', () => movementKeys.clear());
+  window.addEventListener('blur', () => {
+    movementKeys.clear();
+    autoWalk = false;
+    resetHoverLook();
+  });
   window.addEventListener('resize', () => engine.resize());
 
   // -------------------------------------------------------------------------
@@ -1592,6 +1741,7 @@ async function bootstrap() {
   window.__galoppWorld = createDebugApi({
     dom,
     camera,
+    cameraRig,
     engine,
     atmosphere,
     terrain,
@@ -1649,8 +1799,6 @@ async function bootstrap() {
   // Main Real-Time Loop
   // -------------------------------------------------------------------------
   let lastFrame = performance.now();
-  const titleCamPos = new THREE.Vector3();
-  const titleCamTgt = new THREE.Vector3();
   const golfFwdTmp = new THREE.Vector3();
   const dummyCamObj = {
     position: new THREE.Vector3(),
@@ -1695,41 +1843,45 @@ async function bootstrap() {
     let activeInteractCtx = null;
 
     if (appState === 'title' || appState === 'exited') {
-      const driftX = reduceMotion ? 0 : Math.sin(nowSec * 0.14) * 0.07;
-      const driftY = reduceMotion ? 0 : Math.sin(nowSec * 0.22) * 0.025;
-      const driftZ = reduceMotion ? 0 : Math.cos(nowSec * 0.11) * 0.04;
-      titleCamPos.set(openingCamBase.x + driftX, openingCamBase.y + driftY, openingCamBase.z + driftZ);
-      titleCamTgt.set(openingTargetBase.x + driftX * 0.25, openingTargetBase.y, openingTargetBase.z);
-      camera.position.copy(titleCamPos);
-      camera.lookAt(titleCamTgt);
-
+      cameraRig.updateTitle(nowSec, openingCamBase, openingTargetBase, reduceMotion);
       character.update(delta, null, physics.state, camera, true, weatherState);
       playerPos = sleepingHorse.worldPosition;
-    } else if (cameraTween) {
-      const t = Math.min(1, (now - cameraTween.start) / cameraTween.duration);
-      const e = ease(t);
-      camera.position.lerpVectors(cameraTween.fromP, cameraTween.toP, e);
-      const curT = titleCamTgt.lerpVectors(cameraTween.fromT, cameraTween.toT, e);
-      if (controls.enabled) controls.target.copy(curT);
-      else camera.lookAt(curT);
+    } else if (cameraRig.updateTransition(now, controls)) {
       character.update(delta, null, physics.state, camera, false, weatherState);
       playerPos = physics.state.worldPos;
-      if (t >= 1) {
-        const doneCb = cameraTween.onDone;
-        cameraTween = null;
-        if (doneCb) doneCb();
-      }
     } else if (appState === 'paused') {
       character.update(delta, null, physics.state, camera, false, weatherState);
       playerPos = physics.state.worldPos;
     } else if (currentView === 'pov') {
+      if (isFreeLookBlocked()) autoWalk = false;
+      if (!isFreeLookBlocked()) {
+        if (document.pointerLockElement !== dom.canvas && Math.abs(hoverEdgeTurn) > 0.005) {
+          physics.state.yaw += hoverEdgeTurn * 2.25 * delta;
+        }
+        // Smooth keyboard camera look when holding WASD + Arrow keys (useful when OS DWT suppresses trackpad while typing!)
+        const wasdHeld =
+          movementKeys.has('KeyW') ||
+          movementKeys.has('KeyS') ||
+          movementKeys.has('KeyA') ||
+          movementKeys.has('KeyD');
+        if (wasdHeld) {
+          const arrowYaw = (movementKeys.has('ArrowLeft') ? 1 : 0) - (movementKeys.has('ArrowRight') ? 1 : 0);
+          const arrowPitch = (movementKeys.has('ArrowUp') ? 1 : 0) - (movementKeys.has('ArrowDown') ? 1 : 0);
+          if (arrowYaw !== 0) physics.state.yaw += arrowYaw * 2.1 * delta;
+          if (arrowPitch !== 0) {
+            physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch + arrowPitch * 1.35 * delta, -0.68, 0.56);
+          }
+        }
+      }
       const isThird = character.getCameraMode() === 'third';
       const stepCam = isThird ? dummyCamObj : camera;
       const touchMove = touchControls.getMoveInput();
       const analogMove =
         touchMove.active && !activePlacard && !projectorDeskOpen && !journalOpen
           ? { forward: touchMove.forward, strafe: touchMove.right, sprint: touchMove.sprint }
-          : null;
+          : autoWalk && !isFreeLookBlocked()
+            ? { forward: 1, strafe: 0, sprint: movementKeys.has('ShiftLeft') || movementKeys.has('ShiftRight') }
+            : null;
 
       const pov = physics.step(
         delta,
@@ -1753,7 +1905,9 @@ async function bootstrap() {
         }
       }
 
-      character.update(delta, pov, physics.state, camera, false, weatherState);
+      character.update(delta, pov, physics.state, camera, false, weatherState, {
+        dialogueTargetPos: gameplay.getActiveDialogueTarget(),
+      });
       maybeShowNightHint();
       playerPos = pov.worldPos;
       surfaceType = pov.surfaceType;
@@ -1839,6 +1993,7 @@ async function bootstrap() {
 
     weatherCtrl.tick(delta);
     architecture.updateDoors(delta);
+    realSiteElements.update(delta, nowSec, weatherState);
     sleepingHorse.update(nowSec, weatherState, camera.position);
     bremen2026.update(delta, weatherState, camera.position);
     npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState, camera.position);

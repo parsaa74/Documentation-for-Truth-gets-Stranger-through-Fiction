@@ -33,6 +33,7 @@ import {
 } from '../config/site.js';
 import { loadCachedGltf, createInstancedGltfGroup } from './gltfAssets.js';
 import { batchStaticMeshes } from '../engine/meshBatcher.js';
+import { createWorldPbrMaterial } from '../engine/pbrTextures.js';
 
 const FURNITURE_MODEL_URLS = {
   park_bench: './assets/models/bremen2026/park_bench.glb',
@@ -133,6 +134,7 @@ function buildMergedRibbonGeometry(items, sampleTerrainHeight, defaultYOffset = 
 function buildMergedCurbGeometry(items, sampleTerrainHeight, curbW = 0.24, curbH = 0.14) {
   const positions = [];
   const normals = [];
+  const uvs = [];
   const indices = [];
   let vBase = 0;
 
@@ -156,8 +158,10 @@ function buildMergedCurbGeometry(items, sampleTerrainHeight, curbW = 0.24, curbH
     for (const side of [-1, 1]) {
       const offset = item.halfWidth * side;
       const outSign = side;
+      let distAcc = 0;
       for (let i = 0; i < pts.length; i++) {
         const [wx, wz] = pts[i];
+        if (i > 0) distAcc += Math.hypot(wx - pts[i - 1][0], wz - pts[i - 1][1]);
         const prev = pts[Math.max(0, i - 1)];
         const next = pts[Math.min(pts.length - 1, i + 1)];
         let tx = next[0] - prev[0];
@@ -185,6 +189,11 @@ function buildMergedCurbGeometry(items, sampleTerrainHeight, curbW = 0.24, curbH
           0, 1, 0,
           nx * outSign * 0.3, 0.95, nz * outSign * 0.3
         );
+        uvs.push(
+          0.0, distAcc * 0.4,
+          0.4, distAcc * 0.4,
+          1.0, distAcc * 0.4
+        );
       }
 
       for (let i = 0; i < pts.length - 1; i++) {
@@ -205,6 +214,7 @@ function buildMergedCurbGeometry(items, sampleTerrainHeight, curbW = 0.24, curbH
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
@@ -358,8 +368,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   // --- Photorealistic German Asphalt TSL Material (major roads with crisp dashed lane + solid edge lines) ---
   function createAsphaltMaterial(withLaneMarkings = true) {
     const mat = new THREE.MeshStandardNodeMaterial({
-      roughness: 0.86,
-      metalness: 0.02,
+      roughness: 0.92,
+      metalness: 0.01,
+      envMapIntensity: 0.22,
       polygonOffset: true,
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
@@ -407,10 +418,11 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       const wear = evalWheelWear();
       const roadPuddle = evalRoadPuddle(positionWorld.xz, wear);
       const roadSnow = evalRoadSnow(positionWorld.xz, wear.mul(withLaneMarkings ? 1.15 : 0.65));
-      const baseRough = mix(float(0.88), float(0.24), uWetness.mul(0.82));
+      const wetGlaze = smoothstep(0.28, 0.90, uWetness);
+      const baseRough = mix(float(0.92), float(0.28), wetGlaze.mul(0.82));
       const rainRipple = evalRainRipple(positionWorld.xz);
       const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
-      return clamp(mix(mix(baseRough, puddleRough, roadPuddle), float(0.64), roadSnow), float(0.03), float(0.96));
+      return clamp(mix(mix(baseRough, puddleRough, roadPuddle), float(0.74), roadSnow), float(0.04), float(0.97));
     })();
     mat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, evalWheelWear()).mul(0.14))();
     return mat;
@@ -426,7 +438,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     rootGroup.add(m);
 
     // Raised granite curbstones along Ludwig-Roselius-Allee & Vahrer Straße!
-    const curbMat = new THREE.MeshStandardNodeMaterial({ color: 0x8e918d, roughness: 0.90, metalness: 0.02 });
+    const curbMat = createWorldPbrMaterial('concrete_paver', 0x999d99, { tileMeters: 1.2, roughness: 0.93, normalStrength: 1.25 });
     const curbGeo = buildMergedCurbGeometry(majorRoads, sampleTerrainHeight, 0.26, 0.25);
     const curbMesh = new THREE.Mesh(curbGeo, curbMat);
     curbMesh.castShadow = true;
@@ -443,8 +455,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
 
   // --- Bremen Red-Brick Cycle Lanes (Klinker Radweg!) ---
   const redCycleMat = new THREE.MeshStandardNodeMaterial({
-    roughness: 0.90,
+    roughness: 0.92,
     metalness: 0.01,
+    envMapIntensity: 0.20,
     polygonOffset: true,
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
@@ -471,10 +484,11 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   })();
   redCycleMat.roughnessNode = Fn(() => {
     const roadPuddle = evalRoadPuddle(positionWorld.xz, evalCycleRut());
-    const baseRough = mix(float(0.90), float(0.42), uWetness.mul(0.75));
+    const wetGlaze = smoothstep(0.28, 0.90, uWetness);
+    const baseRough = mix(float(0.92), float(0.44), wetGlaze.mul(0.75));
     const rainRipple = evalRainRipple(positionWorld.xz);
     const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
-    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.04), float(0.97));
   })();
   redCycleMat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, evalCycleRut()).mul(0.14))();
 
@@ -487,8 +501,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
 
   // --- Grey Concrete Sidewalk Pavers & Sattelplatz Stone Promenade ---
   const paverMat = new THREE.MeshStandardNodeMaterial({
-    roughness: 0.91,
+    roughness: 0.93,
     metalness: 0.01,
+    envMapIntensity: 0.20,
     polygonOffset: true,
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
@@ -513,10 +528,11 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   })();
   paverMat.roughnessNode = Fn(() => {
     const roadPuddle = evalRoadPuddle(positionWorld.xz, float(0.0));
-    const baseRough = mix(float(0.91), float(0.38), uWetness.mul(0.75));
+    const wetGlaze = smoothstep(0.28, 0.90, uWetness);
+    const baseRough = mix(float(0.93), float(0.42), wetGlaze.mul(0.75));
     const rainRipple = evalRainRipple(positionWorld.xz);
     const puddleRough = float(0.045).add(rainRipple.mul(uRainStrength).mul(0.055));
-    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.03), float(0.96));
+    return clamp(mix(baseRough, puddleRough, roadPuddle), float(0.04), float(0.97));
   })();
   paverMat.metalnessNode = Fn(() => evalRoadPuddle(positionWorld.xz, float(0.0)).mul(0.14))();
 
@@ -529,8 +545,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
 
   // --- Compacted Warm Limestone-Gravel Park Paths (Spazierwege) ---
   const gravelMat = new THREE.MeshStandardNodeMaterial({
-    roughness: 0.95,
+    roughness: 0.96,
     metalness: 0.0,
+    envMapIntensity: 0.16,
     polygonOffset: true,
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
@@ -588,18 +605,19 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   // 3. PEDESTRIAN CROSSWALKS, TRAFFIC LIGHTS, BSAG BUS STOP (LINE 25) & BUS
   //    Grounded directly in aerial-02.jpg & aerial-03.jpg along Ludwig-Roselius-Allee!
   // =========================================================================
-  const whitePaintMat = new THREE.MeshStandardNodeMaterial({ color: 0xdce0da, roughness: 0.82, metalness: 0.02 });
-  const darkSteelMat = new THREE.MeshStandardNodeMaterial({ color: 0x353c3d, roughness: 0.42, metalness: 0.65 });
-  const galvSteelMat = new THREE.MeshStandardNodeMaterial({ color: 0x9aa2a4, roughness: 0.36, metalness: 0.72 });
+  const whitePaintMat = createWorldPbrMaterial('concrete_paver', 0xd5d9d3, { tileMeters: 1.2, roughness: 0.90, normalStrength: 1.0 });
+  const darkSteelMat = createWorldPbrMaterial('metal_weathered', 0x3e4647, { tileMeters: 1.1, roughness: 0.70, metalness: 0.42, envMapIntensity: 0.28, normalStrength: 1.05 });
+  const galvSteelMat = createWorldPbrMaterial('metal_weathered', 0x99a1a3, { tileMeters: 1.2, roughness: 0.66, metalness: 0.45, envMapIntensity: 0.28, normalStrength: 1.05 });
   const glassShelterMat = new THREE.MeshPhysicalNodeMaterial({
     color: 0x9ac0c8,
-    roughness: 0.08,
-    metalness: 0.1,
+    roughness: 0.12,
+    metalness: 0.08,
+    envMapIntensity: 0.45,
     transparent: true,
     opacity: 0.42,
   });
-  const woodBenchMat = new THREE.MeshStandardNodeMaterial({ color: 0x6f4a2e, roughness: 0.82, metalness: 0.02 });
-  const hedgeDarkMat = new THREE.MeshStandardNodeMaterial({ color: 0x20351d, roughness: 0.94, metalness: 0.0 });
+  const woodBenchMat = createWorldPbrMaterial('wood_weathered', 0x825938, { tileMeters: 1.05, roughness: 0.92, normalStrength: 1.4 });
+  const hedgeDarkMat = createWorldPbrMaterial('soil_turf', 0x2c4727, { tileMeters: 0.85, roughness: 0.96, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.12 });
 
   const addBox = (parent, size, pos, mat, rot = [0, 0, 0]) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat);
@@ -855,8 +873,13 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   const tY = sampleTerrainHeight(tX, tZ);
   tentGroup.position.set(tX, tY, tZ);
   tentGroup.rotation.y = TOWER_ROTATION + 0.06;
-  const tentVinylMat = new THREE.MeshStandardNodeMaterial({ color: 0xeceee8, roughness: 0.52, metalness: 0.02 });
-  const tentWindowMat = new THREE.MeshPhysicalNodeMaterial({ color: 0x2a363c, roughness: 0.14, metalness: 0.25 });
+  const tentVinylMat = createWorldPbrMaterial('fabric_woven', 0xe2e4dd, { tileMeters: 1.15, roughness: 0.90, normalStrength: 1.1 });
+  const tentWindowMat = new THREE.MeshPhysicalNodeMaterial({
+    color: 0x2a363c,
+    roughness: 0.22,
+    metalness: 0.18,
+    envMapIntensity: 0.38,
+  });
   // Main barrel/gable white marquee hall (26 m x 14 m) with faceted apse ends
   addBox(tentGroup, [22.0, 3.6, 13.4], [0, 1.8, 0], tentVinylMat);
   const roofPitchL = addBox(tentGroup, [22.2, 0.24, 7.3], [0, 4.45, -3.35], tentVinylMat, [0.24, 0, 0]);
@@ -896,9 +919,9 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   }
 
   // --- 4D. Historic Horse Stables (Stallungen) & Circular Covered Horse Walkers (Führmaschinen, aerial-03.jpg!) ---
-  const stableWallMat = new THREE.MeshStandardNodeMaterial({ color: 0xd6d2c6, roughness: 0.88 });
-  const terracottaRoofMat = new THREE.MeshStandardNodeMaterial({ color: 0x8d442d, roughness: 0.78 });
-  const walkerRoofMat = new THREE.MeshStandardNodeMaterial({ color: 0x2c4239, roughness: 0.72, metalness: 0.08 });
+  const stableWallMat = createWorldPbrMaterial('concrete_paver', 0xd6d1c5, { tileMeters: 1.8, roughness: 0.93, normalStrength: 1.25 });
+  const terracottaRoofMat = createWorldPbrMaterial('slate_roof', 0x9a4d34, { tileMeters: 1.5, roughness: 0.90, normalStrength: 1.4 });
+  const walkerRoofMat = createWorldPbrMaterial('slate_roof', 0x354f45, { tileMeters: 1.5, roughness: 0.88, metalness: 0.04, normalStrength: 1.35 });
 
   // Twin circular conical-roofed horse walkers (Führmaschinen) southwest behind ATLANTIC Hotel
   for (const [wlx, wlz, wr] of [[-126, 26, 9.2], [-146, 36, 9.8]]) {
@@ -936,14 +959,16 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   }
 
   // --- 4E. Home-Straight Heritage Track Sponsor Boards & Grandstand Terrace Park Benches (grandstand.jpg!) ---
-  const boardColors = [0x1c6943, 0xd8a828, 0x265985, 0xe8e4d5, 0xba3b2c];
+  const boardColors = [0x22754c, 0xd4a62d, 0x2c6696, 0xe2dfd1, 0xbe4030];
+  const boardMats = boardColors.map((c) =>
+    createWorldPbrMaterial('wood_painted', c, { tileMeters: 1.25, roughness: 0.88, normalStrength: 0.78 })
+  );
   for (let i = 0; i < 18; i++) {
     const tx = -22 + i * 10.5;
     const tz = OVAL_SPEC.cz + OVAL_SPEC.rInner + 0.65; // inner straight running rail
     const [wx, wz] = trackToWorld(tx, tz);
     const wy = sampleTerrainHeight(wx, wz);
-    const mat = new THREE.MeshStandardNodeMaterial({ color: boardColors[i % boardColors.length], roughness: 0.68 });
-    addBox(rootGroup, [8.8, 0.82, 0.09], [wx, wy + 0.45, wz], mat, [0, TRACK_ROTATION, 0]);
+    addBox(rootGroup, [8.8, 0.82, 0.09], [wx, wy + 0.45, wz], boardMats[i % boardMats.length], [0, TRACK_ROTATION, 0]);
     regBox(wx, wy + 0.45, wz, 8.85, 0.90, 0.18, TRACK_ROTATION, 0, 0, { vaultable: true });
   }
 

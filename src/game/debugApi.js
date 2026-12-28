@@ -9,6 +9,7 @@ export function createDebugApi(ctx) {
   const {
     dom,
     camera,
+    cameraRig,
     engine,
     atmosphere,
     terrain,
@@ -33,7 +34,7 @@ export function createDebugApi(ctx) {
   } = ctx;
 
   return {
-    start: () => actions.startExperience(true),
+    start: (instant = true) => actions.startExperience(instant),
     setView: actions.setView,
     setAppState: actions.setBodyState,
     setCameraMode: (m) => {
@@ -87,6 +88,7 @@ export function createDebugApi(ctx) {
     getLang,
     setLang,
     touchControls,
+    cameraRig,
     bicycle,
     projection,
     gameplay,
@@ -193,6 +195,7 @@ export function createDebugApi(ctx) {
         stormStrength: Math.round((weatherState.stormStrength ?? 0) * 100) / 100,
         iceStrength: Math.round((weatherState.iceStrength ?? 0) * 100) / 100,
         cameraMode: character.getCameraMode(),
+        camera: cameraRig?.getTelemetry?.() ?? null,
         flashlightOn: character.isFlashlightOn(),
         activeGesture: character.getActiveGesture(),
         grounded: physics.state.grounded,
