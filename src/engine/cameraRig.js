@@ -10,20 +10,27 @@ import {
 } from '../config/site.js';
 
 /**
- * Firm, Dynamic & Cinematic Camera Rig for Galopprennbahn Bremen.
+ * Directorial Blocking & Cinema Camera Rig for Galopprennbahn Bremen.
  *
  * Unifies:
  *  - Curved-arc Steadicam/crane transitions with simultaneous FOV & roll interpolation
- *  - Critically-damped firm 3rd-person framing with directional look-ahead & rule-of-thirds lead
- *  - Dynamic context choreography: Walk, Sprint, Jump/Landing mass, Fence Vault, Night Flashlight,
- *    NPC Dialogue over-the-shoulder framing, and Competitive Cycling (Standstill, Road Cruise,
- *    Out-of-Saddle Wiegetritt Sprint, Aero Tuck, and Pro Cornering outside-line framing)
+ *  - Directorial Spatial Blocking (6 site-aware setups: Running Thunder monumental tableau,
+ *    Commentator Tower low-angle hero, 1907 Grandstand oblique architectural track,
+ *    Ludwig-Roselius-Allee Bus 25 street dolly, Führring 50mm portrait, open meadow drift)
+ *  - Actor-motivated Temporal Blocking Beats (establish + slow Tarkovsky drift, delayed
+ *    step-off dolly pickup, dynamic Rule-of-Thirds lead-room crossing with hysteresis,
+ *    outside-the-corner Steadicam arc, walk-toward-lens resistance, interior-to-exterior reveal)
+ *  - Graceful mouse-orbit yielding so directorial composition never fights player look input
+ *  - Switchable Director Coverages (`director`, `profile`, `lead`, `master`, `dolly`)
+ *  - Dynamic context choreography: Walk, Slow Stroll, Sprint, Jump/Landing mass, Fence Vault,
+ *    Night Flashlight, NPC Dialogue two-shot, Competitive Cycling, and BSAG Bus 25 passenger rig
  *  - Restrained gimbal-damped horizon roll (max ±3.5°) & physical landing/braking impulse springs
- *  - Tower interior & terrain clearance pullback so camera never clips walls or turf
+ *  - Tower interior ray-AABB clipping & 4-station DGM1 terrain clearance (zero wall/turf clip)
  *  - Stabilized 1st-person eye rig synced to stride, saddle height, and aero posture
  */
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
+export const CAMERA_BLOCKING_MODES = ['director', 'profile', 'lead', 'master', 'dolly'];
 
 function stepSpringVec3(current, velocity, target, omega, dt) {
   const f = 1 + 2 * dt * omega;
@@ -89,6 +96,12 @@ export function createCameraRig(camera, terrainSystem) {
   let dollyMoveEngage = 0;
   let lastDollyLagM = 0;
 
+  // Precomputed architectural blocking anchors (zero per-frame allocations)
+  const anchorTower = TOWER_POSITION.clone().setY(TOWER_POSITION.y + 6.4);
+  const anchorGrandstand = towerLocalToWorld(33.5, 4.8, 4.0);
+  const anchorFuehrring = towerLocalToWorld(48.0, 2.0, 46.0);
+  const anchorTote = towerLocalToWorld(84.0, 3.2, 1.5);
+
   const tmpLookFwd = new THREE.Vector3();
   const tmpCamUp = new THREE.Vector3(0, 1, 0);
   const tmpLocalTower = new THREE.Vector3();
@@ -98,19 +111,42 @@ export function createCameraRig(camera, terrainSystem) {
   const tmpCurPos = new THREE.Vector3();
   const tmpCurTgt = new THREE.Vector3();
   const tmpClampNormal = new THREE.Vector3();
+  const tmpFocalPos = new THREE.Vector3();
+  const tmpBlockLocal = new THREE.Vector3();
 
-  const distSpring = { v: 4.35, d: 0 };
-  const fovSpring = { v: 39.5, d: 0 };
+  const distSpring = { v: 4.55, d: 0 };
+  const fovSpring = { v: 39.0, d: 0 };
   const rollSpring = { v: 0, d: 0 };
-  const leadLatSpring = { v: 0.26, d: 0 };
+  const leadLatSpring = { v: 0.34, d: 0 };
   const leadFwdSpring = { v: 2.15, d: 0 };
-  const heightSpring = { v: 1.32, d: 0 };
+  const heightSpring = { v: 1.24, d: 0 };
+  const azOffsetSpring = { v: 0, d: 0 };
+  const pitchBiasSpring = { v: 0, d: 0 };
+  const eyeBiasSpring = { v: 0.10, d: 0 };
+  const gazeWeightSpring = { v: 0, d: 0 };
+  const focalSmoothPos = new THREE.Vector3();
+  let focalInitialized = false;
   const impulseY = { v: 0, d: 0 };
   const slopeSpring = { v: 0, d: 0 };
   const fpRollSpring = { v: 0, d: 0 };
   const fpPitchSpring = { v: 0, d: 0 };
   const fpOffsetYSpring = { v: 0, d: 0 };
   const fpLateralSpring = { v: 0, d: 0 };
+
+  // Directorial blocking state (zero allocations, hysteresis-protected)
+  let blockingMode = 'director'; // 'director' | 'profile' | 'lead' | 'master' | 'dolly'
+  let activeBlockZone = 'meadow_drift';
+  let activeBlockBeat = 'establish';
+  let activeBlockSubject = 'none';
+  let leadSide = 1; // +1 = visitor on left third (right open), -1 = visitor on right third (left open)
+  let leadSideHoldSec = 0;
+  let stillClock = 0;
+  let stillBreathClock = 0;
+  let walkClock = 0;
+  let revealPulse = 0;
+  let wasInTowerExteriorReveal = false;
+  let pendingCoverageCut = false;
+  let lastDirectorAuthority = 1;
 
   let initialized = false;
   let fpInitialized = false;
@@ -123,12 +159,38 @@ export function createCameraRig(camera, terrainSystem) {
   let activeMode = 'title';
   let lastInteriorTighten = 0;
 
+  function setBlockingMode(mode) {
+    const next = CAMERA_BLOCKING_MODES.includes(mode) ? mode : 'director';
+    if (next !== blockingMode) {
+      blockingMode = next;
+      pendingCoverageCut = true;
+    }
+    return blockingMode;
+  }
+
+  function cycleBlockingMode(dir = 1) {
+    const idx = CAMERA_BLOCKING_MODES.indexOf(blockingMode);
+    const nextIdx = (idx + dir + CAMERA_BLOCKING_MODES.length) % CAMERA_BLOCKING_MODES.length;
+    blockingMode = CAMERA_BLOCKING_MODES[nextIdx];
+    pendingCoverageCut = true;
+    return blockingMode;
+  }
+
+  function getBlockingMode() {
+    return blockingMode;
+  }
+
   function reset(snapFov = null) {
     initialized = false;
     dollyInitialized = false;
     dollyMoveEngage = 0;
     lastDollyLagM = 0;
     dollyVel.set(0, 0, 0);
+    focalInitialized = false;
+    stillClock = 0;
+    walkClock = 0;
+    revealPulse = 0;
+    pendingCoverageCut = false;
     fpInitialized = false;
     fpBobAmount = 0;
     fpRoll = 0;
@@ -139,6 +201,12 @@ export function createCameraRig(camera, terrainSystem) {
     fovSpring.d = 0;
     rollSpring.v = 0;
     rollSpring.d = 0;
+    azOffsetSpring.v = 0;
+    azOffsetSpring.d = 0;
+    pitchBiasSpring.v = 0;
+    pitchBiasSpring.d = 0;
+    gazeWeightSpring.v = 0;
+    gazeWeightSpring.d = 0;
     impulseY.v = 0;
     impulseY.d = 0;
     fpRollSpring.v = 0;
@@ -260,14 +328,22 @@ export function createCameraRig(camera, terrainSystem) {
       dollyInitialized = false;
       dollyVel.set(0, 0, 0);
       dollyMoveEngage = 0;
-      distSpring.v = 4.35;
+      azOffsetSpring.v = 0;
+      azOffsetSpring.d = 0;
+      pitchBiasSpring.v = 0;
+      pitchBiasSpring.d = 0;
+      gazeWeightSpring.v = 0;
+      gazeWeightSpring.d = 0;
+      distSpring.v = 4.45;
       distSpring.d = 0;
-      leadLatSpring.v = 0.26;
+      leadLatSpring.v = 0.34;
       leadLatSpring.d = 0;
       leadFwdSpring.v = 2.15;
       leadFwdSpring.d = 0;
-      heightSpring.v = 1.32;
+      heightSpring.v = 1.24;
       heightSpring.d = 0;
+      eyeBiasSpring.v = 0.10;
+      eyeBiasSpring.d = 0;
       initialized = true;
       if (cb) cb();
     }
@@ -507,8 +583,8 @@ export function createCameraRig(camera, terrainSystem) {
   }
 
   /**
-   * Firm, dynamic 3rd-person cinema camera for Walk, Sprint, Vault, Flashlight,
-   * NPC Dialogue, and Competitive Cycling.
+   * Directorial Blocking & Cinema 3rd-Person Camera for Walk, Slow Stroll, Sprint, Vault,
+   * Flashlight, NPC Dialogue, and Competitive Cycling.
    */
   function updateThirdPerson(delta, ctx) {
     fpInitialized = false;
@@ -521,6 +597,9 @@ export function createCameraRig(camera, terrainSystem) {
       speed = 0,
       accel = 0,
       turnVel = 0,
+      velX = 0,
+      velZ = 0,
+      isSlowWalk = false,
       slopeGrade = 0,
       grounded = true,
       stridePhase = 0,
@@ -534,6 +613,7 @@ export function createCameraRig(camera, terrainSystem) {
       bikeSteer = 0,
       bikeBio = null,
       dialogueTargetPos = null,
+      blockingContext = null,
       reduceMotion = false,
     } = ctx;
 
@@ -544,14 +624,34 @@ export function createCameraRig(camera, terrainSystem) {
     // Step critically-damped physical weight impulse back to zero
     const weightDip = reduceMotion ? 0 : stepSpringScalar(impulseY, 0, 14.0, dt);
 
-    // Tightness factor inside Commentator Tower / narrow stairs
+    // Tightness factor inside Commentator Tower / narrow stairs + exterior threshold reveal
     const rawInterior = isRidingBike ? 0 : sampleInteriorTightness(worldPos.x, worldPos.z, footY);
+    if (lastInteriorTighten > 0.65) wasInTowerExteriorReveal = true;
     lastInteriorTighten += (rawInterior - lastInteriorTighten) * (1 - Math.exp(-dt * 8.5));
+    if (wasInTowerExteriorReveal && lastInteriorTighten < 0.22 && !reduceMotion) {
+      revealPulse = 1.0;
+      wasInTowerExteriorReveal = false;
+    }
+    if (revealPulse > 0.001) {
+      revealPulse *= Math.exp(-dt * 0.92);
+      if (revealPulse < 0.002) revealPulse = 0;
+    }
 
-    const cFwdX = -Math.sin(viewYaw);
-    const cFwdZ = -Math.cos(viewYaw);
-    const cRightX = Math.cos(viewYaw);
-    const cRightZ = -Math.sin(viewYaw);
+    // Player movement / intended heading frame (ALWAYS tied to viewYaw)
+    const moveFwdX = -Math.sin(viewYaw);
+    const moveFwdZ = -Math.cos(viewYaw);
+    const moveRightX = Math.cos(viewYaw);
+    const moveRightZ = -Math.sin(viewYaw);
+
+    // Project horizontal velocity onto player heading to detect lateral crossing & walking toward lens
+    const fwdSpeed = velX * moveFwdX + velZ * moveFwdZ;
+    const latSpeed = velX * moveRightX + velZ * moveRightZ;
+    const lookIdleSec = blockingContext?.lookIdleSec ?? 5.0;
+
+    // Graceful mouse yielding: directorial oblique angles & subject gaze yield smoothly whenever
+    // the player actively orbits with mouse/trackpad, then glide back once walking naturally.
+    const directorAuthority = THREE.MathUtils.smoothstep(lookIdleSec, 0.30, 1.25);
+    lastDirectorAuthority = directorAuthority;
 
     let targetDist;
     let targetFov;
@@ -559,90 +659,463 @@ export function createCameraRig(camera, terrainSystem) {
     let targetLat;
     let targetFwdLead;
     let targetHeight;
+    let targetAzOffset = 0;
+    let targetPitchBias = 0;
+    let targetEyeBias = 0.14;
+    let targetGazeWeight = 0;
+    let targetMoveFwdLook = 0; // non-zero in profile/lead coverages to grant nose-room ahead of actor
+    let useFocalSubject = false;
     let omegaPos;
     let omegaTgt;
+    let omegaDist = 7.5;
+    let omegaFov = 8.5;
+    let omegaLat = 6.8;
+    let omegaAz = 4.2;
 
     if (isDialogue) {
       // Intimate cinema over-the-shoulder two-shot framing when speaking with Bremen locals
       activeMode = 'dialogue';
+      activeBlockZone = 'dialogue';
+      activeBlockBeat = 'two_shot';
+      activeBlockSubject = 'npc';
       targetDist = 2.38;
       targetFov = 41.0;
       targetLat = 0.56;
       targetFwdLead = 1.85;
       targetHeight = 1.44;
+      targetEyeBias = 0.18;
       targetRoll = 0;
       omegaPos = 10.5;
       omegaTgt = 13.5;
     } else if (isRidingBike) {
       activeMode = 'bike';
+      activeBlockZone = 'cycling';
       const absBikeSpd = Math.abs(bikeSpeed);
       const speedMix = THREE.MathUtils.smoothstep(absBikeSpd, 0.6, 10.4);
       const standMix = bikeBio?.standMix ?? 0;
       const aeroMix = bikeBio?.aeroMix ?? 0;
       const cornerMix = bikeBio?.cornerMix ?? 0;
       const brakeMix = bikeBio?.brakeMix ?? 0;
+      const driftMix = bikeBio?.driftMix ?? 0;
+      const driftAngle = bikeBio?.driftAngle ?? 0;
       const cornerLean = bikeBio?.cornerLean ?? 0;
       const sprintSway = bikeBio?.sprintSway ?? 0;
+      activeBlockBeat = driftMix > 0.16 ? 'drift' : 'chase';
+      activeBlockSubject = 'none';
 
-      // Heroic cycling chase-cam:
-      //  - Pulls slightly back & lowers into an aerodynamic chase angle at high speed
-      //  - Tightens slightly forward during hard braking for palpable deceleration mass
-      //  - Shifts laterally toward the OUTSIDE of corners so the road curving ahead opens up cleanly!
+      // Heroic cycling chase-cam (with dynamic Akira-style outside-line drift framing!):
+      //  - Pulls slightly back & drops lower during powerslides to reveal the full sideways frame & rooster-tail spray
+      //  - Tightens forward during straight-line braking for palpable deceleration mass
+      //  - Swings smoothly onto the OUTSIDE of corners/drifts so the exit apex opens up cleanly!
       targetDist =
         THREE.MathUtils.lerp(3.48, 4.18, speedMix) +
         standMix * 0.14 -
-        brakeMix * 0.28 +
-        cornerMix * 0.16;
+        brakeMix * 0.28 * (1.0 - driftMix) +
+        cornerMix * 0.16 +
+        driftMix * 0.48;
 
-      // Dynamic speed lens: 49° stopped -> 54° cruise -> 61° full-gas sprint/aero tuck
+      // Dynamic speed & drift lens: 49.5° stopped -> 58.5° cruise -> +4.2° dramatic drift energy
       targetFov =
         THREE.MathUtils.lerp(49.5, 58.5, speedMix) +
         standMix * 1.8 +
         aeroMix * 2.2 -
-        brakeMix * 2.0;
+        brakeMix * 2.0 * (1.0 - driftMix) +
+        (reduceMotion ? 0 : driftMix * 4.2);
 
-      // Rule-of-thirds corner anticipation: slide gently to outside of turn so exit line is unobstructed
+      // Rule-of-thirds corner & drift anticipation: slide to outside of turn/slide so rear swing & exit read clearly
       const cornerLead = THREE.MathUtils.clamp(-bikeSteer * (0.24 + 0.34 * cornerMix) * speedMix, -0.58, 0.58);
-      targetLat = 0.18 + cornerLead;
-      targetFwdLead = THREE.MathUtils.lerp(1.65, 2.65, speedMix);
-      targetHeight = 1.62 + standMix * 0.12 - aeroMix * 0.12 - cornerMix * 0.08;
+      const driftSign = driftAngle !== 0 ? Math.sign(driftAngle) : 0;
+      const driftOutLead = driftSign * driftMix * 0.48; // left drift (+1) -> shift camera right (+X) onto outside!
+      targetLat = 0.18 + cornerLead + driftOutLead;
+      targetFwdLead = THREE.MathUtils.lerp(1.65, 2.65, speedMix) + driftMix * 0.35;
+      targetHeight = 1.62 + standMix * 0.12 - aeroMix * 0.12 - cornerMix * 0.08 - driftMix * 0.16;
+      targetEyeBias = 0.24 - driftMix * 0.08;
+      // Subtle oblique swing during deep drifts so you see the bike sideways across the corner!
+      targetAzOffset = reduceMotion ? 0 : THREE.MathUtils.clamp(-driftAngle * 0.36 * driftMix, -0.26, 0.26);
 
-      // Restrained, firm cinema banking roll into fast corners (max ~3.2° — grounded, never dizzy)
+      // Restrained, firm cinema banking roll into fast corners & drifts (max ~3.4° — grounded, never dizzy)
       targetRoll = reduceMotion
         ? 0
-        : THREE.MathUtils.clamp(cornerLean * 0.18 + sprintSway * 0.055, -0.056, 0.056);
+        : THREE.MathUtils.clamp(cornerLean * (0.18 + 0.05 * driftMix) + sprintSway * 0.055, -0.059, 0.059);
 
-      // Firm high-frequency Steadicam lock at cycling speed
-      omegaPos = THREE.MathUtils.lerp(15.5, 21.0, speedMix);
-      omegaTgt = THREE.MathUtils.lerp(22.0, 29.0, speedMix);
+      // Firm high-frequency Steadicam lock at cycling speed (slightly silkier lateral glide during drifts)
+      omegaPos = THREE.MathUtils.lerp(15.5, 21.0, speedMix) - driftMix * 4.5;
+      omegaTgt = THREE.MathUtils.lerp(22.0, 29.0, speedMix) - driftMix * 4.0;
+      omegaAz = 6.5;
     } else {
-      // Patient 35mm Cinema Dolly Follow (inspired by European 35mm prime Steadicam tracking):
-      //  - 39.5° vertical FOV (~35mm full-frame prime lens, zero wide-angle distortion)
-      //  - Full-body chest-level framing (~4.35m trailing distance, level 0° horizon)
-      //  - Delayed weighted dolly pickup lets the visitor take their first step into frame
-      //    before the camera glides smoothly behind them, while fluid-head look stays crisp!
+      // =========================================================================
+      // DIRECTORIAL BLOCKING ENGINE (On-Foot Exterior & Tower Interior)
+      // =========================================================================
       activeMode = vaulting ? 'vault' : flashlightOn ? 'flashlight' : runMix > 0.3 ? 'sprint' : 'walk';
       const walkMixClamped = THREE.MathUtils.smoothstep(speed, 0.22, 1.55);
       const sprintMix = THREE.MathUtils.smoothstep(speed, 1.85, 4.75);
+      const slowMix = isSlowWalk && speed > 0.12 ? 1.0 : 0.0;
       const accelPull = reduceMotion ? 0 : THREE.MathUtils.clamp(accel * 0.042, -0.14, 0.24);
+      const exteriorFactor = 1.0 - THREE.MathUtils.smoothstep(lastInteriorTighten, 0.08, 0.55);
+      const canDirect = !vaulting && !flashlightOn && exteriorFactor > 0.02;
 
-      const openDist = THREE.MathUtils.lerp(4.28, 4.52, walkMixClamped) + sprintMix * 0.38 + accelPull;
+      // 1. Sightline-Scored Spatial Blocking Zone & Dominant Scene Subject (zero allocations)
+      //    Scores every landmark by proximity * front/flank visibility so buildings BEHIND the
+      //    visitor never steal framing from the monument/subject actually ahead of them!
+      let zoneDist = 4.72;
+      let zoneFov = 38.5;
+      let zoneHeight = 1.24;
+      let zoneEyeBias = 0.10;
+      let zoneLatMag = 0.46;
+      let zoneObliqueMag = 0.24; // ~13.8° poised 3/4 oblique baseline (never flat dead-behind!)
+      let zonePitchBias = 0.0;
+      let zoneGazeMax = 0.0;
+      let subjectSide = 0; // +1 = subject on right, -1 = subject on left, 0 = none
+      let subjectWeight = 0;
+
+      activeBlockZone = lastInteriorTighten > 0.45 ? 'interior' : 'meadow_drift';
+      activeBlockSubject = 'none';
+
+      if (canDirect) {
+        const horsePos = blockingContext?.horsePos || null;
+        const busPos = blockingContext?.busPos || null;
+        const npcPos = blockingContext?.npcPos || null;
+
+        worldToTowerLocal(worldPos, tmpBlockLocal);
+        const onHomeStraight =
+          tmpBlockLocal.x > -42 && tmpBlockLocal.x < 115 && tmpBlockLocal.z > -54 && tmpBlockLocal.z < -4;
+
+        // Evaluate candidate subjects with sightline awareness (0 allocations)
+        let bestScore = 0;
+        let bestKey = 'none';
+        let bestVis = 0;
+        let bestSide = 0;
+        let bestProx = 0;
+
+        const considerSubject = (key, sx, sy, sz, minD, maxD, priority, flankFloor = 0.18) => {
+          const dx = sx - worldPos.x;
+          const dz = sz - worldPos.z;
+          const d = Math.hypot(dx, dz);
+          if (d < minD || d > maxD) return;
+          const prox = 1.0 - THREE.MathUtils.smoothstep(d, minD + (maxD - minD) * 0.22, maxD);
+          const invD = 1 / Math.max(0.001, d);
+          const sFwd = (dx * moveFwdX + dz * moveFwdZ) * invD;
+          const sRight = (dx * moveRightX + dz * moveRightZ) * invD;
+          const frontVis = THREE.MathUtils.smoothstep(sFwd, -0.24, 0.34);
+          const sideClarity = THREE.MathUtils.smoothstep(Math.abs(sRight), 0.05, 0.34);
+          const vis = frontVis * (0.48 + 0.52 * sideClarity);
+          const score = priority * prox * Math.max(flankFloor * (sFwd > -0.35 ? 1 : 0), vis);
+          if (score > bestScore) {
+            bestScore = score;
+            bestKey = key;
+            bestVis = vis;
+            bestSide = Math.abs(sRight) > 0.06 ? (sRight > 0 ? 1 : -1) : 0;
+            bestProx = prox;
+            tmpFocalPos.set(sx, sy, sz);
+          }
+        };
+
+        if (worldPos.z > 152 && busPos) {
+          considerSubject('bus', busPos.x, busPos.y + 1.65, busPos.z, 1.8, 34, 1.45, 0.40);
+        }
+        if (horsePos) {
+          considerSubject('horse', horsePos.x, horsePos.y + 0.95, horsePos.z, 3.0, 54, 1.35, 0.25);
+        }
+        considerSubject('tower', anchorTower.x, anchorTower.y, anchorTower.z, 6.2, 34, 1.25, 0.14);
+        considerSubject('grandstand', anchorGrandstand.x, anchorGrandstand.y, anchorGrandstand.z, 6.0, 54, 1.15, 0.20);
+        considerSubject('fuehrring', anchorFuehrring.x, anchorFuehrring.y, anchorFuehrring.z, 4.0, 34, 0.95, 0.18);
+        considerSubject('tote', anchorTote.x, anchorTote.y, anchorTote.z, 5.0, 38, 0.85, 0.15);
+        if (npcPos) {
+          considerSubject('npc', npcPos.x, npcPos.y + 1.48, npcPos.z, 2.2, 17, 0.72, 0.10);
+        }
+
+        if (worldPos.z > 152) {
+          // LUDWIG-ROSELIUS-ALLEE / BSAG BUS 25 BOULEVARD: 35mm European street documentary dolly
+          activeBlockZone = 'boulevard_bus';
+          zoneDist = 4.42;
+          zoneFov = 39.5;
+          zoneHeight = 1.28;
+          zoneEyeBias = 0.14;
+          zoneLatMag = 0.38;
+          zoneObliqueMag = 0.15;
+          zonePitchBias = 0.01;
+          if (bestKey === 'bus') {
+            useFocalSubject = true;
+            activeBlockSubject = 'bus';
+            subjectWeight = bestVis;
+            subjectSide = bestSide;
+            zoneGazeMax = 0.15;
+            zoneLatMag = 0.48;
+            zoneObliqueMag = 0.18;
+          }
+        } else if (bestKey === 'horse' && bestScore > 0.16) {
+          // RUNNING THUNDER MEADOW: Monumental low-horizon Wenders / McQueen two-subject tableau
+          activeBlockZone = 'running_thunder';
+          zoneDist = THREE.MathUtils.lerp(5.45, 6.55, bestProx);
+          zoneFov = THREE.MathUtils.lerp(37.2, 35.0, bestProx);
+          zoneHeight = THREE.MathUtils.lerp(1.16, 1.02, bestProx);
+          zoneEyeBias = THREE.MathUtils.lerp(0.05, -0.05, bestProx);
+          zoneLatMag = THREE.MathUtils.lerp(0.54, 0.82, bestProx);
+          zoneObliqueMag = THREE.MathUtils.lerp(0.24, 0.34, bestProx); // ~19.5° oblique two-shot!
+          zonePitchBias = 0.02 * bestProx;
+          useFocalSubject = true;
+          activeBlockSubject = 'horse';
+          subjectWeight = bestVis;
+          subjectSide = bestSide;
+          zoneGazeMax = 0.24 * bestProx;
+        } else if (bestKey === 'tower' && bestScore > 0.18) {
+          // COMMENTATOR TOWER APPROACH: Low-angle Brutalist hero framing looking up at Muybridge windows
+          activeBlockZone = 'tower_approach';
+          zoneDist = THREE.MathUtils.lerp(4.85, 5.40, bestProx);
+          zoneFov = 37.8;
+          zoneHeight = THREE.MathUtils.lerp(1.16, 0.98, bestProx);
+          zoneEyeBias = THREE.MathUtils.lerp(0.04, -0.09, bestProx);
+          zoneLatMag = THREE.MathUtils.lerp(0.48, 0.72, bestProx);
+          zoneObliqueMag = THREE.MathUtils.lerp(0.22, 0.32, bestProx); // ~18° low architectural diagonal
+          zonePitchBias = 0.095 * bestProx;
+          useFocalSubject = true;
+          activeBlockSubject = 'tower';
+          subjectWeight = bestVis;
+          subjectSide = bestSide;
+          zoneGazeMax = 0.22 * bestProx;
+        } else if (bestKey === 'grandstand' || onHomeStraight) {
+          // 1907 GRANDSTAND & HOME STRAIGHTAWAY: Antonioni oblique architectural tracking shot
+          activeBlockZone = 'grandstand_straight';
+          zoneDist = 5.05;
+          zoneFov = 36.8;
+          zoneHeight = 1.16;
+          zoneEyeBias = 0.04;
+          zoneLatMag = 0.68;
+          zoneObliqueMag = 0.31; // ~18° off-axis trackside angle sweeping the 1907 white arches diagonally!
+          zonePitchBias = 0.038;
+          if (bestKey === 'grandstand') {
+            useFocalSubject = true;
+            activeBlockSubject = 'grandstand';
+            subjectWeight = bestVis;
+            subjectSide = bestSide;
+            zoneGazeMax = 0.18;
+          }
+        } else if (bestKey === 'fuehrring' || worldPos.z < -125) {
+          // FÜHRRING PARADE RING & OSTSEE SHORELINE: Contemplative 50mm long-lens compression
+          activeBlockZone = 'fuehrring_intimate';
+          zoneDist = 5.35;
+          zoneFov = 34.6;
+          zoneHeight = 1.18;
+          zoneEyeBias = 0.06;
+          zoneLatMag = 0.56;
+          zoneObliqueMag = 0.25;
+          zonePitchBias = -0.01;
+          if (bestKey === 'fuehrring') {
+            useFocalSubject = true;
+            activeBlockSubject = 'fuehrring';
+            subjectWeight = bestVis;
+            subjectSide = bestSide;
+            zoneGazeMax = 0.14;
+          }
+        } else if (bestKey === 'tote' || bestKey === 'npc') {
+          activeBlockZone = 'meadow_drift';
+          zoneDist = 4.95;
+          zoneFov = 37.5;
+          zoneHeight = 1.20;
+          zoneEyeBias = 0.08;
+          zoneLatMag = 0.54;
+          zoneObliqueMag = 0.24;
+          useFocalSubject = true;
+          activeBlockSubject = bestKey;
+          subjectWeight = bestVis;
+          subjectSide = bestSide;
+          zoneGazeMax = bestKey === 'npc' ? 0.12 * bestProx : 0.13;
+        }
+      }
+
+      // 2. Hysteresis-Protected Rule-of-Thirds Screen-Side Decision (never ping-pongs!)
+      leadSideHoldSec += dt;
+      let desiredSide = leadSide;
+      if (subjectWeight > 0.24 && subjectSide !== 0) {
+        // Place visitor on opposite third (-subjectSide) so focal landmark/horse/bus fills the open two-thirds!
+        desiredSide = subjectSide;
+      } else if (Math.abs(latSpeed) > 0.42) {
+        // Moving/strafing right -> visitor on left third (+1) opening looking-room ahead!
+        desiredSide = latSpeed > 0 ? 1 : -1;
+      } else if (Math.abs(turnVel) > 0.38 && speed > 0.25) {
+        // Turning right (negative viewYaw velocity) -> open right lead-room (+1); turning left -> open left (-1)
+        desiredSide = turnVel < 0 ? 1 : -1;
+      }
+      const sideMinHold = subjectWeight > 0.42 ? 0.55 : 1.30;
+      if (desiredSide !== leadSide && leadSideHoldSec > sideMinHold) {
+        leadSide = desiredSide;
+        leadSideHoldSec = 0;
+      }
+
+      // 3. Temporal Blocking Beats: Establish -> Step-Off -> Tracking -> Long-Take Sweep -> Walk-Toward
+      const isWalkingTowardCam = fwdSpeed < -0.32 && speed > 0.30;
+      const isStill = speed < 0.12 && grounded && !vaulting;
+      if (isStill && lookIdleSec > 0.65 && exteriorFactor > 0.6) {
+        stillClock += dt;
+        stillBreathClock += dt;
+      } else {
+        stillClock = Math.max(0, stillClock - dt * 3.5);
+      }
+      if (!isStill && !isWalkingTowardCam && speed > 0.45 && grounded && Math.abs(turnVel) < 0.85 && exteriorFactor > 0.6) {
+        walkClock = Math.min(12.0, walkClock + dt);
+      } else {
+        walkClock = Math.max(0, walkClock - dt * 2.2);
+      }
+      const stillMix = reduceMotion ? 0 : THREE.MathUtils.smoothstep(stillClock, 1.1, 3.6);
+      const longTakeMix = reduceMotion
+        ? 0
+        : THREE.MathUtils.smoothstep(walkClock, 2.0, 6.2) * (1.0 - sprintMix * 0.65) * directorAuthority;
+
+      if (revealPulse > 0.18) {
+        activeBlockBeat = 'reveal';
+      } else if (isWalkingTowardCam) {
+        activeBlockBeat = 'walk_toward';
+      } else if (isStill) {
+        activeBlockBeat = 'establish';
+      } else if (dollyMoveEngage < 0.55) {
+        activeBlockBeat = 'step_off';
+      } else if (longTakeMix > 0.35) {
+        activeBlockBeat = 'long_take';
+      } else {
+        activeBlockBeat = 'tracking';
+      }
+
+      // Whisper-slow Antonioni/Tarkovsky architectural drift when resting outdoors (zero on reduceMotion)
+      const driftLat = Math.sin(stillBreathClock * 0.24) * 0.26 * stillMix * directorAuthority;
+      const driftPush = -Math.sin(stillBreathClock * 0.17) * 0.28 * stillMix * directorAuthority;
+      const revealPull = revealPulse * 1.15 * exteriorFactor;
+      const revealLow = -revealPulse * 0.09 * exteriorFactor;
+
+      // 4. Resolve Coverage Mode (`director` | `profile` | `lead` | `master` | `dolly`)
+      let openDist;
+      let openFov;
+      let openHeight;
+      let openEyeBias;
+      let openLat;
+      let openFwdLead;
+      let openAz = 0;
+      let openPitchBias = 0;
+      let openGaze = 0;
+
+      if (blockingMode === 'profile' && canDirect) {
+        // SIDE TRACKING SHOT: ±64° parallel Steadicam glide alongside the visitor with nose-room ahead!
+        const flank = leadSide;
+        openDist = 4.95 + sprintMix * 0.55 + revealPull;
+        openFov = 36.5 + (reduceMotion ? 0 : sprintMix * 5.0);
+        openHeight = 1.24 - sprintMix * 0.08;
+        openEyeBias = 0.06;
+        openLat = 0.10 * flank;
+        openFwdLead = 0.35;
+        targetMoveFwdLook = 1.22; // shifts aim cleanly ahead of actor's nose!
+        openAz = flank * 1.12 * exteriorFactor; // ±64° true cinema profile track!
+        openPitchBias = 0.015;
+        omegaDist = 4.2;
+        omegaFov = 4.5;
+        omegaLat = 3.2;
+        omegaAz = 4.5;
+      } else if (blockingMode === 'lead' && canDirect) {
+        // FRONT LEAD TRACKING SHOT: Retreating 3/4 front dolly framing face, coat & scarf as actor walks toward lens!
+        const leadFlank = leadSide;
+        openDist = 3.72 + sprintMix * 0.42;
+        openFov = 36.0 + (reduceMotion ? 0 : sprintMix * 4.0);
+        openHeight = 1.36 - sprintMix * 0.05;
+        openEyeBias = 0.04;
+        openLat = 0.34 * leadFlank;
+        openFwdLead = 0.0;
+        targetMoveFwdLook = 0.0;
+        openAz = leadFlank * 2.66 * exteriorFactor; // ±152.5° 3/4 front-lead dolly!
+        openPitchBias = 0.01;
+        omegaDist = 4.5;
+        omegaFov = 4.8;
+        omegaLat = 3.5;
+        omegaAz = 4.5;
+      } else if (blockingMode === 'master' && canDirect) {
+        // WIDE ARCHITECTURAL MASTER: Monumental 50mm-equivalent low-angle Antonioni wide tableau
+        openDist = 7.65 + sprintMix * 0.65 + driftPush + revealPull;
+        openFov = 34.2 + (reduceMotion ? 0 : sprintMix * 4.0);
+        openHeight = 1.04 + revealLow;
+        openEyeBias = -0.06;
+        openLat = leadSide * 0.85 + driftLat;
+        openFwdLead = 2.65;
+        openAz = -leadSide * 0.34 * exteriorFactor * (0.45 + 0.55 * directorAuthority);
+        openPitchBias = Math.max(0.035, zonePitchBias);
+        openGaze = Math.min(0.24, zoneGazeMax * 1.15) * subjectWeight * directorAuthority;
+        omegaDist = 2.8;
+        omegaFov = 3.2;
+        omegaLat = 2.2;
+        omegaAz = 2.6;
+      } else if (blockingMode === 'dolly' || !canDirect) {
+        // CLASSIC 35mm REAR SIDEWALK DOLLY (or tight flashlight/vault/interior override)
+        openDist = THREE.MathUtils.lerp(4.28, 4.52, walkMixClamped) + sprintMix * 0.38 + accelPull;
+        openFov = (flashlightOn ? 38.0 : 39.5) + (reduceMotion ? 0 : sprintMix * 6.0 + (vaulting ? 2.4 : 0));
+        openHeight = (flashlightOn ? 1.44 : 1.32) + (vaulting ? 0.12 : 0);
+        openEyeBias = 0.16;
+        const turnLeadLat = reduceMotion ? 0 : THREE.MathUtils.clamp(-turnVel * 0.065 * walkMix, -0.18, 0.18);
+        openLat = (flashlightOn ? 0.44 : 0.26) + turnLeadLat;
+        openFwdLead = THREE.MathUtils.lerp(2.15, 2.75, sprintMix);
+        openAz = 0;
+        openPitchBias = 0;
+        openGaze = 0;
+      } else {
+        // DEFAULT: AUTOMATIC DIRECTOR BLOCKING (`director`)
+        // Spatial Zone setup + Sightline 2-Subject Framing + Long-Take Steadicam Sweep + Stillness Sculpt!
+        const walkTowardCompress = isWalkingTowardCam ? -0.58 : 0.0;
+        const slowFovTighten = slowMix * -2.8;
+        const cornerArcRad = reduceMotion
+          ? 0
+          : THREE.MathUtils.clamp(turnVel * 0.12 * walkMixClamped, -0.18, 0.18);
+        // Sustained walk organically blooms wider & more oblique (Cuaron / Wenders long-take sweep!);
+        // pausing settles deeper into a 3/4 sculptural establishing frame!
+        const stillObliqueExtra = 0.12 * stillMix;
+        const longTakeObliqueExtra = 0.22 * longTakeMix;
+        const longTakeDistExtra = 0.92 * longTakeMix;
+        const longTakeFovTighten = -2.2 * longTakeMix;
+        const longTakeLow = -0.07 * longTakeMix;
+
+        // Place camera on OPEN side (-leadSide) looking obliquely across visitor toward the open third / subject!
+        const obliqueBase = -leadSide * Math.min(0.58, zoneObliqueMag + stillObliqueExtra + longTakeObliqueExtra);
+        openAz = (obliqueBase + cornerArcRad) * exteriorFactor * directorAuthority;
+
+        openDist =
+          THREE.MathUtils.lerp(zoneDist - 0.12, zoneDist + 0.18, walkMixClamped) +
+          longTakeDistExtra +
+          sprintMix * 0.46 +
+          accelPull +
+          walkTowardCompress +
+          driftPush +
+          revealPull;
+        openFov =
+          zoneFov +
+          (reduceMotion ? 0 : slowFovTighten + longTakeFovTighten + sprintMix * 7.2) +
+          revealPulse * -1.4;
+        openHeight = zoneHeight + longTakeLow - sprintMix * 0.08 + revealLow;
+        openEyeBias = zoneEyeBias - 0.03 * longTakeMix;
+        openLat = leadSide * (zoneLatMag + 0.16 * longTakeMix) + driftLat;
+        openFwdLead = THREE.MathUtils.lerp(2.25, 2.85, sprintMix);
+        openPitchBias = zonePitchBias * exteriorFactor * (0.35 + 0.65 * directorAuthority);
+        openGaze = zoneGazeMax * subjectWeight * exteriorFactor * directorAuthority;
+
+        // Unhurried, authoritative film-operator spring frequencies (smooth Chapman dolly & fluid head)
+        omegaDist = 3.0;
+        omegaFov = 3.4;
+        omegaLat = 2.5;
+        omegaAz = lookIdleSec < 0.35 ? 5.8 : 2.4;
+      }
+
       const flashlightTighten = flashlightOn ? -1.15 : 0;
       const vaultSurge = vaulting ? -0.32 : 0;
       const interiorDist = THREE.MathUtils.lerp(openDist + flashlightTighten + vaultSurge, 1.92, lastInteriorTighten);
       targetDist = Math.max(1.65, interiorDist);
-
-      // Authentic 35mm prime focal length (39.5° walk -> 45.5° sprint -> 38.0° focused flashlight)
-      const baseFov = flashlightOn ? 38.0 : 39.5;
-      const openFov = baseFov + (reduceMotion ? 0 : sprintMix * 6.0 + (vaulting ? 2.4 : 0));
       targetFov = THREE.MathUtils.lerp(openFov, 44.0, lastInteriorTighten);
+      targetLat = THREE.MathUtils.lerp(openLat, flashlightOn ? 0.44 : 0.28, lastInteriorTighten);
+      targetFwdLead = openFwdLead * (1 - lastInteriorTighten * 0.48);
+      targetHeight = THREE.MathUtils.lerp(openHeight, 1.38, lastInteriorTighten);
+      targetEyeBias = THREE.MathUtils.lerp(openEyeBias, 0.22, lastInteriorTighten);
+      targetAzOffset = openAz * exteriorFactor;
+      targetPitchBias = openPitchBias * exteriorFactor;
+      targetGazeWeight = openGaze * exteriorFactor;
 
-      // Subtle off-center cinema composition (~46% screen X) opening foreground/architecture on the right
-      const turnLeadLat = reduceMotion ? 0 : THREE.MathUtils.clamp(-turnVel * 0.065 * walkMix, -0.18, 0.18);
-      const baseShoulder = flashlightOn ? 0.44 : THREE.MathUtils.lerp(0.26, 0.28, lastInteriorTighten);
-      targetLat = baseShoulder + turnLeadLat;
-      targetFwdLead = THREE.MathUtils.lerp(2.15, 2.75, sprintMix) * (1 - lastInteriorTighten * 0.48);
-      targetHeight = (flashlightOn ? 1.44 : 1.32) + (vaulting ? 0.12 : 0) - lastInteriorTighten * 0.04;
+      // Rapid safety unwind indoors so oblique angles never linger inside concrete tower walls
+      if (lastInteriorTighten > 0.25) {
+        omegaAz = Math.max(omegaAz, 14.0);
+        omegaDist = Math.max(omegaDist, 11.0);
+        omegaLat = Math.max(omegaLat, 10.0);
+      }
 
       // Dead-level 0° horizon during walk/idle; whisper-restrained <= 0.8° Steadicam roll only at sprint
       targetRoll = reduceMotion
@@ -650,15 +1123,46 @@ export function createCameraRig(camera, terrainSystem) {
         : THREE.MathUtils.clamp(-turnVel * 0.006 * sprintMix, -0.014, 0.014);
 
       // Crisp fluid-head orbit responsiveness while dollyAnchor carries the patient cinema translation mass
-      omegaPos = THREE.MathUtils.lerp(12.0, 17.5, sprintMix) + lastInteriorTighten * 5.5;
-      omegaTgt = THREE.MathUtils.lerp(13.5, 22.0, sprintMix) + lastInteriorTighten * 6.0;
+      omegaPos = THREE.MathUtils.lerp(11.5, 17.5, sprintMix) + lastInteriorTighten * 5.5;
+      omegaTgt = THREE.MathUtils.lerp(12.5, 22.0, sprintMix) + lastInteriorTighten * 6.0;
     }
 
-    const curDist = stepSpringScalar(distSpring, targetDist, 7.5, dt);
-    const curLat = stepSpringScalar(leadLatSpring, targetLat, 6.8, dt);
-    const curFwdLead = stepSpringScalar(leadFwdSpring, targetFwdLead, 7.5, dt);
-    const curHeight = stepSpringScalar(heightSpring, targetHeight, 8.5, dt);
-    const curRoll = stepSpringScalar(rollSpring, targetRoll, 9.0, dt);
+    // Crisp match-on-action Director Coverage Cut when cycling [Z] (`director` / `profile` / `lead` / `master` / `dolly`):
+    // snaps framing cleanly onto the new camera setup without a dizzying 180° orbit spin!
+    const doCoverageCut = pendingCoverageCut && !isDialogue && !isRidingBike;
+    if (doCoverageCut) {
+      pendingCoverageCut = false;
+      distSpring.v = targetDist;
+      distSpring.d = 0;
+      leadLatSpring.v = targetLat;
+      leadLatSpring.d = 0;
+      leadFwdSpring.v = targetFwdLead;
+      leadFwdSpring.d = 0;
+      heightSpring.v = targetHeight;
+      heightSpring.d = 0;
+      rollSpring.v = targetRoll;
+      rollSpring.d = 0;
+      azOffsetSpring.v = targetAzOffset;
+      azOffsetSpring.d = 0;
+      pitchBiasSpring.v = targetPitchBias;
+      pitchBiasSpring.d = 0;
+      eyeBiasSpring.v = targetEyeBias;
+      eyeBiasSpring.d = 0;
+      gazeWeightSpring.v = targetGazeWeight;
+      gazeWeightSpring.d = 0;
+      fovSpring.v = targetFov;
+      fovSpring.d = 0;
+    }
+
+    const curDist = doCoverageCut ? targetDist : stepSpringScalar(distSpring, targetDist, omegaDist, dt);
+    const curLat = doCoverageCut ? targetLat : stepSpringScalar(leadLatSpring, targetLat, omegaLat, dt);
+    const curFwdLead = doCoverageCut ? targetFwdLead : stepSpringScalar(leadFwdSpring, targetFwdLead, 5.5, dt);
+    const curHeight = doCoverageCut ? targetHeight : stepSpringScalar(heightSpring, targetHeight, 4.8, dt);
+    const curRoll = doCoverageCut ? targetRoll : stepSpringScalar(rollSpring, targetRoll, 9.0, dt);
+    const curAzOffset = doCoverageCut ? targetAzOffset : stepSpringScalar(azOffsetSpring, targetAzOffset, omegaAz, dt);
+    const curPitchBias = doCoverageCut ? targetPitchBias : stepSpringScalar(pitchBiasSpring, targetPitchBias, 3.0, dt);
+    const curEyeBias = doCoverageCut ? targetEyeBias : stepSpringScalar(eyeBiasSpring, targetEyeBias, 3.4, dt);
+    const curGazeWeight = doCoverageCut ? targetGazeWeight : stepSpringScalar(gazeWeightSpring, targetGazeWeight, 2.2, dt);
     const curSlope = stepSpringScalar(
       slopeSpring,
       isRidingBike ? 0 : THREE.MathUtils.clamp(slopeGrade, -0.35, 0.35),
@@ -666,10 +1170,26 @@ export function createCameraRig(camera, terrainSystem) {
       dt
     );
 
+    if (useFocalSubject) {
+      if (!focalInitialized) {
+        focalSmoothPos.copy(tmpFocalPos);
+        focalInitialized = true;
+      } else {
+        focalSmoothPos.lerp(tmpFocalPos, 1 - Math.exp(-dt * 3.0));
+      }
+    }
+
+    // Final blocked camera orientation basis (viewYaw + directorial oblique azimuth!)
+    const camYaw = viewYaw + curAzOffset;
+    const cFwdX = -Math.sin(camYaw);
+    const cFwdZ = -Math.cos(camYaw);
+    const cRightX = Math.cos(camYaw);
+    const cRightZ = -Math.sin(camYaw);
+
     // Update decoupled Patient 35mm Dolly translation anchor for outdoor on-foot walking:
-    //  - Holds gentle inertia on step-off (0.48m soft leash) so character steps organically into frame
-    //  - Smoothly glides behind on a weighted track (omega 3.1 -> 8.8), coasting to a velvety stop
-    //  - Tightens seamlessly to 0 lag indoors, on bike, in dialogue, vaulting, or with reduceMotion
+    //  - Holds gentle inertia on step-off (0.58m soft leash) so character motivates camera movement
+    //  - Resists backing up briefly when visitor steps toward the lens (`walk_toward`)
+    //  - Heavier patient rail in `master` / slow stroll, crisp in sprint, 0 lag indoors/bike/dialogue/reduceMotion
     const isFootDolly =
       !isDialogue &&
       !isRidingBike &&
@@ -691,18 +1211,20 @@ export function createCameraRig(camera, terrainSystem) {
     } else {
       const sprintMixD = THREE.MathUtils.smoothstep(speed, 1.85, 4.75);
       const isStepping = speed > 0.18;
-      // Smoothly ramp engagement after step-off (~0.65s patient pickup) and decay softly on halt
-      const engageRate = isStepping ? 1.45 : 2.4;
+      const isMaster = blockingMode === 'master';
+      const isWalkToward = fwdSpeed < -0.32 && speed > 0.30;
+      // Smoothly ramp engagement after step-off (~0.68s patient pickup) and decay softly on halt
+      const engageRate = isStepping ? (isMaster ? 1.15 : 1.38) : 2.3;
       dollyMoveEngage += ((isStepping ? 1.0 : 0.0) - dollyMoveEngage) * (1 - Math.exp(-dt * engageRate));
 
       const offX = worldPos.x - dollyAnchor.x;
       const offZ = worldPos.z - dollyAnchor.z;
       const offDist = Math.hypot(offX, offZ);
 
-      // Soft patient deadzone when starting from rest: lets the visitor take a full step (~0.50m)
-      // forward before the dolly smoothly catches up, then settles cleanly all the way in on stop!
-      const startWindow = isStepping ? (1.0 - THREE.MathUtils.smoothstep(dollyMoveEngage, 0.18, 0.78)) * (1.0 - sprintMixD) : 0.0;
-      const softLeash = 0.52 * startWindow * dollyWeight;
+      // Soft patient deadzone when starting from rest: actor breaks stillness first, then dolly glides!
+      const startWindow = isStepping ? (1.0 - THREE.MathUtils.smoothstep(dollyMoveEngage, 0.18, 0.80)) * (1.0 - sprintMixD) : 0.0;
+      const leashBase = isMaster ? 0.92 : isSlowWalk ? 0.68 : 0.58;
+      const softLeash = leashBase * startWindow * dollyWeight;
 
       if (offDist > 1e-4 && softLeash > 0.01) {
         const pullFrac = Math.max(0, offDist - softLeash) / offDist;
@@ -715,15 +1237,19 @@ export function createCameraRig(camera, terrainSystem) {
         dollyTarget.copy(worldPos);
       }
 
-      // Weighted film-dolly spring frequency: patient & velvety on walk (3.2 -> 4.6), brisk on sprint (8.8), gentle coast-in on stop (2.9)
-      const baseOmega = isStepping
-        ? THREE.MathUtils.lerp(3.2, 4.6, THREE.MathUtils.smoothstep(dollyMoveEngage, 0.15, 0.85)) + sprintMixD * 4.4
-        : 2.85;
+      // Weighted film-dolly spring frequency: extra patient in master/slow/walk-toward, velvety on walk, crisp on sprint
+      let baseOmega = isStepping
+        ? THREE.MathUtils.lerp(3.0, 4.4, THREE.MathUtils.smoothstep(dollyMoveEngage, 0.15, 0.85)) + sprintMixD * 4.5
+        : 2.75;
+      if (isMaster && isStepping) baseOmega = Math.min(baseOmega, 2.6 + sprintMixD * 3.5);
+      else if (isWalkToward) baseOmega = 2.25;
+      else if (isSlowWalk && isStepping) baseOmega = 2.55;
       const effOmega = THREE.MathUtils.lerp(18.0, baseOmega, dollyWeight);
       stepSpringVec3(dollyAnchor, dollyVel, dollyTarget, effOmega, dt);
 
       // Hard safety leash so rapid direction reversals never let the character drift out of frame
-      const maxLag = THREE.MathUtils.lerp(1.25, 0.85, sprintMixD) * dollyWeight;
+      const maxLagBase = isMaster ? 1.75 : 1.30;
+      const maxLag = THREE.MathUtils.lerp(maxLagBase, 0.85, sprintMixD) * dollyWeight;
       const curLagX = worldPos.x - dollyAnchor.x;
       const curLagZ = worldPos.z - dollyAnchor.z;
       const curLag = Math.hypot(curLagX, curLagZ);
@@ -738,16 +1264,17 @@ export function createCameraRig(camera, terrainSystem) {
 
     lastDollyLagM = Math.hypot(worldPos.x - dollyAnchor.x, worldPos.z - dollyAnchor.z);
 
-    // Camera position rides the weighted dollyAnchor; fluid-head look target leads gently toward true worldPos!
+    // Camera position rides the weighted dollyAnchor; fluid-head look target leads smoothly toward true worldPos!
     const anchorX = THREE.MathUtils.lerp(worldPos.x, dollyAnchor.x, dollyWeight);
     const anchorZ = THREE.MathUtils.lerp(worldPos.z, dollyAnchor.z, dollyWeight);
-    const targetAnchorX = THREE.MathUtils.lerp(anchorX, worldPos.x, 0.62);
-    const targetAnchorZ = THREE.MathUtils.lerp(anchorZ, worldPos.z, 0.62);
+    const targetAnchorX = THREE.MathUtils.lerp(anchorX, worldPos.x, 0.65);
+    const targetAnchorZ = THREE.MathUtils.lerp(anchorZ, worldPos.z, 0.65);
 
     const slopeMoveW = isRidingBike ? 0 : THREE.MathUtils.smoothstep(speed, 0.25, 1.6);
     const slopeTargetY = curSlope * 0.34 * slopeMoveW;
     const slopePitchBias = -curSlope * 0.08 * slopeMoveW;
-    const pitch = THREE.MathUtils.clamp(rawPitch + slopePitchBias, -0.68, 0.54);
+    const effectiveRawPitch = blockingMode === 'lead' ? THREE.MathUtils.clamp(rawPitch * 0.45, -0.24, 0.24) : rawPitch;
+    const pitch = THREE.MathUtils.clamp(effectiveRawPitch + slopePitchBias + curPitchBias, -0.68, 0.54);
 
     // Zero artificial footstep bob on walk (true fluid dolly rail!); ultra-subtle weight micro-cadence only at sprint
     const sprintBobW = !reduceMotion && !isRidingBike && !isDialogue && grounded && !vaulting ? runMix : 0;
@@ -766,18 +1293,21 @@ export function createCameraRig(camera, terrainSystem) {
       );
     } else {
       desiredTarget.set(
-        targetAnchorX + cRightX * (curLat + camSwayX) + cFwdX * curFwdLead,
+        targetAnchorX + cRightX * (curLat + camSwayX) + cFwdX * curFwdLead + moveFwdX * targetMoveFwdLook,
         headY + Math.sin(pitch) * 1.15 + slopeTargetY,
-        targetAnchorZ + cRightZ * (curLat + camSwayX) + cFwdZ * curFwdLead
+        targetAnchorZ + cRightZ * (curLat + camSwayX) + cFwdZ * curFwdLead + moveFwdZ * targetMoveFwdLook
       );
+      // Directorial two-subject framing: gently acknowledge the active monument/horse/bus in negative space!
+      if (focalInitialized && curGazeWeight > 0.004) {
+        desiredTarget.lerp(focalSmoothPos, curGazeWeight);
+      }
     }
 
     const horizDist = Math.cos(pitch) * curDist;
     const vertOffset = -Math.sin(pitch) * curDist;
-    const camEyeBias = isRidingBike ? 0.24 : THREE.MathUtils.lerp(0.16, 0.22, lastInteriorTighten);
     let cx = anchorX - cFwdX * horizDist + cRightX * (curLat + camSwayX);
     let cz = anchorZ - cFwdZ * horizDist + cRightZ * (curLat + camSwayX);
-    let cy = headY + camEyeBias + vertOffset;
+    let cy = headY + curEyeBias + vertOffset;
 
     // 4-station terrain clearance along boom (catches sharp berms, crests & downhill transitions)
     const minY = computeBoomMinTerrainY(worldPos.x, worldPos.z, cx, cz, 0.44, 0.30);
@@ -788,7 +1318,7 @@ export function createCameraRig(camera, terrainSystem) {
     tmpPivotWorld.set(worldPos.x, headY + 0.12, worldPos.z);
     constrainToTowerInterior(tmpPivotWorld, desiredPos);
 
-    if (!initialized) {
+    if (!initialized || doCoverageCut) {
       smoothPos.copy(desiredPos);
       smoothTarget.copy(desiredTarget);
       posVel.set(0, 0, 0);
@@ -798,6 +1328,10 @@ export function createCameraRig(camera, terrainSystem) {
       rollSpring.v = targetRoll;
       leadLatSpring.v = targetLat;
       leadFwdSpring.v = targetFwdLead;
+      azOffsetSpring.v = targetAzOffset;
+      pitchBiasSpring.v = targetPitchBias;
+      eyeBiasSpring.v = targetEyeBias;
+      gazeWeightSpring.v = targetGazeWeight;
       heightSpring.v = targetHeight;
       initialized = true;
     } else if (reduceMotion) {
@@ -833,7 +1367,7 @@ export function createCameraRig(camera, terrainSystem) {
 
     applyLookAndRoll(smoothPos, smoothTarget, curRoll);
 
-    const nextFov = stepSpringScalar(fovSpring, targetFov, 8.5, dt);
+    const nextFov = doCoverageCut ? targetFov : stepSpringScalar(fovSpring, targetFov, omegaFov, dt);
     if (Math.abs(camera.fov - nextFov) > 0.04) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();
@@ -1126,20 +1660,20 @@ export function createCameraRig(camera, terrainSystem) {
         fov: 60,
       };
     }
-    const dist = 4.28;
-    const lat = 0.26;
-    const headY = footY + 1.32;
+    const dist = 4.45;
+    const lat = 0.34;
+    const headY = footY + 1.24;
     const cx = worldPos.x - fwdX * dist + rightX * lat;
     const cz = worldPos.z - fwdZ * dist + rightZ * lat;
     const minY = computeBoomMinTerrainY(worldPos.x, worldPos.z, cx, cz, 0.44, 0.30);
-    const cy = Math.max(minY, headY + 0.16);
+    const cy = Math.max(minY, headY + 0.10);
     const pos = new THREE.Vector3(cx, cy, cz);
     tmpPivotWorld.set(worldPos.x, headY + 0.12, worldPos.z);
     constrainToTowerInterior(tmpPivotWorld, pos);
     return {
       position: pos,
       target: new THREE.Vector3(worldPos.x + rightX * lat + fwdX * 2.15, headY, worldPos.z + rightZ * lat + fwdZ * 2.15),
-      fov: 39.5,
+      fov: 38.5,
     };
   }
 
@@ -1149,9 +1683,17 @@ export function createCameraRig(camera, terrainSystem) {
     const activeRoll = isFirstRoll ? -fpRoll : rollSpring.v;
     return {
       mode: activeMode,
+      blockingMode,
+      blockingZone: activeBlockZone,
+      blockingBeat: activeBlockBeat,
+      blockingSubject: activeBlockSubject,
       fov: Math.round(camera.fov * 10) / 10,
       boomDist: Math.round(distSpring.v * 100) / 100,
       dollyLagM: Math.round(lastDollyLagM * 100) / 100,
+      obliqueDeg: Math.round(THREE.MathUtils.radToDeg(azOffsetSpring.v) * 10) / 10,
+      lateralM: Math.round(leadLatSpring.v * 100) / 100,
+      gazeWeight: Math.round(gazeWeightSpring.v * 100) / 100,
+      directorAuthority: Math.round(lastDirectorAuthority * 100) / 100,
       rollDeg: Math.round(THREE.MathUtils.radToDeg(activeRoll) * 100) / 100,
       interiorTighten: Math.round(lastInteriorTighten * 100) / 100,
       transitioning: Boolean(transition),
@@ -1161,6 +1703,9 @@ export function createCameraRig(camera, terrainSystem) {
   return {
     reset,
     addWeightImpulse,
+    setBlockingMode,
+    cycleBlockingMode,
+    getBlockingMode,
     startTransition,
     cancelTransition,
     isTransitioning,

@@ -174,6 +174,19 @@ const SURFACE_ROUGHNESS = {
 const _lampOrigin = new THREE.Vector3();
 const _tailNormalCol = new THREE.Color(0xff2418);
 const _tailBrakeCol = new THREE.Color(0xff4412);
+const _driftContactWorld = new THREE.Vector3();
+const _driftDummyObj = new THREE.Object3D();
+const DRIFT_SPRAY_COUNT = 36;
+const DRIFT_SURFACE_COLORS = {
+  gravel: 0xb9a487,
+  sand: 0xcab896,
+  turf: 0x5c6844,
+  wet_turf: 0x4b5539,
+  snow: 0xdde7f3,
+  wood: 0x8f7a62,
+  asphalt: 0xb5bcc4,
+  concrete_interior: 0xb4b8be,
+};
 
 // Match both raw glTF names and Three.js sanitized names (dots stripped)
 const FRONT_WHEEL_NAMES = new Set([
@@ -814,6 +827,44 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
     brakeLightMix: 0,
   };
 
+  // Single pooled InstancedMesh for rear-wheel drift dust / gravel / snow / water-spray plume (+1 mesh, 0 shadow casters)
+  const driftSprayGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  const driftSprayMat = new THREE.MeshStandardNodeMaterial({
+    color: 0xb9a487,
+    roughness: 0.94,
+    metalness: 0.0,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+  });
+  const driftSprayMesh = new THREE.InstancedMesh(driftSprayGeo, driftSprayMat, DRIFT_SPRAY_COUNT);
+  driftSprayMesh.name = 'BikeDriftSprayPool';
+  driftSprayMesh.castShadow = false;
+  driftSprayMesh.receiveShadow = false;
+  driftSprayMesh.frustumCulled = false;
+  driftSprayMesh.visible = false;
+  const driftParticles = Array.from({ length: DRIFT_SPRAY_COUNT }, () => ({
+    life: 0,
+    maxLife: 0.5,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    baseScale: 0.4,
+    rot: 0,
+  }));
+  _driftDummyObj.scale.set(0, 0, 0);
+  _driftDummyObj.updateMatrix();
+  for (let i = 0; i < DRIFT_SPRAY_COUNT; i++) {
+    driftSprayMesh.setMatrixAt(i, _driftDummyObj.matrix);
+  }
+  driftSprayMesh.instanceMatrix.needsUpdate = true;
+  systemRoot.add(driftSprayMesh);
+  let driftEmitAccum = 0;
+  let driftCursor = 0;
+
   function hydrateAssets() {
     if (hydratePromise) return hydratePromise;
     hydratePromise = loadCachedGltf(BIKE_GLB_URL)
@@ -1188,12 +1239,56 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
           bike.pedalPivotL.rotation.x = -crankRotX - bio.solePitchL * (1 - bio.leftFootOnGround);
         }
 
-        // Spin both wheels around exact concentric hub axle pivots BEFORE world-matrix update
+        // Spin front wheel freely at ground speed; lock/drag rear wheel during active rear-brake drifts!
+        const driftMixNow = bio.driftMix || 0;
         const dWheel = (signedSpeed * dt) / WHEEL_RADIUS;
         if (bike.frontPivot) bike.frontPivot.rotation.x += dWheel;
-        if (bike.rearPivot) bike.rearPivot.rotation.x += dWheel;
+        if (bike.rearPivot) bike.rearPivot.rotation.x += dWheel * (1.0 - driftMixNow * 0.92);
 
         bike.root.updateMatrixWorld(true);
+
+        // Emit surface-matched rooster-tail spray from locked rear tire contact patch during drifts
+        if (!reduceMotion && driftMixNow > 0.14 && absSpeed > 2.2) {
+          const surfKey = bikeMotionState?.surfaceType || 'asphalt';
+          const wetSpray = (weatherState?.rainStrength ?? 0) > 0.15 || (weatherState?.wetness ?? 0) > 0.25;
+          const snowCover = (weatherState?.snowCover ?? 0) > 0.35;
+          let sprayHex = DRIFT_SURFACE_COLORS[surfKey] ?? 0xb5bcc4;
+          if (snowCover && surfKey !== 'concrete_interior') sprayHex = DRIFT_SURFACE_COLORS.snow;
+          else if (wetSpray && surfKey === 'asphalt') sprayHex = 0x9cb1c4;
+          driftSprayMat.color.setHex(sprayHex);
+
+          driftEmitAccum += dt * (22 + driftMixNow * 34);
+          _driftContactWorld.set(0, 0.05, REAR_HUB_Z).applyMatrix4(bike.tiltGroup.matrixWorld);
+          const travelH =
+            typeof bikeMotionState?.bikeTravelHeading === 'number'
+              ? bikeMotionState.bikeTravelHeading
+              : heading;
+          const driftSign = (bio.driftAngle || 0) >= 0 ? 1 : -1;
+          // Kick spray backward along travel path + outward opposite the turn apex!
+          const backX = -Math.sin(travelH);
+          const backZ = -Math.cos(travelH);
+          const outX = -Math.cos(travelH) * driftSign;
+          const outZ = Math.sin(travelH) * driftSign;
+
+          while (driftEmitAccum >= 1.0) {
+            driftEmitAccum -= 1.0;
+            const p = driftParticles[driftCursor];
+            driftCursor = (driftCursor + 1) % DRIFT_SPRAY_COUNT;
+            const jitterA = ((driftCursor * 37) % 11) / 11 - 0.5;
+            const jitterB = ((driftCursor * 53) % 13) / 13 - 0.5;
+            p.maxLife = 0.36 + Math.abs(jitterA) * 0.28;
+            p.life = p.maxLife;
+            p.x = _driftContactWorld.x + jitterA * 0.12;
+            p.y = _driftContactWorld.y + 0.03;
+            p.z = _driftContactWorld.z + jitterB * 0.12;
+            const kick = 1.6 + absSpeed * 0.22;
+            p.vx = backX * kick * 0.55 + outX * kick * (0.65 + jitterA * 0.35);
+            p.vy = 0.85 + Math.abs(jitterB) * 1.15;
+            p.vz = backZ * kick * 0.55 + outZ * kick * (0.65 + jitterB * 0.35);
+            p.baseScale = 0.52 + driftMixNow * 0.62;
+            p.rot = jitterA * Math.PI * 2;
+          }
+        }
 
         // Publish exact same-frame world matrices for millimeter-locked rider Arm & Leg IK
         activeKinematics.bio = bio;
@@ -1280,6 +1375,41 @@ export function createBicycleSystem(scene, terrainSystem, options = {}) {
           bike.pickupRing.visible = false;
         }
       }
+    }
+
+    // Step pooled rear-wheel drift dust/gravel/snow spray particles (0 GPU cost when idle)
+    let activeSpray = 0;
+    for (let i = 0; i < DRIFT_SPRAY_COUNT; i++) {
+      const p = driftParticles[i];
+      if (p.life > 0) {
+        p.life -= dt;
+        if (p.life > 0) {
+          activeSpray++;
+          const damp = Math.exp(-dt * 3.2);
+          p.vx *= damp;
+          p.vz *= damp;
+          p.vy = (p.vy - 2.4 * dt) * damp;
+          p.x += p.vx * dt;
+          p.y = Math.max(sampleGroundH(p.x, p.z) + 0.04, p.y + p.vy * dt);
+          p.z += p.vz * dt;
+          p.rot += dt * 2.8;
+          const age = 1.0 - p.life / p.maxLife;
+          const sc = p.baseScale * (0.55 + age * 1.45) * (1.0 - age * 0.82);
+          _driftDummyObj.position.set(p.x, p.y, p.z);
+          _driftDummyObj.rotation.set(p.rot * 0.6, p.rot, p.rot * 0.4);
+          _driftDummyObj.scale.set(sc, sc * 0.72, sc);
+          _driftDummyObj.updateMatrix();
+          driftSprayMesh.setMatrixAt(i, _driftDummyObj.matrix);
+        } else {
+          _driftDummyObj.scale.set(0, 0, 0);
+          _driftDummyObj.updateMatrix();
+          driftSprayMesh.setMatrixAt(i, _driftDummyObj.matrix);
+        }
+      }
+    }
+    if (activeSpray > 0 || driftSprayMesh.visible) {
+      driftSprayMesh.visible = activeSpray > 0;
+      driftSprayMesh.instanceMatrix.needsUpdate = true;
     }
 
     if (!headlampActive) {

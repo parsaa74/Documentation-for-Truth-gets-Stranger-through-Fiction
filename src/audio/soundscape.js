@@ -163,11 +163,13 @@ export function createSoundscape() {
   let projRealGain = null;
   let projRealSrc = null;
 
-  // Player bicycle hum (routed to sfxBus)
+  // Player bicycle hum & surface-adaptive rear-wheel drift skid (routed to sfxBus)
   let bikeTireGain = null;
   let bikeTireFilter = null;
   let bikeHubGain = null;
   let bikeHubOsc = null;
+  let bikeSkidFilter = null;
+  let bikeSkidGain = null;
 
   // Player footstep anti-repetition state (left/right shoe parity + non-colliding noise cursor)
   let footStepParity = 1;
@@ -752,6 +754,20 @@ export function createSoundscape() {
     bikeHubFilter.connect(bikeHubGain);
     bikeHubGain.connect(sfxBus);
     bikeHubOsc.start();
+
+    const bikeSkidSrc = ctx.createBufferSource();
+    bikeSkidSrc.buffer = noiseBuffer;
+    bikeSkidSrc.loop = true;
+    bikeSkidFilter = ctx.createBiquadFilter();
+    bikeSkidFilter.type = 'bandpass';
+    bikeSkidFilter.frequency.value = 1800;
+    bikeSkidFilter.Q.value = 2.4;
+    bikeSkidGain = ctx.createGain();
+    bikeSkidGain.gain.value = 0.0;
+    bikeSkidSrc.connect(bikeSkidFilter);
+    bikeSkidFilter.connect(bikeSkidGain);
+    bikeSkidGain.connect(sfxBus);
+    bikeSkidSrc.start(0, 1.1);
   }
 
   // --- Real field-recorded foley loader (graceful procedural fallback) ---
@@ -2101,8 +2117,9 @@ export function createSoundscape() {
       if (projRealGain) projRealGain.gain.setTargetAtTime(0.0, t, 0.2);
     }
 
-    // 11. Subtle player bicycle tire & freewheel hum
+    // 11. Subtle player bicycle tire, freewheel hum & rear-wheel drift skid
     const bikeSpeed = spatialCtx?.playerBikeSpeed ?? 0;
+    const bikeDrift = spatialCtx?.playerBikeDrift ?? 0;
     if (bikeTireGain && bikeHubGain) {
       if (bikeSpeed > 0.3) {
         const sNorm = THREE.MathUtils.clamp((bikeSpeed - 0.3) / 9.5, 0, 1.2);
@@ -2113,6 +2130,25 @@ export function createSoundscape() {
       } else {
         bikeTireGain.gain.setTargetAtTime(0.0, t, 0.14);
         bikeHubGain.gain.setTargetAtTime(0.0, t, 0.14);
+      }
+    }
+    if (bikeSkidGain && bikeSkidFilter) {
+      if (bikeDrift > 0.08 && bikeSpeed > 1.8) {
+        const sNorm = THREE.MathUtils.clamp(bikeSpeed / 9.5, 0.2, 1.15);
+        const isLoose = surfaceType === 'gravel' || surfaceType === 'sand';
+        const isSoft = surfaceType === 'turf' || surfaceType === 'wet_turf' || surfaceType === 'snow';
+        const skidFreq = isLoose
+          ? 1650 + sNorm * 950
+          : isSoft
+            ? 820 + sNorm * 580
+            : 1950 + sNorm * 850 - wetness * 420;
+        const skidQ = isLoose ? 1.15 : isSoft ? 0.85 : Math.max(1.2, 3.6 - wetness * 1.8);
+        const skidVol = (isSoft ? 0.16 : isLoose ? 0.22 : 0.18) * bikeDrift * sNorm;
+        bikeSkidFilter.frequency.setTargetAtTime(skidFreq, t, 0.06);
+        bikeSkidFilter.Q.setTargetAtTime(skidQ, t, 0.08);
+        bikeSkidGain.gain.setTargetAtTime(skidVol, t, 0.05);
+      } else {
+        bikeSkidGain.gain.setTargetAtTime(0.0, t, 0.08);
       }
     }
   }

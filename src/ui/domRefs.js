@@ -113,6 +113,7 @@ export function queryDomRefs(doc = document) {
     btnClosePlacard: $('#btnClosePlacard'),
     bikeHud: $('#bikeHud'),
     bikeSpeedVal: $('#bikeSpeedVal'),
+    bikeDriftBadge: $('#bikeDriftBadge'),
     busHud: $('#busHud'),
     busDestVal: $('#busDestVal'),
     busViaVal: $('#busViaVal'),

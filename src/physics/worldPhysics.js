@@ -51,15 +51,15 @@ const SURFACE_TRACTION = {
 };
 
 const BIKE_SURFACE_PROFILE = {
-  asphalt: { speedMul: 1.0, brakeMul: 1.0, coastMul: 1.0, leanMul: 1.0 },
-  concrete_interior: { speedMul: 0.95, brakeMul: 0.96, coastMul: 1.0, leanMul: 0.9 },
-  wood: { speedMul: 0.94, brakeMul: 0.86, coastMul: 1.08, leanMul: 0.85 },
-  metal_stair: { speedMul: 0.8, brakeMul: 0.78, coastMul: 1.15, leanMul: 0.75 },
-  turf: { speedMul: 0.88, brakeMul: 0.82, coastMul: 1.32, leanMul: 0.84 },
-  wet_turf: { speedMul: 0.81, brakeMul: 0.66, coastMul: 1.48, leanMul: 0.72 },
-  gravel: { speedMul: 0.82, brakeMul: 0.72, coastMul: 1.42, leanMul: 0.76 },
-  sand: { speedMul: 0.68, brakeMul: 0.76, coastMul: 1.85, leanMul: 0.66 },
-  snow: { speedMul: 0.65, brakeMul: 0.56, coastMul: 1.65, leanMul: 0.62 },
+  asphalt: { speedMul: 1.0, brakeMul: 1.0, coastMul: 1.0, leanMul: 1.0, driftSlip: 0.56, driftDrag: 3.7 },
+  concrete_interior: { speedMul: 0.95, brakeMul: 0.96, coastMul: 1.0, leanMul: 0.9, driftSlip: 0.50, driftDrag: 4.1 },
+  wood: { speedMul: 0.94, brakeMul: 0.86, coastMul: 1.08, leanMul: 0.85, driftSlip: 0.62, driftDrag: 3.3 },
+  metal_stair: { speedMul: 0.8, brakeMul: 0.78, coastMul: 1.15, leanMul: 0.75, driftSlip: 0.44, driftDrag: 4.4 },
+  turf: { speedMul: 0.88, brakeMul: 0.82, coastMul: 1.32, leanMul: 0.84, driftSlip: 0.68, driftDrag: 3.0 },
+  wet_turf: { speedMul: 0.81, brakeMul: 0.66, coastMul: 1.48, leanMul: 0.72, driftSlip: 0.76, driftDrag: 2.5 },
+  gravel: { speedMul: 0.82, brakeMul: 0.72, coastMul: 1.42, leanMul: 0.76, driftSlip: 0.78, driftDrag: 2.5 },
+  sand: { speedMul: 0.68, brakeMul: 0.76, coastMul: 1.85, leanMul: 0.66, driftSlip: 0.72, driftDrag: 3.4 },
+  snow: { speedMul: 0.65, brakeMul: 0.56, coastMul: 1.65, leanMul: 0.62, driftSlip: 0.80, driftDrag: 2.2 },
 };
 
 function computeEffectiveTraction(surfaceType, wetness = 0, snowCover = 0, iceStrength = 0) {
@@ -309,12 +309,19 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     isSlowWalk: false,
     locomotionMode: 'foot',
     bikeHeading: 0,
+    bikeTravelHeading: 0,
     bikeSteer: 0,
     bikeLean: 0,
     bikeSpeed: 0,
     bikeThrottle: 0,
     bikeBraking: false,
     bikeBoost: false,
+    bikeDrifting: false,
+    bikeDriftDir: 0,
+    bikeDriftAngle: 0,
+    bikeDriftMix: 0,
+    bikeDriftTime: 0,
+    bikeDriftBoostTimer: 0,
     // Athletic hand-planted fence-vault state
     vaulting: false,
     vaultProgress: 0,
@@ -611,6 +618,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     state.bikeThrottle = 0;
     state.bikeBraking = false;
     state.bikeBoost = false;
+    state.bikeDrifting = false;
+    state.bikeDriftDir = 0;
+    state.bikeDriftAngle = 0;
+    state.bikeDriftMix = 0;
+    state.bikeDriftTime = 0;
+    state.bikeDriftBoostTimer = 0;
     state.vaulting = false;
     state.vaultProgress = 0;
     state.vaultCooldown = 0;
@@ -1000,9 +1013,16 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         typeof headingYaw === 'number' && Number.isFinite(headingYaw)
           ? headingYaw
           : state.viewYaw + Math.PI;
+      state.bikeTravelHeading = state.bikeHeading;
       state.bikeSteer = 0;
       state.bikeLean = 0;
       state.bikeSpeed = 0;
+      state.bikeDrifting = false;
+      state.bikeDriftDir = 0;
+      state.bikeDriftAngle = 0;
+      state.bikeDriftMix = 0;
+      state.bikeDriftTime = 0;
+      state.bikeDriftBoostTimer = 0;
       state.velocityXZ.set(0, 0);
       state.jumpBufferTimer = 0;
       state.coyoteTimer = 0;
@@ -1021,6 +1041,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.bikeSteer = 0;
       state.bikeLean = 0;
       state.bikeSpeed = 0;
+      state.bikeDrifting = false;
+      state.bikeDriftDir = 0;
+      state.bikeDriftAngle = 0;
+      state.bikeDriftMix = 0;
+      state.bikeDriftTime = 0;
+      state.bikeDriftBoostTimer = 0;
       state.jumpBufferTimer = 0;
       state.coyoteTimer = 0;
       state.pendingJustJumped = false;
@@ -1032,6 +1058,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.bikeSteer = 0;
       state.bikeLean = 0;
       state.bikeSpeed = 0;
+      state.bikeDrifting = false;
+      state.bikeDriftDir = 0;
+      state.bikeDriftAngle = 0;
+      state.bikeDriftMix = 0;
+      state.bikeDriftTime = 0;
+      state.bikeDriftBoostTimer = 0;
     }
     return state.locomotionMode;
   }
@@ -1060,12 +1092,17 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       isSlowWalk: state.isSlowWalk,
       locomotionMode: state.locomotionMode,
       bikeHeading: state.bikeHeading,
+      bikeTravelHeading: state.bikeTravelHeading,
       bikeSteer: state.bikeSteer,
       bikeLean: state.bikeLean,
       bikeSpeed: state.bikeSpeed,
       bikeThrottle: state.bikeThrottle,
       bikeBraking: state.bikeBraking,
       bikeBoost: state.bikeBoost,
+      bikeDrifting: state.bikeDrifting,
+      bikeDriftAngle: state.bikeDriftAngle,
+      bikeDriftMix: state.bikeDriftMix,
+      bikeDriftBoost: state.bikeDriftBoostTimer > 0.02,
       vaulting: state.vaulting,
       vaultProgress: state.vaultProgress,
       vaultYaw: state.vaultYaw,
@@ -1407,26 +1444,66 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       }
       state.slopeGrade += (rawBikeSlope - state.slopeGrade) * (1 - Math.exp(-delta * 8));
 
-      // Bicycle steering, momentum, coasting, boost & braking physics
+      // Bicycle steering, momentum, coasting, boost, braking & rear-wheel powerslide drift physics
       const targetSteer = THREE.MathUtils.clamp(strafeInput, -1, 1);
       state.bikeSteer += (targetSteer - state.bikeSteer) * (1 - Math.exp(-delta * 10));
 
       const throttle = Math.max(0, forwardInput);
-      const wantsBrake = keys.has('Space') || forwardInput < -0.15 || analogBrake;
+      const wantsHandbrake = keys.has('Space');
+      const wantsReverseBrake = forwardInput < -0.15 || analogBrake;
       const wantsBoost = keys.has('ShiftLeft') || keys.has('ShiftRight') || analogSprint;
+
+      // Drift initiation & sustain: Hold Space + Steer at speed (> 2.8 m/s) to lock the rear wheel into a powerslide!
+      const wasDrifting = state.bikeDrifting;
+      const canStartDrift = state.bikeSpeed > 2.8 && Math.abs(state.bikeSteer) > 0.22;
+      const canHoldDrift =
+        state.bikeSpeed > 1.75 &&
+        (wasDrifting || Math.abs(state.bikeDriftAngle) > 0.08);
+      const isDriftingNow = wantsHandbrake && (canStartDrift || canHoldDrift);
+
+      if (isDriftingNow) {
+        if (state.bikeDriftDir === 0) {
+          // +1 = left turn (rear swings right, bikeHeading > travelHeading), -1 = right turn
+          state.bikeDriftDir = state.bikeSteer < 0 ? 1 : -1;
+        }
+        state.bikeDriftTime += delta;
+      } else {
+        if (wasDrifting && state.bikeDriftTime > 0.35 && throttle > 0.15 && state.bikeSpeed > 2.2) {
+          // Crisp drift-exit grip snap surge when releasing Space into the corner exit!
+          state.bikeDriftBoostTimer = 0.50;
+          state.bikeSpeed = Math.min(BIKE_BOOST_SPEED * 1.06, state.bikeSpeed + 1.15);
+        }
+        state.bikeDriftTime = 0;
+        if (Math.abs(state.bikeDriftAngle) < 0.035) {
+          state.bikeDriftDir = 0;
+        }
+      }
+      state.bikeDrifting = Boolean(isDriftingNow);
+      if (state.bikeDriftBoostTimer > 0) {
+        state.bikeDriftBoostTimer = Math.max(0, state.bikeDriftBoostTimer - delta);
+      }
+
+      const driftExitActive = state.bikeDriftBoostTimer > 0.02;
+      const wantsBrake = (wantsHandbrake && !isDriftingNow) || wantsReverseBrake;
       const maxForwardSpeed =
-        (wantsBoost ? BIKE_BOOST_SPEED : BIKE_CRUISE_SPEED) *
+        (wantsBoost || driftExitActive ? BIKE_BOOST_SPEED * (driftExitActive ? 1.04 : 1.0) : BIKE_CRUISE_SPEED) *
         bikeProf.speedMul *
         THREE.MathUtils.clamp(1.0 - state.slopeGrade * 0.65, 0.72, 1.12);
       const effBrakeDecel = BIKE_BRAKE_DECEL * bikeProf.brakeMul * iceSlip;
       const effCoastDecel = BIKE_COAST_DECEL * bikeProf.coastMul;
-      const effAccel = BIKE_ACCEL * Math.max(0.68, state.traction);
+      const effAccel = BIKE_ACCEL * Math.max(0.68, state.traction) * (driftExitActive ? 1.32 : 1.0);
       const slopeGravAcc = -state.slopeGrade * 3.2;
       state.bikeThrottle = throttle;
-      state.bikeBraking = Boolean(wantsBrake);
-      state.bikeBoost = Boolean(wantsBoost);
+      state.bikeBraking = Boolean(wantsBrake || isDriftingNow);
+      state.bikeBoost = Boolean(wantsBoost || driftExitActive);
 
-      if (wantsBrake && state.bikeSpeed > 0.04) {
+      if (isDriftingNow) {
+        // Controlled sideways tire scrub: holding W/Shift sustains long sweeping drifts; off-throttle skids to a stop!
+        const baseDriftDrag = (bikeProf.driftDrag ?? 3.2) * (isIndoorSurface ? 1.0 : THREE.MathUtils.clamp(1.0 - wetness * 0.16 - iceStrength * 0.24, 0.58, 1.0));
+        const powerSustain = throttle * (wantsBoost ? 0.58 : 0.42);
+        const effDriftDecel = Math.max(0.95, baseDriftDrag * (1.0 - powerSustain) - slopeGravAcc * 0.4);
+        state.bikeSpeed = Math.max(0, state.bikeSpeed - effDriftDecel * delta);
+      } else if (wantsBrake && state.bikeSpeed > 0.04) {
         state.bikeSpeed = Math.max(0, state.bikeSpeed - effBrakeDecel * delta);
       } else if (throttle > 0.02) {
         const targetBikeSpeed = maxForwardSpeed * Math.min(1, throttle);
@@ -1435,7 +1512,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         } else {
           state.bikeSpeed = Math.max(targetBikeSpeed, state.bikeSpeed - effCoastDecel * delta);
         }
-      } else if (forwardInput < -0.15 && !keys.has('Space') && !analogBrake && state.bikeSpeed <= 0.04) {
+      } else if (forwardInput < -0.15 && !wantsHandbrake && !analogBrake && state.bikeSpeed <= 0.04) {
         // Gentle reverse walk-back from standstill so rider never gets wedged against obstacles
         const targetRev = -1.55 * Math.min(1, Math.abs(forwardInput));
         state.bikeSpeed = Math.max(targetRev, state.bikeSpeed - BIKE_ACCEL * 0.55 * delta);
@@ -1449,21 +1526,54 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       const speedAuthority = THREE.MathUtils.clamp(absSpeed / 1.4, 0, 1);
       const steerAuthority = Math.max(speedAuthority, throttle > 0.1 ? 0.32 : 0);
       const turnGrip = THREE.MathUtils.lerp(0.82, 1.0, bikeProf.leanMul * iceSlip);
-      const turnRate =
+      const baseTurnRate =
         THREE.MathUtils.lerp(2.15, 1.28, THREE.MathUtils.smoothstep(absSpeed, 1.0, BIKE_BOOST_SPEED)) * turnGrip;
       const dirSign = state.bikeSpeed >= -0.04 ? 1 : -1;
-      const dHeading = -state.bikeSteer * turnRate * steerAuthority * dirSign * delta;
-      state.bikeHeading += dHeading;
-      // Gently carry camera yaw along handlebar turns while keeping full mouse free-look
-      state.yaw += dHeading;
+
+      const wetIceBonus = isIndoorSurface ? 0 : wetness * 0.12 + iceStrength * 0.16;
+      const maxSlip = Math.min(0.82, (bikeProf.driftSlip ?? 0.62) + wetIceBonus);
+      const driftSpdGate = THREE.MathUtils.smoothstep(absSpeed, 1.6, 7.6);
+
+      let targetDriftAngle = 0;
+      let dTravelHeading = -state.bikeSteer * baseTurnRate * steerAuthority * dirSign * delta;
+
+      if (isDriftingNow && state.bikeDriftDir !== 0) {
+        // Steer into drift -> kicks rear wider & carves sharper; counter-steer -> holds clean controlled drift angle!
+        const sameSideSteer = THREE.MathUtils.clamp(-state.bikeSteer * state.bikeDriftDir, -0.75, 1.0);
+        const angleFactor = THREE.MathUtils.clamp(0.56 + sameSideSteer * 0.44, 0.28, 1.0);
+        targetDriftAngle = state.bikeDriftDir * maxSlip * driftSpdGate * angleFactor;
+
+        const carveFactor = THREE.MathUtils.clamp(0.72 + sameSideSteer * 0.52, 0.25, 1.28);
+        dTravelHeading = state.bikeDriftDir * baseTurnRate * 1.32 * carveFactor * speedAuthority * delta;
+      }
+
+      const slipRate = isDriftingNow ? 6.8 : 9.8;
+      state.bikeDriftAngle += (targetDriftAngle - state.bikeDriftAngle) * (1 - Math.exp(-delta * slipRate));
+      if (!isDriftingNow && Math.abs(state.bikeDriftAngle) < 0.002) {
+        state.bikeDriftAngle = 0;
+        state.bikeDriftDir = 0;
+      }
+
+      state.bikeTravelHeading += dTravelHeading;
+      state.bikeHeading = state.bikeTravelHeading + state.bikeDriftAngle;
+      // Carry camera yaw smoothly along travel trajectory so the rear wheel visibly kicks out across frame!
+      state.yaw += dTravelHeading;
+
+      const driftMixNow = THREE.MathUtils.smoothstep(Math.abs(state.bikeDriftAngle), 0.06, 0.42) * driftSpdGate;
+      state.bikeDriftMix += (driftMixNow - state.bikeDriftMix) * (1 - Math.exp(-delta * 12));
 
       const leanSpeedMix = THREE.MathUtils.smoothstep(absSpeed, 0.5, BIKE_BOOST_SPEED);
-      const targetLean = state.bikeSteer * (0.07 + 0.31 * leanSpeedMix) * bikeProf.leanMul * iceSlip * dirSign;
-      state.bikeLean += (targetLean - state.bikeLean) * (1 - Math.exp(-delta * 8.5));
+      const normalLean = state.bikeSteer * (0.07 + 0.31 * leanSpeedMix) * bikeProf.leanMul * iceSlip * dirSign;
+      const driftLean =
+        state.bikeDriftDir !== 0
+          ? -state.bikeDriftDir * (0.28 + 0.16 * driftSpdGate) * THREE.MathUtils.clamp(bikeProf.leanMul + 0.12, 0.72, 1.05)
+          : normalLean;
+      const targetLean = THREE.MathUtils.lerp(normalLean, driftLean, state.bikeDriftMix);
+      state.bikeLean += (targetLean - state.bikeLean) * (1 - Math.exp(-delta * 9.5));
 
       state.velocityXZ.set(
-        Math.sin(state.bikeHeading) * state.bikeSpeed,
-        Math.cos(state.bikeHeading) * state.bikeSpeed
+        Math.sin(state.bikeTravelHeading) * state.bikeSpeed,
+        Math.cos(state.bikeTravelHeading) * state.bikeSpeed
       );
     }
 
@@ -1618,6 +1728,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.bikeSteer *= Math.exp(-delta * 10);
       state.bikeLean *= Math.exp(-delta * 10);
       state.bikeSpeed = 0;
+      state.bikeDrifting = false;
+      state.bikeDriftAngle *= Math.exp(-delta * 10);
+      state.bikeDriftMix *= Math.exp(-delta * 10);
     }
 
     state.verticalVelocity += GRAVITY * delta;
@@ -1804,9 +1917,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         const wantedXZ = Math.hypot(desiredMove.x, desiredMove.z);
         if (wantedXZ > 0.02 && movedXZ < wantedXZ * 0.4) {
           state.bikeSpeed *= 0.45;
+          state.bikeDriftAngle *= 0.35;
+          state.bikeDrifting = false;
+          state.bikeHeading = state.bikeTravelHeading + state.bikeDriftAngle;
           state.velocityXZ.set(
-            Math.sin(state.bikeHeading) * state.bikeSpeed,
-            Math.cos(state.bikeHeading) * state.bikeSpeed
+            Math.sin(state.bikeTravelHeading) * state.bikeSpeed,
+            Math.cos(state.bikeTravelHeading) * state.bikeSpeed
           );
         }
       }
@@ -1960,12 +2076,17 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       reduceMotion: Boolean(reduceMotion),
       locomotionMode: state.locomotionMode,
       bikeHeading: state.bikeHeading,
+      bikeTravelHeading: state.bikeTravelHeading,
       bikeSteer: state.bikeSteer,
       bikeLean: state.bikeLean,
       bikeSpeed: state.bikeSpeed,
       bikeThrottle: state.bikeThrottle,
       bikeBraking: state.bikeBraking,
       bikeBoost: state.bikeBoost,
+      bikeDrifting: state.bikeDrifting,
+      bikeDriftAngle: state.bikeDriftAngle,
+      bikeDriftMix: state.bikeDriftMix,
+      bikeDriftBoost: state.bikeDriftBoostTimer > 0.02,
       worldPos: state.worldPos,
       eyePos: state.eyePos,
       vaulting: false,
@@ -1978,9 +2099,11 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       movementState: isBike
         ? actualSpeed < 0.12
           ? 'Cycling (Stopped)'
-          : actualSpeed > 8.2
-            ? 'Cycling (Boost)'
-            : 'Cycling'
+          : state.bikeDriftMix > 0.18
+            ? 'Cycling (Drifting)'
+            : actualSpeed > 8.2
+              ? 'Cycling (Boost)'
+              : 'Cycling'
         : !state.grounded
           ? 'Airborne'
           : actualSpeed < 0.06

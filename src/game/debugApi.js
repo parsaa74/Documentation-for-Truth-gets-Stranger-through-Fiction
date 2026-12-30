@@ -43,6 +43,8 @@ export function createDebugApi(ctx) {
       character.setCameraMode(m);
       if (dom.optCameraMode) dom.optCameraMode.value = m;
     },
+    setCameraBlocking: (mode) => cameraRig?.setBlockingMode?.(mode) ?? null,
+    cycleCameraBlocking: (dir = 1) => cameraRig?.cycleBlockingMode?.(dir) ?? null,
     setFlashlight: (on) => actions.toggleFlashlightAction(Boolean(on)),
     toggleFlashlight: () => actions.toggleFlashlightAction(),
     triggerGesture: (name) => character.triggerGesture(name),
@@ -189,6 +191,9 @@ export function createDebugApi(ctx) {
               cornerMix: Math.round(b.cornerMix * 100) / 100,
               stopMix: Math.round(b.stopMix * 100) / 100,
               brakeMix: Math.round(b.brakeMix * 100) / 100,
+              driftMix: Math.round((b.driftMix ?? 0) * 100) / 100,
+              driftAngleDeg: Math.round(THREE.MathUtils.radToDeg(b.driftAngle ?? 0) * 10) / 10,
+              drifting: Boolean(physics.state.bikeDrifting),
               sprintSwayDeg: Math.round(THREE.MathUtils.radToDeg(b.sprintSway) * 10) / 10,
               cornerLeanDeg: Math.round(THREE.MathUtils.radToDeg(b.cornerLean) * 10) / 10,
             };

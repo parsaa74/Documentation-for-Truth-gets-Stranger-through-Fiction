@@ -237,7 +237,7 @@ export const UI_STRINGS = {
     'dialogue.continue': 'Continue',
 
     // Bike & Bus & Night & Minimap HUD
-    'bike.hudHint': 'Shift boost · K bell · B dismount',
+    'bike.hudHint': 'Shift boost · Space drift · K bell · B dismount',
     'bike.defaultName': 'Bremen bicycle',
     'bike.label.grandstand': 'Grandstand Promenade',
     'bike.label.hotel': 'ATLANTIC Hotel Forecourt',
@@ -357,6 +357,12 @@ export const UI_STRINGS = {
     'toast.weatherChanged': 'Weather: {weather} · {temp}°C',
     'toast.dynamicWeatherOn': 'Dynamic seasonal weather enabled',
     'toast.dynamicWeatherOff': 'Dynamic seasonal weather paused',
+    'toast.cameraBlocking': 'Camera Blocking (Z): {mode}',
+    'camera.blocking.director': 'Director Auto · Spatial Blocking',
+    'camera.blocking.profile': 'Side Tracking Shot · ±64°',
+    'camera.blocking.lead': 'Front Lead Dolly · Reverse 3/4',
+    'camera.blocking.master': 'Wide Architectural Master · 50mm',
+    'camera.blocking.dolly': 'Classic 35mm Rear Dolly',
   },
 
   de: {
@@ -526,7 +532,7 @@ export const UI_STRINGS = {
     'dialogue.continue': 'Weiter',
 
     // Bike & Bus & Night & Minimap HUD
-    'bike.hudHint': 'Shift Turbo · K Klingel · B Absteigen',
+    'bike.hudHint': 'Shift Turbo · Leertaste Drift · K Klingel · B Absteigen',
     'bike.defaultName': 'Bremer Fahrrad',
     'bike.label.grandstand': 'Tribünenpromenade',
     'bike.label.hotel': 'ATLANTIC-Hotelvorplatz',
@@ -646,6 +652,12 @@ export const UI_STRINGS = {
     'toast.weatherChanged': 'Wetter: {weather} · {temp}°C',
     'toast.dynamicWeatherOn': 'Dynamisches Saisonwetter aktiviert',
     'toast.dynamicWeatherOff': 'Dynamisches Saisonwetter pausiert',
+    'toast.cameraBlocking': 'Kamera-Blocking (Z): {mode}',
+    'camera.blocking.director': 'Regie-Automatik · Szenen-Blocking',
+    'camera.blocking.profile': 'Seitliche Kamerafahrt · ±64°',
+    'camera.blocking.lead': 'Front-Fahrt · Rückwärts-Dolly',
+    'camera.blocking.master': 'Architektur-Totale · 50mm',
+    'camera.blocking.dolly': 'Klassischer 35mm-Folge-Dolly',
   },
 };
 

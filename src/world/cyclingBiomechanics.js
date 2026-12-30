@@ -142,6 +142,7 @@ export function sampleCrankAnkleLocal(theta, isLeft, out, solePitch = 0, geom = 
 }
 
 const _tmpGroundAnkleL = new THREE.Vector3();
+const _tmpDriftFootAnkle = new THREE.Vector3();
 
 export function createCyclingController() {
   // Right crank angle `crankPhase`: 0 = right foot at TDC (12 o'clock), PI = right foot at BDC (6 o'clock)
@@ -153,6 +154,8 @@ export function createCyclingController() {
   let cornerMix = 0;
   let stopMix = 1;
   let brakeMix = 0;
+  let driftMix = 0;
+  let smoothDriftAngle = 0;
   let sprintTimer = 0;
   let sprintSway = 0;
   let smoothSteer = 0;
@@ -172,6 +175,11 @@ export function createCyclingController() {
     cornerMix: 0,
     stopMix: 1,
     brakeMix: 0,
+    driftMix: 0,
+    driftAngle: 0,
+    driftSide: 0, // +1 = left drift (left foot inside), -1 = right drift (right foot inside)
+    driftFootOutL: 0,
+    driftFootOutR: 0,
     sprintSway: 0,
     totalBikeBank: 0,
     cornerLean: 0,
@@ -206,6 +214,8 @@ export function createCyclingController() {
     cornerMix = 0;
     stopMix = 1;
     brakeMix = 0;
+    driftMix = 0;
+    smoothDriftAngle = 0;
     sprintTimer = 0;
     sprintSway = 0;
     smoothSteer = 0;
@@ -225,6 +235,8 @@ export function createCyclingController() {
     const throttle = typeof motion?.bikeThrottle === 'number' ? motion.bikeThrottle : (speed > 0.5 ? 0.6 : 0);
     const braking = Boolean(motion?.bikeBraking);
     const boosting = Boolean(motion?.bikeBoost);
+    const rawDriftAngle = typeof motion?.bikeDriftAngle === 'number' ? motion.bikeDriftAngle : 0;
+    const rawDriftMix = typeof motion?.bikeDriftMix === 'number' ? motion.bikeDriftMix : 0;
 
     const instAccel = THREE.MathUtils.clamp((signedSpeed - prevSpeed) / dt, -14, 10);
     prevSpeed = signedSpeed;
@@ -244,10 +256,14 @@ export function createCyclingController() {
 
     smoothSteer += (rawSteer - smoothSteer) * (1 - Math.exp(-dt * 11));
     smoothLean += (rawLean - smoothLean) * (1 - Math.exp(-dt * 9.5));
+    smoothDriftAngle += (rawDriftAngle - smoothDriftAngle) * (1 - Math.exp(-dt * 12));
 
     // 1. Resolve competitive riding state mixes
     const targetStop = 1.0 - THREE.MathUtils.smoothstep(speed, 0.22, 1.35);
     stopMix += (targetStop - stopMix) * (1 - Math.exp(-dt * 8.5));
+
+    const targetDrift = THREE.MathUtils.clamp(rawDriftMix, 0, 1) * (1.0 - stopMix);
+    driftMix += (targetDrift - driftMix) * (1 - Math.exp(-dt * 11));
 
     const targetBrake = braking && speed > 0.6 ? 1.0 : 0.0;
     brakeMix += (targetBrake - brakeMix) * (1 - Math.exp(-dt * 11));
@@ -260,13 +276,13 @@ export function createCyclingController() {
       (1.0 - stopMix);
     cornerMix += (targetCorner - cornerMix) * (1 - Math.exp(-dt * 7.5));
 
-    // Out-of-saddle sprinting ("Wiegetritt"): triggered by Shift boost launch, steep climbs, or hard acceleration
+    // Out-of-saddle sprinting ("Wiegetritt"): suppressed during rear-wheel drifts
     const uphillGrade = Math.max(0, -slopePitch); // negative tiltGroup.rotation.x = uphill nose-up
     const hardAccel = smoothAccel > 1.8 && throttle > 0.25 && speed > 0.8 && speed < 8.4;
     const boostSprint = boosting && throttle > 0.25 && speed > 1.1;
     const climbingEffort = uphillGrade > 0.055 && throttle > 0.4 && speed > 1.5;
 
-    if (boostSprint || hardAccel || climbingEffort) {
+    if ((boostSprint || hardAccel || climbingEffort) && driftMix < 0.2) {
       sprintTimer = Math.min(4.2, sprintTimer + dt);
     } else {
       sprintTimer = Math.max(0, sprintTimer - dt * 2.2);
@@ -275,6 +291,7 @@ export function createCyclingController() {
     // Pro rhythm: rise out of the saddle for initial 2.4 s surge (or on climbs), then settle into low aero tuck at top speed!
     const wantsStand =
       !braking &&
+      driftMix < 0.15 &&
       cornerMix < 0.45 &&
       stopMix < 0.25 &&
       ((boostSprint && (sprintTimer < 2.5 || speed < 8.8)) || hardAccel || climbingEffort);
@@ -284,19 +301,23 @@ export function createCyclingController() {
     // Low aero breakaway tuck at sustained high speed when seated
     const targetAero =
       !braking &&
+      driftMix < 0.15 &&
       stopMix < 0.1 &&
       speed > 5.8
         ? THREE.MathUtils.smoothstep(speed, 5.8, 10.2) * (1.0 - standMix * 0.85) * (0.65 + (boosting ? 0.35 : 0))
         : 0;
     aeroMix += (targetAero - aeroMix) * (1 - Math.exp(-dt * 5.2));
 
-    // 2. Competitive Pedaling Cadence & Pro Cornering Pedal Indexing
+    // 2. Competitive Pedaling Cadence & Pro Cornering / Drift Pedal Indexing
     const isPedaling =
       !braking &&
+      driftMix < 0.20 &&
       throttle > 0.05 &&
       signedSpeed >= -0.05 &&
       (speed > 0.35 || throttle > 0.15) &&
       !(cornerMix > 0.65 && throttle < 0.4);
+
+    const driftSide = Math.abs(smoothDriftAngle) > 0.04 ? (smoothDriftAngle > 0 ? 1 : -1) : 0;
 
     if (isPedaling) {
       // Realistic road cadence: 58 RPM launch -> 92 RPM cruise -> 108 RPM sprint!
@@ -312,7 +333,7 @@ export function createCyclingController() {
       cadenceRadSec *= Math.exp(-dt * 8);
       crankPhase = (crankPhase + signedSpeed * 1.4 * dt + Math.PI * 2) % (Math.PI * 2);
     } else {
-      // Coasting / cornering / standstill -> freewheel decays smoothly & indexes pedals!
+      // Coasting / cornering / drifting / standstill -> freewheel decays smoothly & indexes pedals!
       cadenceRadSec *= Math.exp(-dt * 7.0);
       crankPhase = (crankPhase + cadenceRadSec * dt) % (Math.PI * 2);
 
@@ -320,6 +341,13 @@ export function createCyclingController() {
         // At standstill: right foot poised at ~2 o'clock (0.38*PI) ready to launch, left foot off pedal on tarmac
         const diff = shortestAngleDiff(crankPhase, Math.PI * 0.38);
         crankPhase = (crankPhase + diff * (1 - Math.exp(-dt * 4.5)) + Math.PI * 2) % (Math.PI * 2);
+      } else if (driftMix > 0.15 && driftSide !== 0) {
+        // DRIFT STANCE: Lock OUTSIDE foot hard down at 6 o'clock while inside foot dabs out to stabilize the slide!
+        // driftSide > 0 (left drift) -> outside foot is RIGHT (crankPhase = PI)
+        // driftSide < 0 (right drift) -> outside foot is LEFT (crankPhase = 0 -> left = PI)
+        const targetCrank = driftSide > 0 ? Math.PI : 0.0;
+        const diff = shortestAngleDiff(crankPhase, targetCrank);
+        crankPhase = (crankPhase + diff * (1 - Math.exp(-dt * 9.0)) + Math.PI * 2) % (Math.PI * 2);
       } else if (cornerMix > 0.18) {
         // PRO CORNERING: Outside foot locked down at 6 o'clock (PI), inside foot raised to 12 o'clock (0)!
         // Note: bikeSteer < 0 = turning LEFT (bike leans LEFT, lean < 0) -> OUTSIDE foot is RIGHT (crankPhase = PI)
@@ -339,103 +367,119 @@ export function createCyclingController() {
     const leftCrankPhase = (crankPhase + Math.PI) % (Math.PI * 2);
 
     // 3. Rhythmic Counter-Phase Lateral Bike Sway ("Dancing on the Pedals" / Wiegetritt)
-    // Right power stroke is crankPhase ∈ (0, PI) -> sin(crankPhase) > 0 -> rock bike LEFT (-Z roll = negative or positive?)
-    // Remember in Three.js (+Z forward, +Y up, +X left):
-    //   rotation.z > 0 tilts top (+Y) toward -X (RIGHT)!
-    //   rotation.z < 0 tilts top (+Y) toward +X (LEFT)!
-    // So when RIGHT leg drives down (sin(crankPhase) > 0), bike tilts LEFT (negative rotation.z)!
-    // When LEFT leg drives down (sin(crankPhase) < 0), bike tilts RIGHT (positive rotation.z)!
     const powerPhaseSin = Math.sin(crankPhase);
     const pedalingGate = isPedaling ? 1.0 : THREE.MathUtils.clamp(cadenceRadSec / 3.0, 0, 1);
     const targetSway =
       -powerPhaseSin *
       pedalingGate *
+      (1.0 - driftMix * 0.85) *
       (standMix * 0.168 + (1.0 - standMix) * 0.022 * THREE.MathUtils.smoothstep(speed, 2.0, 9.0));
     sprintSway += (targetSway - sprintSway) * (1 - Math.exp(-dt * 14));
 
     const totalBikeBank = smoothLean + sprintSway;
 
     // 4. Pelvis & Torso Kinematics (relative to bike frame!)
-    // - Seated cruise: sit-bones squarely on saddle leather
-    // - Standstill: drops slightly forward off saddle nose toward ground-planted left foot
-    // - Out-of-saddle sprint (Wiegetritt): shifts +0.165m forward off saddle nose & lifts +0.046m
-    //   (dipping at 6/12 o'clock BDC so downstroke leg keeps ~20° knee bend and stays glued to pedal!)
-    // - Braking: shifts -0.055m rearward over rear wheel for stability
     const cadenceBobY =
       (0.5 - Math.abs(Math.cos(crankPhase))) * 0.022 * standMix * pedalingGate +
       Math.cos(crankPhase * 2) * 0.006 * (1 - standMix) * pedalingGate;
-    const pelvisLiftY = standMix * 0.046 - stopMix * 0.065 + cadenceBobY;
-    const pelvisShiftZ = standMix * 0.165 + aeroMix * 0.036 - brakeMix * 0.055 + stopMix * 0.12;
-    const pelvisShiftX = stopMix * 0.075 + powerPhaseSin * 0.016 * standMix;
+    const pelvisLiftY = standMix * 0.046 - stopMix * 0.065 - driftMix * 0.024 + cadenceBobY;
+    const pelvisShiftZ =
+      standMix * 0.165 +
+      aeroMix * 0.036 -
+      brakeMix * 0.055 -
+      driftMix * 0.065 +
+      stopMix * 0.12;
+    const pelvisShiftX = stopMix * 0.075 - driftSide * 0.035 * driftMix + powerPhaseSin * 0.016 * standMix;
 
-    // Competitive road torso pitch (radians):
-    //   Standstill: relaxed upright (~0.24 rad)
-    //   Cruise: athletic flat-back road posture (~0.52 rad)
-    //   Out-of-saddle sprint: aggressive low chest over bars (~0.68 rad)
-    //   Low aero breakaway tuck: deep time-trial tuck (~0.76 rad)
-    //   Braking: rises slightly (~0.36 rad)
     const basePitch = THREE.MathUtils.lerp(0.52, 0.76, aeroMix);
     const torsoForwardPitch =
       basePitch * (1 - stopMix) +
       0.24 * stopMix +
       standMix * 0.16 -
-      brakeMix * 0.16;
+      brakeMix * 0.12 * (1 - driftMix * 0.65) -
+      driftMix * 0.04;
 
-    // Pro cornering & Wiegetritt counter-stabilization:
-    //   In corners, pros lean the BIKE more than their upper body (keeps tire contact patch loaded & eyes level)
-    //   In Wiegetritt, the bike rocks +/-8.3° underneath a quiet vertical torso & head!
-    const torsoRollCounter = -(smoothLean * 0.28 + sprintSway * 0.84);
+    // Pro cornering, Wiegetritt & flat-track drift counter-stabilization (keep upper body upright over sliding rear!)
+    const torsoRollCounter = -(smoothLean * (0.28 + 0.24 * driftMix) + sprintSway * 0.84);
 
-    // Subtle anatomical hip drop & counter-shoulder drive at cadence
+    // Subtle anatomical hip drop & counter-shoulder drive at cadence + drift shoulder counter-twist
     const hipPowerDrop = powerPhaseSin * pedalingGate * (0.042 * (1 - standMix) + 0.065 * standMix);
-    const shoulderTwistYaw = -powerPhaseSin * pedalingGate * (0.045 * (1 - standMix) + 0.115 * standMix);
+    const shoulderTwistYaw =
+      -powerPhaseSin * pedalingGate * (0.045 * (1 - standMix) + 0.115 * standMix) -
+      smoothDriftAngle * 0.22 * driftMix;
 
-    // Pro eyes locked early into the corner exit!
-    const lookIntoTurnYaw = -smoothSteer * (0.20 + 0.22 * cornerMix);
+    // Eyes locked early into the corner exit (strong head lead into drift exit!)
+    const lookIntoTurnYaw = THREE.MathUtils.clamp(
+      -smoothSteer * (0.20 + 0.22 * cornerMix) + smoothDriftAngle * 0.42 * driftMix,
+      -0.68,
+      0.68
+    );
 
-    // 5. Handlebar Grip Local Targets (rotated subtly around stem pivot by steering + counter-steer twitch)
+    // 5. Handlebar Grip Local Targets: authentic counter-steering into rear-wheel drifts!
     const steerScale = THREE.MathUtils.lerp(0.28, 0.08, THREE.MathUtils.smoothstep(speed, 0.5, 9.5));
-    const handlebarYaw = -smoothSteer * steerScale + counterSteerTwitch;
+    const normalBarYaw = -smoothSteer * steerScale + counterSteerTwitch;
+    // Left drift (+smoothDriftAngle) -> front wheel counter-steers RIGHT (-handlebarYaw) pointing down travel vector!
+    const driftBarYaw = THREE.MathUtils.clamp(-smoothDriftAngle * 0.64, -0.46, 0.46);
+    const handlebarYaw = THREE.MathUtils.lerp(normalBarYaw, driftBarYaw, driftMix);
     const cosH = Math.cos(handlebarYaw);
     const sinH = Math.sin(handlebarYaw);
     const pivZ = BIKE_GEOMETRY.stemPivot.z;
     const rotGrip = (g, target) => {
       const dx = g.x;
       const dz = g.z - pivZ;
-      // Rotate around +Y: x' = x*cos + z*sin, z' = -x*sin + z*cos
       target.set(dx * cosH + dz * sinH, g.y, pivZ - dx * sinH + dz * cosH);
     };
     rotGrip(BIKE_GEOMETRY.gripL, out.gripLocalL);
     rotGrip(BIKE_GEOMETRY.gripR, out.gripLocalR);
 
-    // 6. Pedal / Boot Ankle Local Targets & Realistic Pro Ankling
+    // 6. Pedal / Boot Ankle Local Targets, Pro Ankling & Flat-Track Inside-Foot Drift Dab
     const effortMix = THREE.MathUtils.clamp(standMix * 0.8 + aeroMix * 0.5 + (boosting ? 0.4 : 0), 0, 1);
     let solePitchL = computeProAnklingPitch(leftCrankPhase, effortMix);
     let solePitchR = computeProAnklingPitch(crankPhase, effortMix);
 
     // Hard braking on level pedals (3 & 9 o'clock): drop both heels (+0.08 rad) to brace against deceleration
-    if (brakeMix > 0.05 && !isPedaling) {
+    if (brakeMix > 0.05 && !isPedaling && driftMix < 0.2) {
       const braceW = brakeMix * (1.0 - cornerMix);
       solePitchL = THREE.MathUtils.lerp(solePitchL, 0.08, braceW);
       solePitchR = THREE.MathUtils.lerp(solePitchR, 0.08, braceW);
     }
 
-    // During pro cornering: loaded outside foot drops heel slightly (+0.09 rad) to press weight into tire!
-    if (cornerMix > 0.02 && !isPedaling) {
-      if (smoothLean < 0) {
-        // Left turn -> right foot is outside & down at 6 o'clock
-        solePitchR = THREE.MathUtils.lerp(solePitchR, 0.09, cornerMix);
-        solePitchL = THREE.MathUtils.lerp(solePitchL, -0.06, cornerMix);
+    // During pro cornering / drift: loaded outside foot drops heel (+0.10 rad) to drive weight into tire!
+    const effectiveCorner = Math.max(cornerMix, driftMix);
+    if (effectiveCorner > 0.02 && !isPedaling) {
+      const leftTurn = driftMix > 0.15 ? driftSide > 0 : smoothLean < 0;
+      if (leftTurn) {
+        solePitchR = THREE.MathUtils.lerp(solePitchR, 0.10, effectiveCorner);
+        solePitchL = THREE.MathUtils.lerp(solePitchL, -0.06, effectiveCorner);
       } else {
-        // Right turn -> left foot is outside & down at 6 o'clock
-        solePitchL = THREE.MathUtils.lerp(solePitchL, 0.09, cornerMix);
-        solePitchR = THREE.MathUtils.lerp(solePitchR, -0.06, cornerMix);
+        solePitchL = THREE.MathUtils.lerp(solePitchL, 0.10, effectiveCorner);
+        solePitchR = THREE.MathUtils.lerp(solePitchR, -0.06, effectiveCorner);
       }
     }
 
     // Compute exact ankle IK targets pivoting the boot's ball cleanly on top of the moving pedals
     sampleCrankAnkleLocal(leftCrankPhase, true, out.ankleLocalL, solePitchL);
     sampleCrankAnkleLocal(crankPhase, false, out.ankleLocalR, solePitchR);
+
+    // Flat-track / MTB inside-foot dab during deep rear-wheel drifts!
+    const driftDabW = THREE.MathUtils.smoothstep(driftMix, 0.20, 0.72) * (1.0 - stopMix);
+    let driftFootOutL = 0;
+    let driftFootOutR = 0;
+    if (driftDabW > 0.01 && driftSide !== 0) {
+      if (driftSide > 0) {
+        // Left drift -> LEFT foot extends low & forward-outward (+X) to catch the slide!
+        driftFootOutL = driftDabW;
+        _tmpDriftFootAnkle.set(0.40, 0.22, 0.08);
+        out.ankleLocalL.lerp(_tmpDriftFootAnkle, driftFootOutL);
+        solePitchL = THREE.MathUtils.lerp(solePitchL, 0.12, driftFootOutL);
+      } else {
+        // Right drift -> RIGHT foot extends low & forward-outward (-X) to catch the slide!
+        driftFootOutR = driftDabW;
+        _tmpDriftFootAnkle.set(-0.40, 0.22, 0.08);
+        out.ankleLocalR.lerp(_tmpDriftFootAnkle, driftFootOutR);
+        solePitchR = THREE.MathUtils.lerp(solePitchR, 0.12, driftFootOutR);
+      }
+    }
 
     // At standstill: blend left foot smoothly off pedal onto tarmac beside the bike!
     if (stopMix > 0.02) {
@@ -444,9 +488,14 @@ export function createCyclingController() {
       solePitchL = THREE.MathUtils.lerp(solePitchL, 0.0, stopMix);
     }
 
-    // Inside knee flare toward apex during cornering (left turn -> left knee flares +X; right turn -> right knee flares -X)
-    const insideKneeSide = Math.abs(smoothLean) > 0.05 ? (smoothLean < 0 ? 1 : -1) : 0;
-    const insideKneeFlare = cornerMix * 0.28;
+    // Inside knee flare toward apex during cornering & drifting
+    const insideKneeSide =
+      driftMix > 0.15 && driftSide !== 0
+        ? driftSide
+        : Math.abs(smoothLean) > 0.05
+          ? (smoothLean < 0 ? 1 : -1)
+          : 0;
+    const insideKneeFlare = Math.max(cornerMix * 0.28, driftMix * 0.44);
 
     out.crankPhase = crankPhase;
     out.leftCrankPhase = leftCrankPhase;
@@ -457,6 +506,11 @@ export function createCyclingController() {
     out.cornerMix = cornerMix;
     out.stopMix = stopMix;
     out.brakeMix = brakeMix;
+    out.driftMix = driftMix;
+    out.driftAngle = smoothDriftAngle;
+    out.driftSide = driftSide;
+    out.driftFootOutL = driftFootOutL;
+    out.driftFootOutR = driftFootOutR;
     out.sprintSway = sprintSway;
     out.totalBikeBank = totalBikeBank;
     out.cornerLean = smoothLean;

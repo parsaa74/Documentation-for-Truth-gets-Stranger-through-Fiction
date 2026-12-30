@@ -807,7 +807,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
 
   function setCameraMode(mode) {
     cameraMode = mode === 'first' ? 'first' : 'third';
-    cameraRig?.reset(cameraMode === 'third' ? 47.0 : 60.0);
+    cameraRig?.reset(cameraMode === 'third' ? 38.5 : 60.0);
   }
 
   function setVisible(v) {
@@ -1644,8 +1644,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           pedalPhase += (bikeSpeed * delta) / 0.28;
         }
 
-        // Drive Werder Bremen scarf fluttering & banking at road cycling speed!
-        const targetScarfSwing = THREE.MathUtils.clamp(-cornerLean * 2.2 - sprintSway * 1.4, -1.4, 1.4);
+        // Drive Werder Bremen scarf fluttering & whipping dramatically through corners and rear-wheel drifts!
+        const driftAngleBio = bio ? bio.driftAngle : 0;
+        const targetScarfSwing = THREE.MathUtils.clamp(-cornerLean * 2.2 - sprintSway * 1.4 - driftAngleBio * 1.9, -1.75, 1.75);
         smoothScarfSwing += (targetScarfSwing - smoothScarfSwing) * (1 - Math.exp(-delta * 9));
         uScarfSpeed.value = Math.abs(bikeSpeed);
         uScarfStride.value = pedalPhase;
@@ -1757,8 +1758,17 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
             const groundLeftY = sampleGroundH(tmpTargetAnkleL.x, tmpTargetAnkleL.z) + restAnkleHeight;
             tmpTargetAnkleL.y = THREE.MathUtils.lerp(tmpTargetAnkleL.y, groundLeftY, bio.leftFootOnGround);
           }
+          // During flat-track drift inside-foot dab, keep dabbed boot skimming cleanly above actual terrain!
+          if (bio.driftFootOutL > 0.05) {
+            const minGroundL = sampleGroundH(tmpTargetAnkleL.x, tmpTargetAnkleL.z) + restAnkleHeight + 0.03;
+            if (tmpTargetAnkleL.y < minGroundL) tmpTargetAnkleL.y = minGroundL;
+          }
+          if (bio.driftFootOutR > 0.05) {
+            const minGroundR = sampleGroundH(tmpTargetAnkleR.x, tmpTargetAnkleR.z) + restAnkleHeight + 0.03;
+            if (tmpTargetAnkleR.y < minGroundR) tmpTargetAnkleR.y = minGroundR;
+          }
 
-          // Pro vertical sagittal knee tracking + inside-knee apex flare during fast cornering!
+          // Pro vertical sagittal knee tracking + inside-knee apex flare during fast cornering & drifting!
           let kneeOutL = -0.35;
           let kneeOutR = 0.35;
           if (bio.insideKneeFlare > 0.02) {
@@ -1771,17 +1781,19 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           if (bio.leftFootOnGround > 0.1) {
             kneeOutL -= bio.leftFootOnGround * 1.4;
           }
+          if (bio.driftFootOutL > 0.05) kneeOutL -= bio.driftFootOutL * 2.2;
+          if (bio.driftFootOutR > 0.05) kneeOutR += bio.driftFootOutR * 2.2;
 
           // Realistic competitive ankling sole orientation (+solePitch = heel dropped, -solePitch = toe dipped)
           const pL = bio.solePitchL;
           const pR = bio.solePitchR;
           tmpSoleUpL
-            .copy(bio.leftFootOnGround > 0.5 ? tmpWorldUp : tmpBikeUp)
+            .copy(bio.leftFootOnGround > 0.5 || bio.driftFootOutL > 0.45 ? tmpWorldUp : tmpBikeUp)
             .multiplyScalar(Math.cos(pL))
             .addScaledVector(tmpBikeFwd, -Math.sin(pL))
             .normalize();
           tmpSoleUpR
-            .copy(tmpBikeUp)
+            .copy(bio.driftFootOutR > 0.45 ? tmpWorldUp : tmpBikeUp)
             .multiplyScalar(Math.cos(pR))
             .addScaledVector(tmpBikeFwd, -Math.sin(pR))
             .normalize();
@@ -2712,6 +2724,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
             speed: smoothSpeed,
             accel: smoothAccel,
             turnVel: smoothTurnVel,
+            velX: physicsState.velocityXZ?.x ?? 0,
+            velZ: physicsState.velocityXZ?.y ?? 0,
+            isSlowWalk: Boolean(physicsStep.isSlowWalk),
             slopeGrade: physicsStep.slopeGrade ?? Math.tan(smoothSlopePitch),
             grounded: physicsStep.grounded,
             stridePhase,
@@ -2725,6 +2740,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
             bikeSteer,
             bikeBio: ridingBikeKinematics?.bio || null,
             dialogueTargetPos: cameraContext?.dialogueTargetPos || null,
+            blockingContext: cameraContext?.blockingContext || null,
             reduceMotion,
           });
         } else {

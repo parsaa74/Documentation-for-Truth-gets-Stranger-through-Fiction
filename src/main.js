@@ -723,6 +723,9 @@ async function bootstrap() {
     physics.teleportEye(eye, new THREE.Vector3(lookX, gy + 1.62, lookZ));
     character.setPoseAt(stepOff.x, stepOff.z, heading, gy);
     syncBikeHudVisibility(false);
+    movementKeys.delete('Space');
+    if (dom.bikeHud) dom.bikeHud.classList.remove('drifting');
+    if (dom.bikeDriftBadge) dom.bikeDriftBadge.hidden = true;
     if (!silent) {
       showToast(t('toast.bikeParked'), 'bike');
     }
@@ -986,6 +989,9 @@ async function bootstrap() {
       document.body.classList.remove('has-door-prompt');
       dom.doorPrompt?.classList.remove('active');
       syncBikeHudVisibility(false);
+    movementKeys.delete('Space');
+    if (dom.bikeHud) dom.bikeHud.classList.remove('drifting');
+    if (dom.bikeDriftBadge) dom.bikeDriftBadge.hidden = true;
       syncBusHudVisibility(false);
       if (document.pointerLockElement === dom.canvas) {
         document.exitPointerLock?.();
@@ -1058,6 +1064,9 @@ async function bootstrap() {
       dom.doorPrompt?.classList.remove('active');
       document.body.classList.remove('has-door-prompt');
       syncBikeHudVisibility(false);
+    movementKeys.delete('Space');
+    if (dom.bikeHud) dom.bikeHud.classList.remove('drifting');
+    if (dom.bikeDriftBadge) dom.bikeDriftBadge.hidden = true;
     }
 
     if (isGolf) {
@@ -1457,6 +1466,7 @@ async function bootstrap() {
       if (appState !== 'playing' || currentView !== 'pov') return;
       physics.state.yaw -= dx * 0.0046;
       physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0038, -0.68, 0.56);
+      if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) lastLookInputMs = performance.now();
     },
     onGolfAimDelta: (dx) => {
       if (appState !== 'playing' || currentView !== 'golf' || !golf) return;
@@ -1576,6 +1586,20 @@ async function bootstrap() {
   });
   document.addEventListener('pointerlockchange', resetHoverLook);
 
+  let lastLookInputMs = -1e6;
+  const tmpBlockingBusPos = new THREE.Vector3();
+  const tmpBlockingNpcPos = new THREE.Vector3();
+  const blockingContext = {
+    horsePos: null,
+    busPos: null,
+    npcPos: null,
+    lookIdleSec: 5.0,
+  };
+
+  function getBlockingToastLabel(mode) {
+    return t(`camera.blocking.${mode}`);
+  }
+
   // Unified mousemove handler: works identically in unlocked zero-click hover mode AND optional Pointer Lock
   window.addEventListener('mousemove', (e) => {
     if (performance.now() - lastTouchEventMs < 600) return;
@@ -1604,6 +1628,7 @@ async function bootstrap() {
       const my = THREE.MathUtils.clamp(e.movementY || 0, -450, 450);
       physics.state.yaw -= mx * 0.0024;
       physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - my * 0.0020, -0.68, 0.56);
+      if (Math.abs(mx) > 0.5 || Math.abs(my) > 0.5) lastLookInputMs = performance.now();
       hoverEdgeTurn = 0;
       return;
     }
@@ -1640,6 +1665,7 @@ async function bootstrap() {
 
     physics.state.yaw -= dx * 0.0046;
     physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - dy * 0.0035, -0.68, 0.56);
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) lastLookInputMs = performance.now();
 
     // Smooth quadratic edge-pan in outer 12% viewport margins so trackpad 360° turning never hits a dead wall
     const vw = Math.max(320, window.innerWidth || 1280);
@@ -1663,9 +1689,13 @@ async function bootstrap() {
       e.preventDefault();
       const sx = THREE.MathUtils.clamp(e.deltaX, -120, 120);
       const sy = THREE.MathUtils.clamp(e.deltaY, -120, 120);
-      if (Math.abs(sx) > 0.1) physics.state.yaw -= sx * 0.0042;
+      if (Math.abs(sx) > 0.1) {
+        physics.state.yaw -= sx * 0.0042;
+        lastLookInputMs = performance.now();
+      }
       if (Math.abs(sy) > 0.1) {
         physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch - sy * 0.0024, -0.68, 0.56);
+        lastLookInputMs = performance.now();
       }
     },
     { passive: false }
@@ -1834,6 +1864,20 @@ async function bootstrap() {
       }
       return;
     }
+    if (
+      e.code === 'KeyZ' &&
+      !e.repeat &&
+      currentView === 'pov' &&
+      !isFreeLookBlocked() &&
+      !busSystem?.isRiding() &&
+      !bicycle.isRiding() &&
+      character.getCameraMode() === 'third'
+    ) {
+      const nextBlock = cameraRig.cycleBlockingMode(e.shiftKey ? -1 : 1);
+      showToast(t('toast.cameraBlocking', { mode: getBlockingToastLabel(nextBlock) }), 'info');
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'KeyL' && !e.repeat && currentView === 'pov' && !isFreeLookBlocked()) {
       if (document.pointerLockElement === dom.canvas) document.exitPointerLock?.();
       else requestPointerLock();
@@ -1963,8 +2007,15 @@ async function bootstrap() {
       e.preventDefault();
       return;
     }
-    if (e.code === 'Space' && !e.repeat) {
-      physics.jump();
+    if (e.code === 'Space') {
+      if (bicycle.isRiding()) {
+        movementKeys.add('Space');
+        e.preventDefault();
+        return;
+      }
+      if (!e.repeat) {
+        physics.jump();
+      }
       e.preventDefault();
       return;
     }
@@ -2186,6 +2237,7 @@ async function bootstrap() {
       if (!isFreeLookBlocked()) {
         if (document.pointerLockElement !== dom.canvas && Math.abs(hoverEdgeTurn) > 0.005) {
           physics.state.yaw += hoverEdgeTurn * 2.25 * delta;
+          lastLookInputMs = now;
         }
         // Smooth keyboard camera look when holding WASD + Arrow keys (useful when OS DWT suppresses trackpad while typing!)
         const wasdHeld =
@@ -2196,9 +2248,13 @@ async function bootstrap() {
         if (wasdHeld) {
           const arrowYaw = (movementKeys.has('ArrowLeft') ? 1 : 0) - (movementKeys.has('ArrowRight') ? 1 : 0);
           const arrowPitch = (movementKeys.has('ArrowUp') ? 1 : 0) - (movementKeys.has('ArrowDown') ? 1 : 0);
-          if (arrowYaw !== 0) physics.state.yaw += arrowYaw * 2.1 * delta;
+          if (arrowYaw !== 0) {
+            physics.state.yaw += arrowYaw * 2.1 * delta;
+            lastLookInputMs = now;
+          }
           if (arrowPitch !== 0) {
             physics.state.pitch = THREE.MathUtils.clamp(physics.state.pitch + arrowPitch * 1.35 * delta, -0.68, 0.56);
+            lastLookInputMs = now;
           }
         }
       }
@@ -2258,11 +2314,51 @@ async function bootstrap() {
           if (dom.bikeSpeedVal) {
             dom.bikeSpeedVal.textContent = (Math.abs(pov.bikeSpeed || 0) * 3.6).toFixed(1);
           }
+          const driftHudOn = (pov.bikeDriftMix || 0) > 0.18;
+          if (dom.bikeHud) dom.bikeHud.classList.toggle('drifting', driftHudOn);
+          if (dom.bikeDriftBadge) dom.bikeDriftBadge.hidden = !driftHudOn;
         }
       }
 
+      // Populate zero-allocation directorial blocking context (live horse, Bus 25, nearest NPC & look idle)
+      blockingContext.horsePos = sleepingHorse.isLoaded() ? sleepingHorse.worldPosition : null;
+      blockingContext.busPos = null;
+      if (busSystem?.buses?.length) {
+        let bestBusDistSq = 34 * 34;
+        for (let i = 0; i < busSystem.buses.length; i++) {
+          const b = busSystem.buses[i];
+          const dx = b.x - pov.worldPos.x;
+          const dz = b.z - pov.worldPos.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestBusDistSq) {
+            bestBusDistSq = d2;
+            tmpBlockingBusPos.set(b.x, b.y, b.z);
+            blockingContext.busPos = tmpBlockingBusPos;
+          }
+        }
+      }
+      blockingContext.npcPos = null;
+      if (npcs.namedNpcs?.length) {
+        let bestNpcDistSq = 17 * 17;
+        for (let i = 0; i < npcs.namedNpcs.length; i++) {
+          const n = npcs.namedNpcs[i];
+          const gp = n.group?.position;
+          if (!gp || n.group.visible === false) continue;
+          const dx = gp.x - pov.worldPos.x;
+          const dz = gp.z - pov.worldPos.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestNpcDistSq && d2 > 4.0) {
+            bestNpcDistSq = d2;
+            tmpBlockingNpcPos.copy(gp);
+            blockingContext.npcPos = tmpBlockingNpcPos;
+          }
+        }
+      }
+      blockingContext.lookIdleSec = Math.max(0, (now - lastLookInputMs) * 0.001);
+
       character.update(delta, pov, physics.state, camera, false, weatherState, {
         dialogueTargetPos: gameplay.getActiveDialogueTarget(),
+        blockingContext,
       });
       maybeShowNightHint();
       playerPos = pov.worldPos;
@@ -2429,6 +2525,7 @@ async function bootstrap() {
       projectionState: projRes,
       sleepingHorsePos: sleepingHorse.worldPosition,
       playerBikeSpeed: bicycle.isRiding() ? Math.abs(physicsStep?.bikeSpeed || 0) : 0,
+      playerBikeDrift: bicycle.isRiding() ? (physicsStep?.bikeDriftMix || 0) : 0,
     };
     soundscape.update(nowSec, weatherState, surfaceType, spatialCtx);
 
