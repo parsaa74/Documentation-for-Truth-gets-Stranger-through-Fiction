@@ -5,6 +5,8 @@ dist/
 *.log
 *.blend
 *.blend1
+__pycache__/
+*.pyc
 assets/splats/*.ply
 assets/splats/*.splat
 assets/splats/*.ksplat

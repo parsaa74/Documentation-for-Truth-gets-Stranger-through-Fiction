@@ -51,8 +51,9 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     { name: 'Kassenhäuschen · Haupteingang', pos: [-278, 170], radius: 26 },
     { name: 'Sattelplatz & Führring', pos: towerToWorld(46, 42), radius: 34 },
     { name: 'ATLANTIC Hotel', pos: towerToWorld(-48, 8), radius: 42 },
-    { name: 'Totalisator & Eventzelt', pos: towerToWorld(108, 22), radius: 42 },
-    { name: 'Stallungen & Führmaschinen', pos: towerToWorld(-124, 48), radius: 48 },
+    { name: 'ATLANTIC Hotel Parkplatz', pos: towerToWorld(-104, 46), radius: 48 },
+    { name: 'Totalisator & Eventzelt', pos: towerToWorld(108, 12), radius: 42 },
+    { name: 'Reitstall & Führmaschine', pos: [-350, -145], radius: 46 },
     { name: 'Reitplätze & Dressurviereck', pos: [-376, -155], radius: 68 },
     { name: 'Bremer Golf-Point · Driving Range', pos: [-242, -76], radius: 55 },
     { name: 'GaloppGarten · Sportgarten e.V.', pos: [176, -98], radius: 42 },
@@ -92,6 +93,42 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
       bctx.fillStyle = 'rgba(13, 21, 17, 0.44)';
       bctx.fillRect(0, 0, MAP_RES, MAP_RES);
     }
+
+    // 0. Georeferenced 100 m Bremen DOP10 survey graticule & Zielrichterturm datum axes
+    bctx.save();
+    const maxGridX = Math.floor((GROUND_WIDTH * 0.5) / 100) * 100;
+    const maxGridZ = Math.floor((GROUND_DEPTH * 0.5) / 100) * 100;
+    bctx.lineWidth = 0.85;
+    for (let gx = -maxGridX; gx <= maxGridX; gx += 100) {
+      const mx = worldToMapX(gx);
+      bctx.strokeStyle = gx === 0 ? 'rgba(217, 190, 120, 0.14)' : 'rgba(217, 190, 120, 0.07)';
+      bctx.beginPath();
+      bctx.moveTo(mx, 0);
+      bctx.lineTo(mx, MAP_RES);
+      bctx.stroke();
+    }
+    for (let gz = -maxGridZ; gz <= maxGridZ; gz += 100) {
+      const my = worldToMapY(gz);
+      bctx.strokeStyle = gz === 0 ? 'rgba(217, 190, 120, 0.14)' : 'rgba(217, 190, 120, 0.07)';
+      bctx.beginPath();
+      bctx.moveTo(0, my);
+      bctx.lineTo(MAP_RES, my);
+      bctx.stroke();
+    }
+    bctx.strokeStyle = 'rgba(217, 190, 120, 0.18)';
+    for (let gx = -maxGridX; gx <= maxGridX; gx += 100) {
+      const mx = worldToMapX(gx);
+      for (let gz = -maxGridZ; gz <= maxGridZ; gz += 100) {
+        const my = worldToMapY(gz);
+        bctx.beginPath();
+        bctx.moveTo(mx - 2.5, my);
+        bctx.lineTo(mx + 2.5, my);
+        bctx.moveTo(mx, my - 2.5);
+        bctx.lineTo(mx, my + 2.5);
+        bctx.stroke();
+      }
+    }
+    bctx.restore();
 
     // 1. Surveyed 1.8 km racecourse oval
     bctx.save();
@@ -236,7 +273,26 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
   orthoImg.src = './assets/geodata/site-orthophoto-2025-hd.jpg';
 
   let zoomedOut = false;
+  let currentSpanMeters = 275;
+  let lastUpdateMs = 0;
   let lastLabel = '';
+
+  // Pre-cached radial gradients for zero per-frame allocations
+  const halfW = canvas.width * 0.5;
+  const halfH = canvas.height * 0.5;
+  const vigGrad = ctx.createRadialGradient(halfW, halfH, canvas.width * 0.28, halfW, halfH, canvas.width * 0.54);
+  vigGrad.addColorStop(0, 'rgba(8, 12, 10, 0)');
+  vigGrad.addColorStop(1, 'rgba(8, 12, 10, 0.55)');
+
+  const makeFovGrad = (rgb) => {
+    const g = ctx.createRadialGradient(0, 0, 2 * dpr, 0, 0, 38 * dpr);
+    g.addColorStop(0, `rgba(${rgb}, ${rgb === '217, 33, 60' ? '0.52' : '0.44'})`);
+    g.addColorStop(1, `rgba(${rgb}, 0.0)`);
+    return g;
+  };
+  const fovGradBus = makeFovGrad('217, 33, 60');
+  const fovGradBike = makeFovGrad('79, 209, 197');
+  const fovGradFoot = makeFovGrad('228, 200, 126');
 
   function nearestLandmark(wx, wz) {
     let best = 'Galopprennbahn Bremen';
@@ -271,43 +327,72 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
       options = arg4 && typeof arg4 === 'object' ? arg4 : {};
     }
     const isBikeMode = options.playerMode === 'bike';
+    const isBusMode = options.playerMode === 'bus';
 
     const W = canvas.width;
     const H = canvas.height;
     const cx = W * 0.5;
     const cy = H * 0.5;
-    const spanMeters = zoomedOut ? 680 : 275;
-    const srcSpanPx = (spanMeters / GROUND_WIDTH) * MAP_RES;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dtSec = lastUpdateMs > 0 ? Math.min(0.1, Math.max(0, (nowMs - lastUpdateMs) * 0.001)) : 0.016;
+    lastUpdateMs = nowMs;
+    const targetSpan = zoomedOut ? 680 : 275;
+    currentSpanMeters += (targetSpan - currentSpanMeters) * (1 - Math.exp(-12 * dtSec));
+    if (Math.abs(targetSpan - currentSpanMeters) < 0.25) currentSpanMeters = targetSpan;
+    const spanMeters = currentSpanMeters;
+    const pxPerM = W / spanMeters;
+
+    // Conformal 1:1 metric crop (compensates GROUND_WIDTH vs GROUND_DEPTH aspect on baseCanvas)
+    const srcSpanPxX = (spanMeters / GROUND_WIDTH) * MAP_RES;
+    const srcSpanPxY = (spanMeters / GROUND_DEPTH) * MAP_RES;
     const mx = worldToMapX(wx);
     const my = worldToMapY(wz);
 
     ctx.clearRect(0, 0, W, H);
     ctx.save();
-    // Draw cropped north-up georeferenced region centered cleanly on player
-    ctx.drawImage(
-      baseCanvas,
-      mx - srcSpanPx * 0.5,
-      my - srcSpanPx * 0.5,
-      srcSpanPx,
-      srcSpanPx,
-      0,
-      0,
-      W,
-      H
-    );
+    ctx.fillStyle = '#0d1311';
+    ctx.fillRect(0, 0, W, H);
+    // Draw cropped north-up georeferenced region centered cleanly on player (clamped safely to baseCanvas)
+    const sx0 = mx - srcSpanPxX * 0.5;
+    const sy0 = my - srcSpanPxY * 0.5;
+    const csx = Math.max(0, sx0);
+    const csy = Math.max(0, sy0);
+    const cex = Math.min(MAP_RES, sx0 + srcSpanPxX);
+    const cey = Math.min(MAP_RES, sy0 + srcSpanPxY);
+    if (cex > csx && cey > csy) {
+      const csw = cex - csx;
+      const csh = cey - csy;
+      ctx.drawImage(
+        baseCanvas,
+        csx,
+        csy,
+        csw,
+        csh,
+        ((csx - sx0) / srcSpanPxX) * W,
+        ((csy - sy0) / srcSpanPxY) * H,
+        (csw / srcSpanPxX) * W,
+        (csh / srcSpanPxY) * H
+      );
+    }
 
     // Subtle edge vignette inside the map frame
-    const vig = ctx.createRadialGradient(cx, cy, W * 0.28, cx, cy, W * 0.54);
-    vig.addColorStop(0, 'rgba(8, 12, 10, 0)');
-    vig.addColorStop(1, 'rgba(8, 12, 10, 0.55)');
-    ctx.fillStyle = vig;
+    ctx.fillStyle = vigGrad;
     ctx.fillRect(0, 0, W, H);
+
+    // Subtle calibrated metric range ring around player (50 m close-up / 150 m overview)
+    const scaleMeters = spanMeters > 460 ? 150 : 50;
+    const ringRadiusPx = scaleMeters * pxPerM;
+    if (ringRadiusPx > 14 * dpr && ringRadiusPx < cx - 6 * dpr) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadiusPx, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(217, 190, 120, 0.16)';
+      ctx.lineWidth = 0.9 * dpr;
+      ctx.stroke();
+    }
 
     // Draw subtle live pins for Bremen NPCs (emerald), bikes (cyan-teal),
     // Field Archive landmarks (gold), and active quest beacon (pulsing warm-gold halo)
     if (markers && markers.length) {
-      const pxPerM = W / spanMeters;
-      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const pulsePhase = (nowMs * 0.0016) % 1;
       const questMarkers = [];
 
@@ -318,13 +403,38 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
           continue;
         }
         if (mk.kind === 'bike' && mk.active) continue;
+        if (mk.kind === 'bus' && mk.active) continue;
         const dx = (mk.x - wx) * pxPerM;
         const dy = (mk.z - wz) * pxPerM;
         if (Math.abs(dx) > cx - 8 * dpr || Math.abs(dy) > cy - 8 * dpr) continue;
         const px = cx + dx;
         const py = cy + dy;
         ctx.beginPath();
-        if (mk.kind === 'npc') {
+        if (mk.kind === 'bus') {
+          // Live moving BSAG Bremen Line 25 crimson bus capsule!
+          ctx.save();
+          ctx.translate(px, py);
+          const bAngle = Math.atan2(Math.cos(mk.yaw || 0), Math.sin(mk.yaw || 0));
+          ctx.rotate(bAngle);
+          ctx.fillStyle = '#d9213c';
+          ctx.strokeStyle = '#f8f6f0';
+          ctx.lineWidth = 1.2 * dpr;
+          const bw = 9.5 * dpr;
+          const bh = 4.2 * dpr;
+          ctx.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+          ctx.strokeRect(-bw * 0.5, -bh * 0.5, bw, bh);
+          ctx.restore();
+          continue;
+        } else if (mk.kind === 'bus_stop') {
+          // Official German yellow/green circular "H" bus stop pin!
+          ctx.fillStyle = '#f2c724';
+          ctx.arc(px, py, 3.3 * dpr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#1b7a3d';
+          ctx.lineWidth = 1.4 * dpr;
+          ctx.stroke();
+          continue;
+        } else if (mk.kind === 'npc') {
           ctx.fillStyle = mk.done ? 'rgba(92, 204, 142, 0.55)' : '#25c46e';
           ctx.arc(px, py, (mk.done ? 2.6 : 3.4) * dpr, 0, Math.PI * 2);
           ctx.fill();
@@ -398,23 +508,15 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(headingAngle);
-    const fovGrad = ctx.createRadialGradient(0, 0, 2 * dpr, 0, 0, 38 * dpr);
-    if (isBikeMode) {
-      fovGrad.addColorStop(0, 'rgba(79, 209, 197, 0.44)');
-      fovGrad.addColorStop(1, 'rgba(79, 209, 197, 0.0)');
-    } else {
-      fovGrad.addColorStop(0, 'rgba(228, 200, 126, 0.44)');
-      fovGrad.addColorStop(1, 'rgba(228, 200, 126, 0.0)');
-    }
-    ctx.fillStyle = fovGrad;
+    ctx.fillStyle = isBusMode ? fovGradBus : isBikeMode ? fovGradBike : fovGradFoot;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.arc(0, 0, 38 * dpr, -0.44, 0.44);
     ctx.closePath();
     ctx.fill();
 
-    // Crisp directional player chevron (cyan-teal on bike, warm white on foot)
-    ctx.fillStyle = isBikeMode ? '#4fd1c5' : '#f6f3ea';
+    // Crisp directional player chevron (BSAG crimson on bus, cyan-teal on bike, warm white on foot)
+    ctx.fillStyle = isBusMode ? '#ff3b56' : isBikeMode ? '#4fd1c5' : '#f6f3ea';
     ctx.strokeStyle = 'rgba(10, 14, 12, 0.85)';
     ctx.lineWidth = 1.6 * dpr;
     ctx.beginPath();
@@ -427,11 +529,60 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     ctx.stroke();
     ctx.restore();
 
-    // Quiet North indicator at top-center
-    ctx.fillStyle = 'rgba(242, 239, 231, 0.78)';
+    // Cardinal compass perimeter ticks & quiet North indicator at top-center
+    ctx.strokeStyle = 'rgba(217, 190, 120, 0.46)';
+    ctx.lineWidth = 1.0 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(cx, 1.5 * dpr);
+    ctx.lineTo(cx, 4.5 * dpr);
+    ctx.moveTo(cx, H - 1.5 * dpr);
+    ctx.lineTo(cx, H - 4.5 * dpr);
+    ctx.moveTo(1.5 * dpr, cy);
+    ctx.lineTo(4.5 * dpr, cy);
+    ctx.moveTo(W - 1.5 * dpr, cy);
+    ctx.lineTo(W - 4.5 * dpr, cy);
+    ctx.stroke();
+
     ctx.font = `500 ${Math.round(10 * dpr)}px Moderat, system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText('N', cx, 14 * dpr);
+    ctx.strokeStyle = 'rgba(6, 10, 8, 0.85)';
+    ctx.lineWidth = 2.4 * dpr;
+    ctx.strokeText('N', cx, 14.5 * dpr);
+    ctx.fillStyle = 'rgba(242, 239, 231, 0.84)';
+    ctx.fillText('N', cx, 14.5 * dpr);
+
+    // Calibrated lower-left metric scale bar (50 m close-up / 150 m overview)
+    const barX = 10 * dpr;
+    const barY = H - 10 * dpr;
+    const barW = ringRadiusPx;
+    const tickH = 3.2 * dpr;
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = 'rgba(6, 10, 8, 0.86)';
+    ctx.lineWidth = 2.8 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(barX, barY - tickH);
+    ctx.lineTo(barX, barY);
+    ctx.lineTo(barX + barW, barY);
+    ctx.lineTo(barX + barW, barY - tickH);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(242, 239, 231, 0.86)';
+    ctx.lineWidth = 1.15 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(barX, barY - tickH);
+    ctx.lineTo(barX, barY);
+    ctx.lineTo(barX + barW, barY);
+    ctx.lineTo(barX + barW, barY - tickH);
+    ctx.stroke();
+
+    const scaleText = `${scaleMeters} m`;
+    ctx.font = `500 ${Math.round(8.5 * dpr)}px Moderat, system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = 'rgba(6, 10, 8, 0.88)';
+    ctx.lineWidth = 2.4 * dpr;
+    ctx.strokeText(scaleText, barX, barY - 5 * dpr);
+    ctx.fillStyle = 'rgba(217, 190, 120, 0.92)';
+    ctx.fillText(scaleText, barX, barY - 5 * dpr);
     ctx.restore();
 
     if (locationLabelEl) {
@@ -447,6 +598,7 @@ export function createMinimap(canvas, locationLabelEl, natureData) {
     update,
     toggleZoom: () => {
       zoomedOut = !zoomedOut;
+      canvas.parentElement?.classList.toggle('is-zoomed-out', zoomedOut);
     },
   };
 }

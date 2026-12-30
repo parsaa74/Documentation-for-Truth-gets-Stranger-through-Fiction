@@ -18,6 +18,7 @@ import {
   pow,
   abs,
   max,
+  min,
   fract,
   floor,
   normalize,
@@ -184,8 +185,8 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     side: THREE.DoubleSide,
   });
 
-  // TSL Rear-Projection Diffusion Film Material (multi-tap scatter + hotspot + grain)
-  function makeProjectionFilmMaterial(canvasTex) {
+  // TSL Rear-Projection Diffusion Film Material (crop-true 16:9 optical cone, lateral CA, clamped scatter & HDR-safe bloom)
+  function makeProjectionFilmMaterial(canvasTex, cropRatio = 1.0) {
     const uOpacity = uniform(0.92);
     const mat = new THREE.MeshBasicNodeMaterial({
       transparent: true,
@@ -194,32 +195,49 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
       side: THREE.DoubleSide,
     });
     const texel = vec2(7.0 / 1024.0, 3.5 / 256.0);
+    const uvMin = vec2(0.002, 0.002);
+    const uvMax = vec2(0.998, 0.998);
+    const lensCrop = float(THREE.MathUtils.clamp(cropRatio, 0.1, 1.0));
 
     const evalFilm = Fn(() => {
-      const center = texture(canvasTex, uv());
-      const s1 = texture(canvasTex, uv().add(vec2(texel.x, 0.0))).rgb;
-      const s2 = texture(canvasTex, uv().sub(vec2(texel.x, 0.0))).rgb;
-      const s3 = texture(canvasTex, uv().add(vec2(0.0, texel.y))).rgb;
-      const s4 = texture(canvasTex, uv().sub(vec2(0.0, texel.y))).rgb;
+      const u = uv();
+      const pRaw = u.mul(2.0).sub(1.0);
+      // True coordinate inside Acer H6517ST 16:9 full-frame cone (F1/F2 crop ~0.34-0.35 vertically; F3 ~0.95)
+      const pLens = vec2(pRaw.x, pRaw.y.mul(lensCrop));
+      const radial2 = clamp(dot(pLens, pLens), 0.0, 1.0);
+
+      // Subtle lateral R/B chromatic dispersion from the 0.50:1 short-throw lens near outer edges
+      const caShift = pLens.mul(vec2(0.0028, 0.0014)).mul(radial2);
+      const rChan = texture(canvasTex, clamp(u.add(caShift), uvMin, uvMax)).r;
+      const gSample = texture(canvasTex, u);
+      const bChan = texture(canvasTex, clamp(u.sub(caShift), uvMin, uvMax)).b;
+      const centerRgb = vec3(rChan, gSample.g, bChan);
+
+      // UV-clamped 4-tap phosphor diffusion scatter (prevents border wrap/bleed along window seams)
+      const s1 = texture(canvasTex, clamp(u.add(vec2(texel.x, 0.0)), uvMin, uvMax)).rgb;
+      const s2 = texture(canvasTex, clamp(u.sub(vec2(texel.x, 0.0)), uvMin, uvMax)).rgb;
+      const s3 = texture(canvasTex, clamp(u.add(vec2(0.0, texel.y)), uvMin, uvMax)).rgb;
+      const s4 = texture(canvasTex, clamp(u.sub(vec2(0.0, texel.y)), uvMin, uvMax)).rgb;
       const scatter = s1.add(s2).add(s3).add(s4).mul(0.25);
 
       const viewDir = normalize(cameraPosition.sub(positionWorld));
       const facing = abs(dot(normalize(normalWorld), viewDir));
       const viewGain = mix(0.46, 1.0, pow(facing, 0.45));
 
-      const p = uv().mul(2.0).sub(1.0);
-      const hotspot = float(1.0).sub(clamp(dot(p, p), 0.0, 1.0).mul(0.22));
-      const grain = mix(0.97, 1.03, hash2(uv().mul(vec2(320.0, 90.0)).add(floor(time.mul(10.0)))));
+      // Short-throw illumination falloff & warm-center / cool-edge condenser tint
+      const hotspot = float(1.0).sub(radial2.mul(0.24));
+      const lampTint = mix(vec3(1.07, 1.02, 0.92), vec3(0.97, 1.0, 1.03), radial2);
+      const grain = mix(0.97, 1.03, hash2(u.mul(vec2(320.0, 90.0)).add(floor(time.mul(10.0)))));
 
-      // Slight warm-green rear-projection film transmission + bright HDR boost for natural WebGPU Bloom!
-      const diffused = center.rgb.mul(0.72).add(scatter.mul(0.32)).mul(vec3(1.06, 1.03, 0.94));
-      const col = diffused.mul(viewGain).mul(hotspot).mul(grain).mul(1.22);
-      const alpha = center.a.mul(viewGain).mul(uOpacity);
+      const diffused = centerRgb.mul(0.70).add(scatter.mul(0.32)).mul(lampTint);
+      const col = min(diffused.mul(viewGain).mul(hotspot).mul(grain).mul(1.20), vec3(2.8));
+      const alpha = gSample.a.mul(viewGain).mul(uOpacity);
       return vec4(col, alpha);
     });
 
-    mat.colorNode = evalFilm().rgb;
-    mat.opacityNode = evalFilm().a;
+    const filmRes = evalFilm();
+    mat.colorNode = filmRes.rgb;
+    mat.opacityNode = filmRes.a;
     return { mat, uOpacity };
   }
 
@@ -356,7 +374,8 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     const glassPane = addFacadePlane(spec.width, spec.height, spec.x, spec.y, -2.44, darkGlassMat);
     glassPane.renderOrder = 1;
 
-    const { mat: filmMat, uOpacity: filmOpacity } = makeProjectionFilmMaterial(canvasTex);
+    const cropRatio = spec.height / Math.max(0.001, spec.fullFrameHeight);
+    const { mat: filmMat, uOpacity: filmOpacity } = makeProjectionFilmMaterial(canvasTex, cropRatio);
     const filmSurface = addFacadePlane(spec.width, spec.height, spec.x, spec.y, -2.415, filmMat);
     filmSurface.renderOrder = 3;
 
@@ -465,20 +484,20 @@ export function createProjectionSystem(scene, tower, terrainSystem) {
     normalMap: horseCoatTex.normalMap,
     normalScale: new THREE.Vector2(0.42, 0.42),
     roughnessMap: horseCoatTex.roughnessMap,
-    roughness: 0.87,
+    roughness: 0.74,
     metalness: 0.0,
-    envMapIntensity: 0.18,
+    envMapIntensity: 0.48,
     side: THREE.DoubleSide,
   });
-  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.20, metalness: 0.05, envMapIntensity: 0.42 });
+  const horseEyeMat = new THREE.MeshStandardNodeMaterial({ color: 0x111513, roughness: 0.12, metalness: 0.05, envMapIntensity: 0.90 });
   const horseHairMat = new THREE.MeshStandardNodeMaterial({
     color: 0xe0dcd3,
     map: horseCoatTex.map,
     normalMap: horseCoatTex.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.92,
+    normalScale: new THREE.Vector2(0.50, 0.50),
+    roughness: 0.82,
     metalness: 0.0,
-    envMapIntensity: 0.16,
+    envMapIntensity: 0.40,
     side: THREE.DoubleSide,
     alphaTest: 0.48,
   });

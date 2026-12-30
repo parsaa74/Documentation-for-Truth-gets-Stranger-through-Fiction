@@ -5,6 +5,10 @@ import { GaussianSplatPLYLoader } from 'three/addons/loaders/GaussianSplatPLYLoa
 import { SPLATLoader } from 'three/addons/loaders/SPLATLoader.js';
 import { KSPLATLoader } from 'three/addons/loaders/KSPLATLoader.js';
 
+const tmpSplatTint = new THREE.Color(0xffffff);
+const SPLAT_DUSK_TINT = new THREE.Color(0x526274);
+const SPLAT_DAY_TINT = new THREE.Color(0xffffff);
+
 function loaderForFilename(filename) {
   const lower = filename.toLowerCase();
   if (lower.endsWith('.spz')) return new SPZLoader();
@@ -33,6 +37,7 @@ export function createSplatSystem(towerGroup, architectureSystem) {
 
   let activeSplat = null;
   let activeMeta = null;
+  let loadToken = 0;
   const listeners = new Set();
 
   function emit() {
@@ -41,6 +46,7 @@ export function createSplatSystem(towerGroup, architectureSystem) {
   }
 
   function applyTransform() {
+    transform.scale = Math.max(0.01, Number(transform.scale) || 1);
     if (!activeSplat) {
       architectureSystem.setShellVisible(true);
       return;
@@ -51,7 +57,7 @@ export function createSplatSystem(towerGroup, architectureSystem) {
     architectureSystem.setShellVisible(!transform.hideProceduralShell);
   }
 
-  function clearSplat() {
+  function disposeActiveSplat() {
     if (activeSplat) {
       anchor.remove(activeSplat);
       activeSplat.dispose?.();
@@ -59,21 +65,34 @@ export function createSplatSystem(towerGroup, architectureSystem) {
       activeSplat = null;
       activeMeta = null;
     }
+  }
+
+  function clearSplat() {
+    ++loadToken;
+    disposeActiveSplat();
     architectureSystem.setShellVisible(true);
     emit();
   }
 
   async function loadFromUrl(url, displayName = null, presetTransform = null) {
+    const token = ++loadToken;
     const name = displayName || url.split('/').pop() || 'scene.spz';
     const loader = loaderForFilename(name);
     const geometry = await loader.loadAsync(url);
 
-    clearSplat();
+    // Dispose immediately if superseded by a newer load or clearSplat()
+    if (token !== loadToken) {
+      geometry?.dispose?.();
+      return null;
+    }
+
+    disposeActiveSplat();
     const splat = new GaussianSplat(geometry, { autoSort: true });
     splat.name = `3DGS: ${name}`;
     splat.renderOrder = 0;
+    splat.frustumCulled = true;
 
-    if (presetTransform) {
+    if (presetTransform && typeof presetTransform === 'object') {
       Object.assign(transform, presetTransform);
     }
     activeSplat = splat;
@@ -93,7 +112,7 @@ export function createSplatSystem(towerGroup, architectureSystem) {
     try {
       return await loadFromUrl(blobUrl, file.name);
     } finally {
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+      URL.revokeObjectURL(blobUrl);
     }
   }
 
@@ -111,9 +130,40 @@ export function createSplatSystem(towerGroup, architectureSystem) {
   }
 
   function updateTransform(patch) {
-    Object.assign(transform, patch);
+    if (patch && typeof patch === 'object') {
+      Object.assign(transform, patch);
+    }
     applyTransform();
     emit();
+  }
+
+  function autoGroundSplat() {
+    if (!activeSplat) return getStatus();
+    const posAttr = activeSplat.splatGeometry?.getAttribute?.('position');
+    if (!posAttr || posAttr.count === 0) return getStatus();
+
+    let minY = Infinity;
+    const flipSign = transform.flipY ? -1 : 1;
+    const stride = Math.max(1, Math.floor(posAttr.count / 12000));
+    for (let i = 0; i < posAttr.count; i += stride) {
+      const ly = posAttr.getY(i) * flipSign * transform.scale;
+      if (ly < minY) minY = ly;
+    }
+    if (Number.isFinite(minY)) {
+      transform.offsetY = -minY;
+      applyTransform();
+      emit();
+    }
+    return getStatus();
+  }
+
+  function updateFromWeather(state) {
+    if (!activeSplat || !state) return;
+    const mat = activeSplat.material;
+    if (!mat || !mat.color) return;
+    const dayFactor = THREE.MathUtils.clamp(state.daylight ?? 0.5, 0.0, 1.0);
+    tmpSplatTint.copy(SPLAT_DUSK_TINT).lerp(SPLAT_DAY_TINT, THREE.MathUtils.smoothstep(dayFactor, 0.05, 0.72));
+    mat.color.copy(tmpSplatTint);
   }
 
   function exportManifestJson() {
@@ -149,6 +199,8 @@ export function createSplatSystem(towerGroup, architectureSystem) {
     loadFromFile,
     clearSplat,
     updateTransform,
+    autoGroundSplat,
+    updateFromWeather,
     exportManifestJson,
     getStatus,
     onChange,

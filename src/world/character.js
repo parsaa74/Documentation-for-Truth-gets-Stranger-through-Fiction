@@ -165,22 +165,49 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   pctx.fillRect(0, 0, 64, 64);
   const puffTex = new THREE.CanvasTexture(puffCanvas);
 
-  // Lightweight pooled surface-aware footstep dust/dew wisps
+  // Lightweight zero-GC ring-pooled surface-aware footstep dust/dew/snow wisps
   const STEP_PARTICLE_MAX = 36;
   const stepParticleGeo = new THREE.PlaneGeometry(0.16, 0.16);
   const stepParticleMat = new THREE.MeshBasicMaterial({
     map: puffTex,
-    color: 0xc8bfae,
+    color: 0xffffff,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.26,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const stepParticlesInst = new THREE.InstancedMesh(stepParticleGeo, stepParticleMat, STEP_PARTICLE_MAX);
   stepParticlesInst.count = 0;
   stepParticlesInst.frustumCulled = false;
+  stepParticlesInst.visible = false;
+  const tmpStepColor = new THREE.Color(0xffffff);
+  const tmpStepRollAxis = new THREE.Vector3(0, 0, 1);
+  const tmpStepRollQ = new THREE.Quaternion();
+  for (let i = 0; i < STEP_PARTICLE_MAX; i++) {
+    stepParticlesInst.setColorAt(i, tmpStepColor);
+  }
+  if (stepParticlesInst.instanceColor) stepParticlesInst.instanceColor.needsUpdate = true;
   scene.add(stepParticlesInst);
-  const stepParticles = [];
+  const stepParticles = Array.from({ length: STEP_PARTICLE_MAX }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    life: 0,
+    maxLife: 0.5,
+    scale: 1,
+    roll: 0,
+    spin: 0,
+    drag: 3.8,
+    gravity: -0.18,
+    r: 1,
+    g: 1,
+    b: 1,
+  }));
+  let stepParticleCursor = 0;
   const stepParticleDummy = new THREE.Object3D();
 
   // Live weather & physics-driven motion uniforms for fabric wetness & Werder scarf trailing dynamics!
@@ -291,6 +318,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
   let ridingBike = false;
   let ridingBikeState = null;
   let ridingBikeKinematics = null;
+  let ridingBus = false;
+  let ridingBusPose = null;
   let pedalPhase = 0;
   const tmpBikeUp = new THREE.Vector3(0, 1, 0);
   const tmpBikeFwd = new THREE.Vector3(0, 0, 1);
@@ -431,59 +460,59 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
                 m.side = THREE.DoubleSide;
                 m.transparent = false;
                 m.alphaTest = 0.36;
-                m.roughness = 0.86;
+                m.roughness = 0.68;
                 m.metalness = 0.0;
-                m.envMapIntensity = 0.16;
+                m.envMapIntensity = 0.44;
                 m.depthWrite = true;
               } else if (n.includes('eyebrow') || n.includes('eyelash')) {
                 m.side = THREE.DoubleSide;
                 m.transparent = true;
                 m.alphaTest = 0.14;
                 m.depthWrite = false;
-                m.roughness = 0.86;
-                m.envMapIntensity = 0.14;
+                m.roughness = 0.78;
+                m.envMapIntensity = 0.36;
               } else if (n.includes('high-poly') || n.includes('eye')) {
                 m.transparent = true;
                 m.alphaTest = 0.05;
-                m.roughness = 0.08;
+                m.roughness = 0.06;
                 m.metalness = 0.02;
-                m.envMapIntensity = 0.45;
+                m.envMapIntensity = 0.92;
               } else if (n.includes('body')) {
                 // Fine velvety matte human skin with subtle pore normal + warm dermal micro-variation
                 return upgradeCharacterPbrMaterial(m, 'skin_micro', {
                   detailScale: 11.0,
                   albedoMix: 0.24,
-                  albedoBoost: 1.09,
-                  normalStrength: 0.32,
-                  baseNormalScale: 0.40,
-                  roughness: 0.80,
-                  envMapIntensity: 0.14,
+                  albedoBoost: 1.02,
+                  normalStrength: 0.28,
+                  baseNormalScale: 0.42,
+                  roughness: 0.74,
+                  envMapIntensity: 0.28,
                   maxAniso,
                 });
               } else if (n.includes('shoe')) {
                 const bootMat = upgradeCharacterPbrMaterial(m, 'leather_worn', {
                   detailScale: 6.0,
-                  albedoMix: 0.62,
-                  albedoBoost: 1.28,
-                  normalStrength: 1.2,
-                  roughness: 0.72,
+                  albedoMix: 0.58,
+                  albedoBoost: 1.24,
+                  normalStrength: 0.85,
+                  roughness: 0.54,
                   metalness: 0.04,
-                  envMapIntensity: 0.20,
+                  envMapIntensity: 0.58,
                   maxAniso,
                 });
                 bootMaterials.push(bootMat);
                 return bootMat;
               } else if (n.includes('casualsuit') || n.includes('suit')) {
-                // Matte woven selvedge denim & olive field jacket with true TSL twill weave normal + albedo!
+                // Matte woven selvedge denim & olive field jacket with calibrated twill weave normal + roughness!
                 const clothMat = new THREE.MeshPhysicalNodeMaterial({
                   name: m.name || 'casualsuit',
                   map: m.map || null,
-                  roughness: 0.94,
+                  roughness: 0.88,
                   metalness: 0.0,
-                  sheen: 0.18,
-                  sheenRoughness: 0.90,
+                  sheen: 0.20,
+                  sheenRoughness: 0.88,
                   sheenColor: new THREE.Color(0x7c867e),
-                  envMapIntensity: 0.16,
+                  envMapIntensity: 0.44,
                 });
                 const weaveUv = uv().mul(11.0);
                 if (m.map) {
@@ -491,7 +520,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
                     const base = texture(m.map, uv()).rgb;
                     const grain = texture(fabricTex.map, weaveUv).rgb;
                     // Lift dark olive/indigo base slightly so woven twill & jacket folds read crisply in daylight!
-                    const textured = base.mul(1.34).mul(mix(vec3(1.0), grain.mul(1.24), 0.68));
+                    const textured = base.mul(1.34).mul(mix(vec3(1.0), grain.mul(1.24), 0.60));
                     const wetDark = mix(float(1.0), float(0.74), smoothstep(0.28, 0.90, uCharWetness).mul(0.75));
                     const vDir = normalize(cameraPosition.sub(positionWorld));
                     const rim = pow(clamp(float(1.0).sub(abs(dot(normalize(normalWorld), vDir))), 0.0, 1.0), 3.8);
@@ -504,44 +533,45 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
                   if (m.normalMap) {
                     const baseN = texture(m.normalMap, uv()).rgb.mul(2.0).sub(1.0);
                     const comb = normalize(
-                      vec3(baseN.x.mul(1.35).add(detN.x.mul(1.15)), baseN.y.mul(1.35).add(detN.y.mul(1.15)), baseN.z.max(0.15))
+                      vec3(baseN.x.mul(1.25).add(detN.x.mul(0.56)), baseN.y.mul(1.25).add(detN.y.mul(0.56)), baseN.z.max(0.15))
                     ).mul(0.5).add(0.5);
                     return normalMap(comb, vec2(1.0, 1.0));
                   }
-                  return normalMap(texture(fabricTex.normalMap, weaveUv).rgb, vec2(1.15, 1.15));
+                  return normalMap(texture(fabricTex.normalMap, weaveUv).rgb, vec2(0.58, 0.58));
                 })();
                 clothMat.roughnessNode = Fn(() => {
-                  const rTex = texture(fabricTex.roughnessMap, weaveUv).r;
-                  const dryR = mix(float(0.86), float(0.98), rTex);
-                  return mix(dryR, float(0.68), smoothstep(0.28, 0.90, uCharWetness).mul(0.65));
+                  const rRaw = texture(fabricTex.roughnessMap, weaveUv).r;
+                  const rNorm = clamp(rRaw.sub(0.82).mul(6.25), 0.0, 1.0);
+                  const dryR = mix(float(0.76), float(0.95), rNorm);
+                  return mix(dryR, float(0.58), smoothstep(0.28, 0.90, uCharWetness).mul(0.68));
                 })();
                 jacketMaterials.push(clothMat);
                 return clothMat;
               } else if (n.includes('beanie')) {
                 return upgradeCharacterPbrMaterial(m, 'knit_wool', {
                   detailScale: 5.5,
-                  albedoMix: 0.68,
-                  albedoBoost: 1.28,
-                  normalStrength: 1.38,
-                  baseNormalScale: 1.15,
-                  roughness: 0.96,
-                  sheen: 0.22,
+                  albedoMix: 0.60,
+                  albedoBoost: 1.24,
+                  normalStrength: 0.92,
+                  baseNormalScale: 1.1,
+                  roughness: 0.92,
+                  sheen: 0.24,
                   sheenColor: 0x9aa49e,
-                  envMapIntensity: 0.14,
+                  envMapIntensity: 0.42,
                   maxAniso,
                 });
               } else if (n.includes('scarf')) {
                 // Physics-coupled SV Werder Bremen chunky knitted wool scarf!
                 const scarfMat = upgradeCharacterPbrMaterial(m, 'knit_wool', {
                   detailScale: 6.5,
-                  albedoMix: 0.58,
-                  albedoBoost: 1.24,
-                  normalStrength: 1.30,
-                  baseNormalScale: 1.1,
-                  roughness: 0.95,
-                  sheen: 0.22,
+                  albedoMix: 0.56,
+                  albedoBoost: 1.22,
+                  normalStrength: 0.88,
+                  baseNormalScale: 1.05,
+                  roughness: 0.92,
+                  sheen: 0.24,
                   sheenColor: 0xb0c2b6,
-                  envMapIntensity: 0.14,
+                  envMapIntensity: 0.42,
                   maxAniso,
                 });
                 scarfMat.positionNode = Fn(() => {
@@ -754,8 +784,13 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     return chosen;
   }
 
+  const sampleGroundH = (wx, wz) =>
+    terrainSystem.sampleVisualGroundHeight
+      ? terrainSystem.sampleVisualGroundHeight(wx, wz)
+      : terrainSystem.sampleTerrainHeight(wx, wz);
+
   function setPoseAt(worldX, worldZ, yaw = 0, terrainYOverride = null) {
-    const y = terrainYOverride ?? terrainSystem.sampleTerrainHeight(worldX, worldZ);
+    const y = terrainYOverride ?? sampleGroundH(worldX, worldZ);
     root.position.set(worldX, y, worldZ);
     smoothVisualFootY = y;
     hasVisualFootY = true;
@@ -790,7 +825,7 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
    */
   function sampleBootSupport(wx, wz, refFootY, inStructure, out = tmpBootSupAhead) {
     if (!inStructure) {
-      out.y = terrainSystem.sampleTerrainHeight(wx, wz);
+      out.y = sampleGroundH(wx, wz);
       out.isFlatStep = false;
       out.onFlight = false;
       out.stepRise = 0;
@@ -827,14 +862,21 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const err = Math.abs(rampY - refFootY);
         if (err < bestErr) {
           const stepRise = (fl.y1 - fl.y0) / fl.steps;
-          // Match architecture.js: step i plate spans [(i - 0.09)/steps .. (i + 1.09)/steps], top at y0 + (i+1)*stepRise
-          const uShifted = tRaw * fl.steps + 0.09;
+          // Match architecture.js exact rendered steel tread plate depth & front nosing offset:
+          // treadDepth = min(0.30, (runAbs / steps) * 1.18), centered at (i + 0.5) / steps.
+          // Lower flights overlap by 0.09 steps; upper 9-step flights clamp at 0.30 m (-0.0179 offset).
+          const runAbs = fl.axis === 'z' ? Math.abs(fl.z1 - fl.z0) : Math.abs(fl.x1 - fl.x0);
+          const treadDepth = Math.min(0.30, (runAbs / fl.steps) * 1.18);
+          const leadShift = (0.5 * treadDepth * fl.steps) / Math.max(0.01, runAbs) - 0.5;
+          const uShifted = tRaw * fl.steps + leadShift;
           let candY;
           if (uShifted < 0) {
             candY = fl.y0;
+          } else if (uShifted >= fl.steps) {
+            candY = fl.y1;
           } else {
-            const idx = Math.min(fl.steps - 1, Math.floor(uShifted));
-            const frac = uShifted - Math.floor(uShifted);
+            const idx = Math.floor(uShifted);
+            const frac = uShifted - idx;
             const yCurr = fl.y0 + ((idx + 1) / fl.steps) * (fl.y1 - fl.y0);
             const yPrev = idx === 0 ? fl.y0 : fl.y0 + (idx / fl.steps) * (fl.y1 - fl.y0);
             // 88% dead-flat horizontal steel plate + 12% smooth bevel right across front nosing
@@ -901,74 +943,122 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     return out;
   }
 
-  /** Sample terrain surface normal at world XZ for slope-conforming outdoor boots. */
+  /** Sample terrain/pavement surface normal at world XZ for slope-conforming outdoor boots. */
   function sampleTerrainNormal(wx, wz, out) {
-    const hPosX = terrainSystem.sampleTerrainHeight(wx + 0.30, wz);
-    const hNegX = terrainSystem.sampleTerrainHeight(wx - 0.30, wz);
-    const hPosZ = terrainSystem.sampleTerrainHeight(wx, wz + 0.30);
-    const hNegZ = terrainSystem.sampleTerrainHeight(wx, wz - 0.30);
+    const hPosX = sampleGroundH(wx + 0.30, wz);
+    const hNegX = sampleGroundH(wx - 0.30, wz);
+    const hPosZ = sampleGroundH(wx, wz + 0.30);
+    const hNegZ = sampleGroundH(wx, wz - 0.30);
     return out.set((hNegX - hPosX) / 0.60, 1.0, (hNegZ - hPosZ) / 0.60).normalize();
   }
 
-  /** Spawn subtle surface-aware footstep dust/dew/snow wisps at the exact boot world position. */
-  function spawnStepPuff(pos, surfaceType, speedRatio, wetness) {
+  /** Spawn subtle surface-aware footstep dust/dew/snow wisps in a zero-GC ring pool. */
+  function spawnStepPuff(pos, surfaceType, speedRatio, wetness, sideSign = 0) {
     if (surfaceType === 'concrete_interior' || surfaceType === 'metal_stair') return;
     if (surfaceType === 'asphalt' && wetness < 0.45) return;
     const isSnow = surfaceType === 'snow';
     const isWet = !isSnow && (wetness > 0.42 || surfaceType === 'wet_turf');
     const isSand = !isSnow && (surfaceType === 'sand' || surfaceType === 'gravel');
     if (!isSnow && !isSand && !isWet && speedRatio < 0.52) return;
-    const colHex = isSnow ? 0xedf4fc : isWet ? 0xd0dfe6 : isSand ? 0xbeb39c : 0x8ea07a;
-    stepParticleMat.color.setHex(colHex);
-    const count = isSnow || isSand ? 3 : 2;
+
+    const colHex = isSnow ? 0xedf4fc : isWet ? 0xd0dfe6 : isSand ? 0xc2b59b : 0x8ea07a;
+    const fx = Math.sin(facingYaw);
+    const fz = Math.cos(facingYaw);
+    const rx = -fz;
+    const rz = fx;
+    const kickBase = (0.28 + speedRatio * 0.72) * (isWet ? 1.15 : isSnow ? 0.92 : 1.0);
+    const count = (isSnow || isSand) && speedRatio > 0.62 ? 4 : isSnow || isSand ? 3 : 2;
+    const drag = isSnow ? 4.4 : isWet ? 2.6 : isSand ? 3.6 : 4.0;
+    const gravity = isSnow ? -0.18 : isWet ? -0.95 : isSand ? -0.22 : -0.12;
+    const baseScale = isSnow ? 1.32 : isSand ? 1.18 : isWet ? 0.88 : 0.92;
+
     for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = (0.18 + Math.random() * 0.36) * (0.55 + speedRatio * 0.65);
-      stepParticles.push({
-        x: pos.x + (Math.random() - 0.5) * 0.08,
-        y: pos.y + 0.05,
-        z: pos.z + (Math.random() - 0.5) * 0.08,
-        vx: Math.cos(ang) * spd,
-        vy: 0.22 + Math.random() * 0.34 * (0.5 + speedRatio * 0.6),
-        vz: Math.sin(ang) * spd,
-        life: 0.36 + Math.random() * 0.22,
-        maxLife: 0.58,
-        scale: isSnow ? 1.25 : isSand ? 1.15 : 0.9,
-      });
-      if (stepParticles.length > STEP_PARTICLE_MAX) stepParticles.shift();
+      const p = stepParticles[stepParticleCursor];
+      stepParticleCursor = (stepParticleCursor + 1) % STEP_PARTICLE_MAX;
+      // Heel-strike plume kicks aft opposite travel heading + slight outward fan per boot side
+      const spreadAngle = (Math.random() - 0.5) * 1.45;
+      const ca = Math.cos(spreadAngle);
+      const sa = Math.sin(spreadAngle);
+      const dirX = -fx * ca + rx * sa;
+      const dirZ = -fz * ca + rz * sa;
+      const spd = kickBase * (0.55 + Math.random() * 0.65);
+      const sideBias = sideSign * (0.08 + Math.random() * 0.14);
+      const maxLife = isSnow
+        ? 0.48 + Math.random() * 0.24
+        : isSand
+          ? 0.44 + Math.random() * 0.22
+          : isWet
+            ? 0.30 + Math.random() * 0.14
+            : 0.34 + Math.random() * 0.18;
+
+      tmpStepColor.setHex(colHex).multiplyScalar(0.92 + Math.random() * 0.16);
+      p.active = true;
+      p.x = pos.x + rx * sideSign * 0.04 + (Math.random() - 0.5) * 0.06;
+      p.y = pos.y + 0.035 + Math.random() * 0.025;
+      p.z = pos.z + rz * sideSign * 0.04 + (Math.random() - 0.5) * 0.06;
+      p.vx = dirX * spd + rx * sideBias;
+      p.vy = (isWet ? 0.38 : 0.20) + Math.random() * 0.28 * (0.5 + speedRatio * 0.65);
+      p.vz = dirZ * spd + rz * sideBias;
+      p.life = maxLife;
+      p.maxLife = maxLife;
+      p.scale = baseScale * (0.85 + Math.random() * 0.32);
+      p.roll = Math.random() * Math.PI * 2;
+      p.spin = (Math.random() - 0.5) * (isSnow ? 1.8 : 2.6);
+      p.drag = drag;
+      p.gravity = gravity;
+      p.r = tmpStepColor.r;
+      p.g = tmpStepColor.g;
+      p.b = tmpStepColor.b;
     }
   }
 
   function updateStepParticles(delta, camera = null) {
     let alive = 0;
-    for (let i = stepParticles.length - 1; i >= 0; i--) {
+    const windDriftX = THREE.MathUtils.clamp(uScarfWind.value.x, 0.0, 2.0) * 0.24;
+    for (let i = 0; i < STEP_PARTICLE_MAX; i++) {
       const p = stepParticles[i];
+      if (!p.active) continue;
       p.life -= delta;
       if (p.life <= 0) {
-        stepParticles.splice(i, 1);
+        p.active = false;
         continue;
       }
-      p.vx *= Math.exp(-delta * 3.8);
-      p.vz *= Math.exp(-delta * 3.8);
-      p.vy += (0.08 - p.vy) * (1 - Math.exp(-delta * 3.5));
+      const dragMul = Math.exp(-delta * p.drag);
+      p.vx = (p.vx - windDriftX) * dragMul + windDriftX;
+      p.vz *= dragMul;
+      p.vy += p.gravity * delta;
+      p.vy *= Math.exp(-delta * 1.4);
       p.x += p.vx * delta;
       p.y += p.vy * delta;
       p.z += p.vz * delta;
-      const age = 1.0 - p.life / p.maxLife;
-      const puffScale = p.scale * (0.45 + age * 1.45) * (1.0 - age * 0.55);
+      p.roll += p.spin * delta;
+
+      const age = THREE.MathUtils.clamp(1.0 - p.life / p.maxLife, 0, 1);
+      const bloom = THREE.MathUtils.smoothstep(age, 0.0, 0.16);
+      const fadeOut = 1.0 - THREE.MathUtils.smoothstep(age, 0.30, 1.0);
+      const puffScale = p.scale * (0.38 + age * 1.55) * (0.45 + bloom * 0.55) * fadeOut;
+
       stepParticleDummy.position.set(p.x, p.y, p.z);
       if (camera) {
         stepParticleDummy.quaternion.copy(camera.quaternion);
       } else {
         stepParticleDummy.rotation.set(0, facingYaw, 0);
       }
-      stepParticleDummy.scale.setScalar(Math.max(0.01, puffScale));
+      tmpStepRollQ.setFromAxisAngle(tmpStepRollAxis, p.roll);
+      stepParticleDummy.quaternion.multiply(tmpStepRollQ);
+      stepParticleDummy.scale.setScalar(Math.max(0.001, puffScale));
       stepParticleDummy.updateMatrix();
-      stepParticlesInst.setMatrixAt(alive++, stepParticleDummy.matrix);
+      stepParticlesInst.setMatrixAt(alive, stepParticleDummy.matrix);
+      tmpStepColor.setRGB(p.r, p.g, p.b);
+      stepParticlesInst.setColorAt(alive, tmpStepColor);
+      alive++;
     }
     stepParticlesInst.count = alive;
     stepParticlesInst.visible = alive > 0;
-    if (alive > 0) stepParticlesInst.instanceMatrix.needsUpdate = true;
+    if (alive > 0) {
+      stepParticlesInst.instanceMatrix.needsUpdate = true;
+      if (stepParticlesInst.instanceColor) stepParticlesInst.instanceColor.needsUpdate = true;
+    }
   }
 
   /**
@@ -1175,7 +1265,26 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     }
     ridingBikeState = next ? bikeState : null;
     if (next && bikeKinematics) ridingBikeKinematics = bikeKinematics;
-    contactShadow.visible = !ridingBike;
+    contactShadow.visible = !ridingBike && !ridingBus;
+  }
+
+  function setRidingBus(active, busPose = null) {
+    const next = Boolean(active);
+    if (next !== ridingBus) {
+      ridingBus = next;
+      if (ridingBus) {
+        if (activeGestureName) {
+          actions.get(activeGestureName)?.setEffectiveWeight(0);
+          activeGestureName = null;
+          activeGestureWeight = 0;
+          activeGestureCancelling = false;
+        }
+        idleTimer = 0;
+      }
+    }
+    ridingBusPose = ridingBus ? busPose : null;
+    contactShadow.visible = !ridingBike && !ridingBus;
+    return ridingBus;
   }
 
   function setQualityTier(tier) {
@@ -1338,8 +1447,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     if (physicsStep) {
       const wp = physicsStep.worldPos;
       const rawFootY = wp.y - FOOT_OFFSET;
-      const isRidingNow = ridingBike || physicsStep.locomotionMode === 'bike';
-      const isVaultingNow = Boolean(physicsStep.vaulting);
+      const isRidingBusNow = ridingBus && Boolean(ridingBusPose?.riding);
+      const isRidingNow = !isRidingBusNow && (ridingBike || physicsStep.locomotionMode === 'bike');
+      const isVaultingNow = !isRidingBusNow && Boolean(physicsStep.vaulting);
       const onTowerSurf = Boolean(physicsStep.onTowerSurface);
 
       // Anchor root cleanly to exact stair tread-center plane / flush deck height (eliminates +13.5 cm capsule-on-ramp float!)
@@ -1384,7 +1494,80 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       let bikeLean = 0;
       let bikeSteer = 0;
 
-      if (isRidingNow) {
+      if (isRidingBusNow && ridingBusPose) {
+        // Seated Bremen BSAG Line 25 passenger pose (hidden in 1st-person cabin, visible through windows in 3rd-person!)
+        contactShadow.visible = false;
+        leftBootShadow.visible = false;
+        rightBootShadow.visible = false;
+
+        facingYaw = ridingBusPose.busYaw;
+        const seatP = ridingBusPose.seatWorldPos;
+        root.position.set(seatP.x, seatP.y - 0.56, seatP.z);
+        root.rotation.set(ridingBusPose.busPitch || 0, facingYaw, ridingBusPose.busRoll || 0, 'YXZ');
+
+        activeGestureName = null;
+        activeGestureWeight = 0;
+        activeGestureCancelling = false;
+        idleTimer = 0;
+        jumpWeight = 0;
+        idleAct?.setEffectiveWeight(1);
+        idleAct?.setEffectiveTimeScale(0.85);
+        walkAct?.setEffectiveWeight(0);
+        runAct?.setEffectiveWeight(0);
+        jumpAct?.setEffectiveWeight(0);
+        watchAct?.setEffectiveWeight(0);
+        lookAct?.setEffectiveWeight(0);
+
+        resetPelvisOffsetBeforeMixer();
+        if (mixer) mixer.update(delta);
+
+        uScarfSpeed.value = 0;
+        uScarfStride.value = 0;
+        uScarfSwing.value = 0;
+
+        root.updateMatrixWorld(true);
+        const fwdX = Math.sin(facingYaw);
+        const fwdZ = Math.cos(facingYaw);
+        tmpCharFwd.set(fwdX, 0, fwdZ).normalize();
+        tmpCharRight.set(-fwdZ, 0, fwdX).normalize();
+        tmpAxis.copy(tmpCharRight).negate();
+
+        if (loaded) {
+          const breath = Math.sin(gestureClock * 1.25);
+          // Relaxed seated posture on red BSAG seat cushion with boots on low-floor deck
+          addWorldBoneRotation(bones.pelvis, tmpAxis, -0.06);
+          addWorldBoneRotation(bones.spine_01, tmpAxis, 0.04);
+          addWorldBoneRotation(bones.spine_02, tmpAxis, 0.03 - breath * 0.012);
+          addWorldBoneRotation(bones.thigh_l, tmpCharRight, 1.42);
+          addWorldBoneRotation(bones.calf_l, tmpAxis, 1.44);
+          addWorldBoneRotation(bones.foot_l, tmpCharRight, 0.08);
+          addWorldBoneRotation(bones.thigh_r, tmpCharRight, 1.42);
+          addWorldBoneRotation(bones.calf_r, tmpAxis, 1.44);
+          addWorldBoneRotation(bones.foot_r, tmpCharRight, 0.08);
+
+          // Relaxed arms resting on thighs
+          addWorldBoneRotation(bones.upperarm_l, tmpCharFwd, -0.14);
+          addWorldBoneRotation(bones.upperarm_l, tmpCharRight, 0.42);
+          addWorldBoneRotation(bones.lowerarm_l, tmpCharRight, 0.56);
+          if (flashlightBlend < 0.85) {
+            const rf = 1.0 - flashlightBlend;
+            addWorldBoneRotation(bones.upperarm_r, tmpCharFwd, 0.14 * rf);
+            addWorldBoneRotation(bones.upperarm_r, tmpCharRight, 0.42 * rf);
+            addWorldBoneRotation(bones.lowerarm_r, tmpCharRight, 0.56 * rf);
+          }
+
+          // Head tracks passenger window/cabin look
+          const camAimYawBus = physicsState.viewYaw + Math.PI;
+          const relLookYawBus = THREE.MathUtils.clamp(shortestAngleDiff(facingYaw, camAimYawBus), -1.05, 1.05);
+          const relLookPitchBus = THREE.MathUtils.clamp(physicsState.viewPitch, -0.4, 0.35);
+          smoothLookYaw += (relLookYawBus - smoothLookYaw) * (1 - Math.exp(-delta * 10));
+          smoothLookPitch += (relLookPitchBus - smoothLookPitch) * (1 - Math.exp(-delta * 10));
+          addWorldBoneRotation(bones.neck_01, tmpWorldUp, smoothLookYaw * 0.35);
+          addWorldBoneRotation(bones.head, tmpWorldUp, smoothLookYaw * 0.55);
+          addWorldBoneRotation(bones.neck_01, tmpCharRight, smoothLookPitch * 0.35);
+          addWorldBoneRotation(bones.head, tmpCharRight, smoothLookPitch * 0.55);
+        }
+      } else if (isRidingNow) {
         const bState = ridingBikeState || physicsStep || physicsState;
         const bKin = ridingBikeKinematics;
         const bio = bKin?.bio || null;
@@ -1569,9 +1752,9 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
           tmpTargetAnkleL.copy(bio.ankleLocalL).applyMatrix4(bKin.tiltWorldMatrix);
           tmpTargetAnkleR.copy(bio.ankleLocalR).applyMatrix4(bKin.tiltWorldMatrix);
 
-          // At standstill, lock left boot sole flush onto actual surveyed terrain height!
+          // At standstill, lock left boot sole flush onto actual rendered road/pavement/terrain height!
           if (bio.leftFootOnGround > 0.05) {
-            const groundLeftY = terrainSystem.sampleTerrainHeight(tmpTargetAnkleL.x, tmpTargetAnkleL.z) + restAnkleHeight;
+            const groundLeftY = sampleGroundH(tmpTargetAnkleL.x, tmpTargetAnkleL.z) + restAnkleHeight;
             tmpTargetAnkleL.y = THREE.MathUtils.lerp(tmpTargetAnkleL.y, groundLeftY, bio.leftFootOnGround);
           }
 
@@ -1693,12 +1876,12 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         const instTurnVel = THREE.MathUtils.clamp(dYaw / Math.max(0.008, delta), -5.0, 5.0);
         smoothTurnVel += (instTurnVel - smoothTurnVel) * (1 - Math.exp(-delta * 7.5));
 
-        // Terrain slope sampling ahead vs behind boots -> authentic uphill/downhill posture
+        // Terrain/pavement slope sampling ahead vs behind boots -> authentic uphill/downhill posture
         const fwdX = Math.sin(facingYaw);
         const fwdZ = Math.cos(facingYaw);
-        const terrainH = terrainSystem.sampleTerrainHeight(wp.x, wp.z);
-        const hAhead = terrainSystem.sampleTerrainHeight(wp.x + fwdX * 0.45, wp.z + fwdZ * 0.45);
-        const hBehind = terrainSystem.sampleTerrainHeight(wp.x - fwdX * 0.45, wp.z - fwdZ * 0.45);
+        const terrainH = sampleGroundH(wp.x, wp.z);
+        const hAhead = sampleGroundH(wp.x + fwdX * 0.45, wp.z + fwdZ * 0.45);
+        const hBehind = sampleGroundH(wp.x - fwdX * 0.45, wp.z - fwdZ * 0.45);
         const slopeAngle = Math.atan2(hAhead - hBehind, 0.90);
         smoothSlopePitch += (THREE.MathUtils.clamp(slopeAngle, -0.35, 0.35) - smoothSlopePitch) * (1 - Math.exp(-delta * 8));
 
@@ -1722,10 +1905,10 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
         contactShadow.scale.set(shadowScale, shadowScale, 1);
         contactShadow.material.opacity = THREE.MathUtils.clamp(1.0 - heightAboveGround * 0.48, 0.20, 1.0);
         if (!inStructure) {
-          const hPosX = terrainSystem.sampleTerrainHeight(wp.x + 0.45, wp.z);
-          const hNegX = terrainSystem.sampleTerrainHeight(wp.x - 0.45, wp.z);
-          const hPosZ = terrainSystem.sampleTerrainHeight(wp.x, wp.z + 0.45);
-          const hNegZ = terrainSystem.sampleTerrainHeight(wp.x, wp.z - 0.45);
+          const hPosX = sampleGroundH(wp.x + 0.45, wp.z);
+          const hNegX = sampleGroundH(wp.x - 0.45, wp.z);
+          const hPosZ = sampleGroundH(wp.x, wp.z + 0.45);
+          const hNegZ = sampleGroundH(wp.x, wp.z - 0.45);
           tmpShadowWorldN.set((hNegX - hPosX) / 0.9, 1.0, (hNegZ - hPosZ) / 0.9).normalize();
           tmpShadowWorldN.applyAxisAngle(tmpWorldUp, -facingYaw);
           tmpShadowSlopeQ.setFromUnitVectors(tmpWorldUp, tmpShadowWorldN);
@@ -2178,11 +2361,11 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
             const rightPlantedNow = rightLift < 0.032 && physicsStep.grounded;
             if (leftPlantedNow && !prevLeftStance && rawSpeed > 0.35) {
               tmpAnklePos.set(tmpAnklePosL.x, leftSupportY, tmpAnklePosL.z);
-              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow);
+              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow, -1);
             }
             if (rightPlantedNow && !prevRightStance && rawSpeed > 0.35) {
               tmpAnklePos.set(tmpAnklePosR.x, rightSupportY, tmpAnklePosR.z);
-              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow);
+              spawnStepPuff(tmpAnklePos, physicsStep.surfaceType, THREE.MathUtils.clamp(smoothSpeed / 4.5, 0, 1), wetNow, 1);
             }
             prevLeftStance = leftPlantedNow;
             prevRightStance = rightPlantedNow;
@@ -2505,13 +2688,22 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
       const isThird = cameraMode === 'third';
       const reduceMotion = Boolean(physicsStep.reduceMotion);
       root.visible = isThird;
-      if (!isThird || isRidingNow) {
+      if (!isThird || isRidingNow || isRidingBusNow) {
         leftBootShadow.visible = false;
         rightBootShadow.visible = false;
       }
 
       if (camera && cameraRig) {
-        if (isThird) {
+        if (isRidingBusNow && ridingBusPose) {
+          cameraRig.updateBusPassenger(delta, {
+            busPose: ridingBusPose,
+            cameraMode,
+            viewYaw: physicsState.viewYaw,
+            viewPitch: physicsState.viewPitch,
+            reduceMotion,
+            nowSec: gestureClock,
+          });
+        } else if (isThird) {
           cameraRig.updateThirdPerson(delta, {
             worldPos: wp,
             footY,
@@ -2576,6 +2768,8 @@ export function createCharacterSystem(scene, terrainSystem, renderer = null, opt
     toggleFlashlight,
     setRidingBike,
     isRidingBike: () => ridingBike,
+    setRidingBus,
+    isRidingBus: () => ridingBus,
     setQualityTier,
     triggerGesture,
     getActiveGesture: () => activeGestureName,

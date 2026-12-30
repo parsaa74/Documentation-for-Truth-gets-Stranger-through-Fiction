@@ -9,6 +9,7 @@ import {
 } from './config/site.js';
 import { WeatherController } from './data/weather.js';
 import { createWorldRenderer, detectDefaultQualityTier } from './engine/renderer.js';
+import { setWorldPbrWeather } from './engine/pbrTextures.js';
 import { createCameraRig } from './engine/cameraRig.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
@@ -21,7 +22,10 @@ import { createCharacterSystem } from './world/character.js';
 import { createSleepingHorseSystem } from './world/sleepingHorse.js';
 import { createBremen2026System } from './world/bremen2026.js';
 import { createNpcSystem } from './world/npcs.js';
+import { createProRoadCyclistSystem } from './world/proRoadCyclists.js';
+import { createScheduleResult, evaluateNpcSchedule } from './world/npcSchedule.js';
 import { createBicycleSystem } from './world/bicycle.js';
+import { createEcosystemBrain } from './world/ecosystemBrain.js';
 import { createGameplaySystem } from './game/gameplay.js';
 import { getLang, setLang, onLangChange, t } from './game/i18n.js';
 import { createPhysicsWorld } from './physics/worldPhysics.js';
@@ -99,6 +103,7 @@ async function bootstrap() {
 
   // 4. Rebuilt Photo-Grounded Roads, Bremen Red-Brick Cycleways, Bus 25, Führring, Stables & Places
   const roadsAndPlaces = createRoadsAndPlacesSystem(scene, terrain, { deferAssets: isTitleInitial });
+  terrain.registerSurfaceHeightSampler(roadsAndPlaces.sampleSurfaceHeight);
 
   // 4b. Real 2025/2026 Galopprennbahn Site Elements (Zielpfosten, Flatterweg, GaloppGarten, Draußenschule,
   //     BogenErfahrung, Biergarten & Playground, Kassenhäuschen, Golf-Point Driving Range, Riding Arenas)
@@ -127,12 +132,27 @@ async function bootstrap() {
 
   // 8C. Modern 2026 Bremen Vehicles, Live Ludwig-Roselius-Allee Traffic, BSAG eCitaro Bus 25 & Streetscape
   const bremen2026 = createBremen2026System(scene, terrain, terrain.natureData, { deferAssets: isTitleInitial });
+  const busSystem = bremen2026.busSystem;
 
-  // 8D. Living 2026 Bremen NPCs (5 named interactive locals, joggers, dog walker, red-brick cycleway cyclists)
-  const npcs = createNpcSystem(scene, terrain, terrain.natureData, { deferAssets: isTitleInitial });
+  // 8D. Living 2026 Bremen NPCs (5 named interactive locals, joggers, dog walker, law-abiding red-brick cycleway cyclists)
+  const npcs = createNpcSystem(scene, terrain, terrain.natureData, {
+    deferAssets: isTitleInitial,
+    lraCycleways: roadsAndPlaces.getLraCycleways(),
+  });
+
+  // 8D-2. Galopprennbahn Flatterweg Pro Road Cyclists (club Rennradfahrer in full pro team cycling kits!)
+  const _proSched = createScheduleResult();
+  const proCyclists = createProRoadCyclistSystem(scene, terrain, terrain.natureData, {
+    deferAssets: isTitleInitial,
+    qualityTier: initialTier,
+    isPresentFn: (c, ctx) => evaluateNpcSchedule(c.id, null, ctx?.weatherState || weatherState, _proSched).present,
+  });
 
   // 8E. Rideable Bremen E-Bicycles (3 stations + kickstand + dusk StVZO lighting)
   const bicycle = createBicycleSystem(scene, terrain, { deferAssets: isTitleInitial });
+
+  // 8F. Shared Living Ecosystem Brain (traffic signals, vehicle IDM perception, cyclist/pedestrian/wildlife stimuli)
+  const ecosystem = createEcosystemBrain();
 
   // 9. Rapier3D WASM Physics Engine (deferred on title screen for instant reveal)
   if (!isTitleInitial && dom.loadingText) {
@@ -163,6 +183,8 @@ async function bootstrap() {
     for (let i = 0; i < veh.length; i++) combinedDynamicObstacles.push(veh[i]);
     const people = npcs.getDynamicObstacles();
     for (let i = 0; i < people.length; i++) combinedDynamicObstacles.push(people[i]);
+    const proObs = proCyclists.getDynamicObstacles();
+    for (let i = 0; i < proObs.length; i++) combinedDynamicObstacles.push(proObs[i]);
     return combinedDynamicObstacles;
   });
 
@@ -170,6 +192,7 @@ async function bootstrap() {
   const soundscape = createSoundscape();
   atmosphere.onLightning(({ intensity, distM, delaySec }) => {
     soundscape.triggerThunder(intensity, distM, delaySec);
+    ecosystem.emitStimulus('thunder', TOWER_POSITION.x, TOWER_POSITION.z, 480.0, Math.max(0.75, intensity), 3.6);
   });
 
   // 11. Live Lower-Right Georeferenced Minimap
@@ -186,6 +209,7 @@ async function bootstrap() {
     }
     nature.setQualityTier(activeTier);
     npcs.setQualityTier(activeTier);
+    proCyclists.setQualityTier(activeTier);
     bremen2026.setQualityTier(activeTier);
     character.setQualityTier(activeTier);
     return activeTier;
@@ -203,6 +227,7 @@ async function bootstrap() {
       character.loadModel(),
       bremen2026.hydrateAssets(),
       npcs.hydrateAssets(),
+      proCyclists.hydrateAssets(),
       roadsAndPlaces.hydrateAssets(),
       bicycle.hydrateAssets(),
     ]);
@@ -415,7 +440,224 @@ async function bootstrap() {
     dom.bikeHud.setAttribute('aria-hidden', String(!visible));
   }
 
+  let preBusCameraMode = 'third';
+  let lastBusYaw = 0;
+  let lastBusHudSig = '';
+
+  function wrapAngleDiff(a, b) {
+    let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+
+  function syncBusHudVisibility(visible) {
+    if (!dom.busHud) return;
+    const show = Boolean(visible);
+    dom.busHud.hidden = !show;
+    dom.busHud.classList.toggle('active', show);
+    dom.busHud.setAttribute('aria-hidden', String(!show));
+    if (!show) lastBusHudSig = '';
+  }
+
+  function syncBusHud(pose) {
+    if (!dom.busHud || !pose?.riding) {
+      syncBusHudVisibility(false);
+      return;
+    }
+    const lang = getLang();
+    const seatShort = lang === 'de' ? pose.seat.shortDe : pose.seat.shortEn;
+    const stopKicker = pose.stopped && pose.currentStopName ? t('bus.atStop') : t('bus.nextStop');
+    const stopVal = pose.stopped && pose.currentStopName
+      ? pose.currentStopName
+      : `${pose.nextStopName} · ${pose.nextStopDistM} m`;
+    const ticketTxt =
+      pose.ticketStatus === 'bob'
+        ? t('bus.ticketBob')
+        : pose.ticketStatus === 'einzelticket'
+          ? t('bus.ticketEinzel')
+          : t('bus.ticketUnvalidated');
+    const speedInt = Math.round(pose.speedKmh);
+    const sig = `${lang}|${pose.destination}|${pose.haltewunsch}|${pose.midBlockStopRequested}|${pose.doorsOpen}|${pose.vordereinstieg}|${pose.betweenStopsAllowed}|${pose.ticketStatus}|${seatShort}|${stopKicker}|${stopVal}|${speedInt}`;
+    if (sig === lastBusHudSig) return;
+    lastBusHudSig = sig;
+
+    if (dom.busDestVal) dom.busDestVal.textContent = pose.destination;
+    if (dom.busViaVal) dom.busViaVal.textContent = `${pose.via} · ${pose.clockLabel}`;
+    if (dom.busSpeedVal) dom.busSpeedVal.textContent = String(speedInt);
+    if (dom.busNextStopLabel) dom.busNextStopLabel.textContent = stopKicker;
+    if (dom.busNextStopVal) dom.busNextStopVal.textContent = stopVal;
+
+    if (dom.busStopReqBadge) {
+      const showReq = Boolean(pose.haltewunsch || pose.midBlockStopRequested);
+      dom.busStopReqBadge.hidden = !showReq;
+      dom.busStopReqBadge.textContent = t('bus.stopRequested');
+    }
+    if (dom.busTicketBadge) {
+      dom.busTicketBadge.textContent = ticketTxt;
+      dom.busTicketBadge.classList.toggle('is-valid', pose.ticketStatus !== 'none');
+    }
+    if (dom.busEveningBadge) {
+      const showEv = Boolean(pose.vordereinstieg || pose.betweenStopsAllowed);
+      dom.busEveningBadge.hidden = !showEv;
+      dom.busEveningBadge.textContent = pose.vordereinstieg ? t('bus.eveningRule') : t('bus.betweenStopsRule');
+    }
+    if (dom.btnBusStop) {
+      dom.btnBusStop.classList.toggle('is-requested', Boolean(pose.haltewunsch || pose.midBlockStopRequested));
+    }
+    if (dom.btnBusStopLabel) {
+      dom.btnBusStopLabel.textContent =
+        pose.haltewunsch && pose.betweenStopsAllowed && !pose.midBlockStopRequested && !pose.stopped
+          ? t('bus.btnStopMidBlock')
+          : t('bus.btnStop');
+    }
+    if (dom.btnBusTicketLabel) dom.btnBusTicketLabel.textContent = t('bus.btnTicket');
+    if (dom.btnBusSeatLabel) dom.btnBusSeatLabel.textContent = t('bus.btnSeat', { seat: seatShort });
+    if (dom.btnBusExit) {
+      dom.btnBusExit.classList.toggle('is-ready', Boolean(pose.doorsOpen));
+    }
+    if (dom.btnBusExitLabel) {
+      dom.btnBusExitLabel.textContent = pose.doorsOpen ? t('bus.btnAlightReady') : t('bus.btnAlight');
+    }
+  }
+
+  function boardBus(busIndexOrTarget = null) {
+    if (!busSystem) return false;
+    if (busSystem.isRiding()) return true;
+    triggerDeferredHydration();
+    if (bicycle.isRiding()) dismountBike(true);
+    gameplay.closeDialogue();
+    setJournalOpen(false);
+    setProjectorPanelOpen(false);
+    closePlacard();
+
+    preBusCameraMode = character.getCameraMode();
+    const res = busSystem.boardBus(busIndexOrTarget, {
+      playerPos: physics.state.worldPos,
+      firstPerson: true,
+    });
+    if (!res?.ok) return false;
+
+    const pose = res.pose;
+    character.setCameraMode('first');
+    if (dom.optCameraMode) dom.optCameraMode.value = 'first';
+    physics.setLocomotionMode('bus');
+    lastBusYaw = pose.busYaw;
+    const initYaw = pose.busYaw + Math.PI + (pose.lookYawOffset || 0);
+    physics.state.yaw = initYaw;
+    physics.state.viewYaw = initYaw;
+    physics.state.pitch = -0.04;
+    physics.state.viewPitch = -0.04;
+    character.setRidingBus(true, pose);
+    character.resetCameraSmooth(62);
+    syncBusHudVisibility(true);
+    syncBusHud(pose);
+    soundscape.playBusTransitChime();
+    showToast(
+      res.vordereinstieg
+        ? t('toast.busBoardedFront', { dest: res.destination })
+        : t('toast.busBoarded', { dest: res.destination }),
+      'info'
+    );
+    return true;
+  }
+
+  function alightBus(force = false, silent = false) {
+    if (!busSystem || !busSystem.isRiding()) return false;
+    const res = busSystem.alightBus(force);
+    if (!res.ok) {
+      if (res.reason === 'moving' && res.haltewunschTriggered) {
+        soundscape.playBusHaltewunsch();
+        syncBusHud(busSystem.getPassengerPose());
+        if (!silent) {
+          showToast(
+            res.midBlock
+              ? t('toast.busMidBlockRequested')
+              : t('toast.busMovingExit', { stop: res.nextStopName }),
+            'info'
+          );
+        }
+      }
+      return false;
+    }
+
+    physics.setLocomotionMode('foot');
+    character.setRidingBus(false, null);
+    const restoreMode = preBusCameraMode === 'first' ? 'first' : 'third';
+    character.setCameraMode(restoreMode);
+    if (dom.optCameraMode) dom.optCameraMode.value = restoreMode;
+
+    const gy = terrain.sampleVisualGroundHeight(res.x, res.z);
+    const eye = new THREE.Vector3(res.x, gy + 1.72, res.z);
+    const outX = Math.sin(res.outwardYaw);
+    const outZ = Math.cos(res.outwardYaw);
+    const look = new THREE.Vector3(res.x + outX * 10, gy + 1.62, res.z + outZ * 10);
+    physics.teleportEye(eye, look);
+    character.setPoseAt(res.x, res.z, res.outwardYaw, gy);
+    character.resetCameraSmooth();
+    syncBusHudVisibility(false);
+    if (!silent) {
+      showToast(t('toast.busAlighted', { stop: res.stopName }), 'info');
+    }
+    return true;
+  }
+
+  function requestBusStop() {
+    if (!busSystem || !busSystem.isRiding()) return null;
+    const res = busSystem.requestStop();
+    if (!res?.ok) return res;
+    if (!res.alreadyStopped) {
+      soundscape.playBusHaltewunsch();
+      showToast(
+        res.midBlock
+          ? t('toast.busMidBlockRequested')
+          : t('toast.busStopRequested', { stop: res.stopName }),
+        'info'
+      );
+    }
+    syncBusHud(busSystem.getPassengerPose());
+    return res;
+  }
+
+  function validateBusTicket() {
+    if (!busSystem || !busSystem.isRiding()) return null;
+    const res = busSystem.validateTicket();
+    if (!res?.ok) return res;
+    soundscape.playBusEntwerter(res.kind);
+    showToast(
+      res.ticketStatus === 'bob' ? t('toast.busTicketBob') : t('toast.busTicketStamped'),
+      'discovery'
+    );
+    syncBusHud(busSystem.getPassengerPose());
+    return res;
+  }
+
+  function cycleBusSeat(dir = 1) {
+    if (!busSystem || !busSystem.isRiding()) return null;
+    const res = busSystem.cycleSeat(dir);
+    if (!res?.pose) return null;
+    const pose = res.pose;
+    const nextYaw = pose.busYaw + Math.PI + (pose.lookYawOffset || 0);
+    physics.state.yaw = nextYaw;
+    physics.state.viewYaw = nextYaw;
+    physics.state.pitch = -0.04;
+    physics.state.viewPitch = -0.04;
+    character.setRidingBus(true, pose);
+    syncBusHud(pose);
+    const label = getLang() === 'de' ? res.seat.labelDe : res.seat.labelEn;
+    showToast(t('toast.busSeatChanged', { seat: label }), 'info');
+    return res;
+  }
+
+  dom.btnBusStop?.addEventListener('click', () => requestBusStop());
+  dom.btnBusTicket?.addEventListener('click', () => validateBusTicket());
+  dom.btnBusSeat?.addEventListener('click', () => cycleBusSeat(1));
+  dom.btnBusExit?.addEventListener('click', () => alightBus(false));
+
   function mountBike(stationIndexOrTarget = null) {
+    if (busSystem?.isRiding()) {
+      showToast(t('toast.busAlightBeforeBike'), 'warn');
+      return false;
+    }
     if (physics.isInsideTowerOrStairs(physics.state.worldPos)) {
       showToast(t('toast.bikeStepOutside'), 'warn');
       return false;
@@ -443,19 +685,23 @@ async function bootstrap() {
 
     if (!mounted) return false;
 
-    const gy = terrain.sampleTerrainHeight(mounted.position.x, mounted.position.z);
+    const gy = terrain.sampleVisualGroundHeight(mounted.position.x, mounted.position.z);
     const eye = new THREE.Vector3(mounted.position.x, gy + 1.72, mounted.position.z);
     const fwdX = Math.sin(mounted.yaw);
     const fwdZ = Math.cos(mounted.yaw);
     const look = new THREE.Vector3(mounted.position.x + fwdX * 12, gy + 1.62, mounted.position.z + fwdZ * 12);
     physics.teleportEye(eye, look);
     physics.setLocomotionMode('bike', mounted.yaw);
-    character.setRidingBike(true, {
-      bikeHeading: mounted.yaw,
-      bikeSpeed: 0,
-      bikeLean: 0,
-      bikeSteer: 0,
-    });
+    character.setRidingBike(
+      true,
+      {
+        bikeHeading: mounted.yaw,
+        bikeSpeed: 0,
+        bikeLean: 0,
+        bikeSteer: 0,
+      },
+      bicycle.getActiveBikeKinematics()
+    );
     syncBikeHudVisibility(true);
     if (dom.bikeSpeedVal) dom.bikeSpeedVal.textContent = '0.0';
     gameplay.recordBikeRidden();
@@ -470,7 +716,7 @@ async function bootstrap() {
     physics.setLocomotionMode('foot');
     character.setRidingBike(false, null);
 
-    const gy = terrain.sampleTerrainHeight(stepOff.x, stepOff.z);
+    const gy = terrain.sampleVisualGroundHeight(stepOff.x, stepOff.z);
     const eye = new THREE.Vector3(stepOff.x, gy + 1.72, stepOff.z);
     const lookX = stepOff.x - Math.sin(physics.state.viewYaw) * 10;
     const lookZ = stepOff.z - Math.cos(physics.state.viewYaw) * 10;
@@ -485,13 +731,18 @@ async function bootstrap() {
 
   function ringBikeBell() {
     bellCount++;
+    bicycle.triggerBellPulse?.();
     soundscape.playBell();
+    if (appState === 'playing') {
+      ecosystem.emitStimulus('bike_bell', physics.state.worldPos.x, physics.state.worldPos.z, 18.0, 1.0, 2.5);
+    }
     return bellCount;
   }
 
   function teleportToTowerFloor(floorIndex = 0) {
     triggerDeferredHydration();
     if (bicycle.isRiding()) dismountBike(true);
+    if (busSystem?.isRiding()) alightBus(true, true);
     const idx = THREE.MathUtils.clamp(Math.round(Number(floorIndex) || 0), 0, TOWER_STORY_FLOORS.length - 1);
     const floorY = TOWER_STORY_FLOORS[idx];
     const localX = idx === 2 ? -1.1 : 0.0;
@@ -514,6 +765,7 @@ async function bootstrap() {
     canvas: dom.canvas,
     architecture,
     bicycle,
+    busSystem,
     onJournalChange: renderJournal,
     onToast: (msg) => showToast(msg, 'discovery'),
     onDialogueChange: renderDialogue,
@@ -523,6 +775,7 @@ async function bootstrap() {
     onOpenProjectorDesk: () => setProjectorPanelOpen(true),
     onOpenPlacard: (p) => (p ? openPlacard(p) : closePlacard()),
     onMountBike: (target) => mountBike(target),
+    onBoardBus: (target) => boardBus(target),
     onVoiceLine: (npcId, text, worldPos, lang) => soundscape.playNpcVoice(npcId, text, worldPos, lang),
     onVoiceStop: () => soundscape.stopNpcVoice(),
   });
@@ -588,6 +841,9 @@ async function bootstrap() {
 
   function triggerFieldPhoto() {
     soundscape.playShutter();
+    if (appState === 'playing') {
+      ecosystem.emitStimulus('camera_shutter', physics.state.worldPos.x, physics.state.worldPos.z, 13.0, 0.85, 2.2);
+    }
     if (dom.shutterFlash) {
       dom.shutterFlash.classList.add('flash');
       requestAnimationFrame(() => {
@@ -598,10 +854,15 @@ async function bootstrap() {
   }
 
   function triggerPrimaryInteract() {
+    if (busSystem?.isRiding()) {
+      const ok = alightBus(false);
+      return { action: ok ? 'bus-alight' : 'bus-stop-requested' };
+    }
     const nearDoor = physics.nearestRearDoor();
     const extra = {
       placardOpen: Boolean(activePlacard),
       ridingBike: bicycle.isRiding(),
+      ridingBus: Boolean(busSystem?.isRiding()),
       playerFootY: physics.state.worldPos.y - 0.90,
     };
     return gameplay.triggerInteract(physics.state.worldPos, nearDoor, weatherState, extra);
@@ -619,6 +880,7 @@ async function bootstrap() {
 
   function applyWeather(state) {
     weatherState = state;
+    setWorldPbrWeather(state.wetness ?? 0, state.snowCover ?? 0);
     atmosphere.updateFromWeather(state);
     terrain.updateFromWeather(state);
     nature.updateFromWeather(state);
@@ -724,9 +986,12 @@ async function bootstrap() {
       document.body.classList.remove('has-door-prompt');
       dom.doorPrompt?.classList.remove('active');
       syncBikeHudVisibility(false);
+      syncBusHudVisibility(false);
       if (document.pointerLockElement === dom.canvas) {
         document.exitPointerLock?.();
       }
+    } else if (currentView === 'pov' && busSystem?.isRiding()) {
+      syncBusHudVisibility(true);
     } else if (currentView === 'pov' && bicycle.isRiding()) {
       syncBikeHudVisibility(true);
     }
@@ -772,6 +1037,9 @@ async function bootstrap() {
 
     if (name !== 'pov' && bicycle.isRiding()) {
       dismountBike(true);
+    }
+    if (name !== 'pov' && busSystem?.isRiding()) {
+      alightBus(true, true);
     }
     if (name !== 'projector' && name !== 'pov' && projectorDeskOpen) {
       setProjectorPanelOpen(false);
@@ -922,6 +1190,7 @@ async function bootstrap() {
     gameplay.closeDialogue();
     if (appState === 'paused') {
       if (bicycle.isRiding()) dismountBike(true);
+      if (busSystem?.isRiding()) alightBus(true, true);
       if (currentView === 'golf') {
         golf?.deactivate();
         document.body.classList.remove('golf-mode');
@@ -985,6 +1254,10 @@ async function bootstrap() {
   // Options Controls Wiring
   dom.optCameraMode?.addEventListener('change', () => {
     character.setCameraMode(dom.optCameraMode.value);
+    if (busSystem?.isRiding()) {
+      busSystem.setInteriorWindowClarity(dom.optCameraMode.value === 'first');
+      character.resetCameraSmooth();
+    }
   });
   dom.optActivity?.addEventListener('change', () => {
     const val = dom.optActivity.value;
@@ -1016,7 +1289,7 @@ async function bootstrap() {
   let nightHintShown = false;
   let nightHintTimer = null;
   function maybeShowNightHint() {
-    if (nightHintShown || appState !== 'playing' || character.isFlashlightOn()) return;
+    if (nightHintShown || appState !== 'playing' || character.isFlashlightOn() || busSystem?.isRiding()) return;
     if ((weatherState?.daylight ?? 1) < 0.14) {
       nightHintShown = true;
       dom.nightHint?.classList.add('active');
@@ -1257,7 +1530,7 @@ async function bootstrap() {
   function isInteractiveHudTarget(target) {
     return Boolean(
       target?.closest?.(
-        'button, input, select, a, .options-sheet.open, .journal-sheet.open, .projector-panel:not([hidden]), .dialogue-box.open, .minimap-wrap'
+        'button, input, select, a, .options-sheet.open, .journal-sheet.open, .projector-panel:not([hidden]), .dialogue-box.open, .minimap-wrap, .bus-hud'
       )
     );
   }
@@ -1555,6 +1828,10 @@ async function bootstrap() {
       const next = character.getCameraMode() === 'third' ? 'first' : 'third';
       character.setCameraMode(next);
       if (dom.optCameraMode) dom.optCameraMode.value = next;
+      if (busSystem?.isRiding()) {
+        busSystem.setInteriorWindowClarity(next === 'first');
+        character.resetCameraSmooth();
+      }
       return;
     }
     if (e.code === 'KeyL' && !e.repeat && currentView === 'pov' && !isFreeLookBlocked()) {
@@ -1567,7 +1844,7 @@ async function bootstrap() {
       toggleFlashlightAction();
       return;
     }
-    if (e.code === 'KeyH' && !e.repeat && currentView === 'pov' && !bicycle.isRiding()) {
+    if (e.code === 'KeyH' && !e.repeat && currentView === 'pov' && !bicycle.isRiding() && !busSystem?.isRiding()) {
       character.triggerGesture();
       return;
     }
@@ -1640,6 +1917,34 @@ async function bootstrap() {
       return;
     }
     if (activePlacard || projectorDeskOpen || journalOpen) {
+      return;
+    }
+    if (busSystem?.isRiding()) {
+      if (e.code === 'Space' && !e.repeat) {
+        requestBusStop();
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'KeyX' && !e.repeat) {
+        validateBusTicket();
+        e.preventDefault();
+        return;
+      }
+      if ((e.code === 'KeyQ' || e.code === 'KeyD' || e.code === 'ArrowRight') && !e.repeat) {
+        cycleBusSeat(1);
+        e.preventDefault();
+        return;
+      }
+      if ((e.code === 'KeyA' || e.code === 'ArrowLeft') && !e.repeat) {
+        cycleBusSeat(-1);
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'KeyB' && !e.repeat) {
+        showToast(t('toast.busAlightBeforeBike'), 'warn');
+        e.preventDefault();
+        return;
+      }
       return;
     }
     if (e.code === 'KeyB' && !e.repeat && !gameplay.isDialogueOpen()) {
@@ -1753,6 +2058,8 @@ async function bootstrap() {
     sleepingHorse,
     bremen2026,
     npcs,
+    proCyclists,
+    ecosystem,
     bicycle,
     physics,
     gameplay,
@@ -1787,6 +2094,11 @@ async function bootstrap() {
       mountBike,
       dismountBike,
       ringBikeBell,
+      boardBus,
+      alightBus,
+      requestBusStop,
+      validateBusTicket,
+      cycleBusSeat,
       setProjectorPanelOpen,
       openPlacard,
       closePlacard,
@@ -1841,6 +2153,23 @@ async function bootstrap() {
     let mapYaw = physics.state.viewYaw;
     let physicsStep = null;
     let activeInteractCtx = null;
+    let trafficPreStepped = false;
+
+    const playerLiveEarly = appState === 'playing' && currentView === 'pov';
+    if (playerLiveEarly && busSystem?.isRiding()) {
+      // ZERO 1-frame lag: step ecosystem, Ampeln & BSAG Bus 25 BEFORE camera & seated character update!
+      ecosystem.beginFrame(delta, nowSec, {
+        active: true,
+        pos: physics.state.worldPos,
+        yaw: physics.state.viewYaw,
+        ridingBike: false,
+        flashlightOn: character.isFlashlightOn(),
+        sprinting: false,
+      });
+      roadsAndPlaces.updateTrafficSignals(ecosystem.signalState);
+      bremen2026.update(delta, weatherState, camera.position, ecosystem, soundscape, physics.state.worldPos);
+      trafficPreStepped = true;
+    }
 
     if (appState === 'title' || appState === 'exited') {
       cameraRig.updateTitle(nowSec, openingCamBase, openingTargetBase, reduceMotion);
@@ -1874,7 +2203,9 @@ async function bootstrap() {
         }
       }
       const isThird = character.getCameraMode() === 'third';
-      const stepCam = isThird ? dummyCamObj : camera;
+      // Always step physics against dummyCamObj so cameraRig.updateFirstPerson owns 1st-person
+      // FOV, head-stabilized roll, and projection updates with zero per-frame fight or double-roll.
+      const stepCam = dummyCamObj;
       const touchMove = touchControls.getMoveInput();
       const analogMove =
         touchMove.active && !activePlacard && !projectorDeskOpen && !journalOpen
@@ -1882,6 +2213,22 @@ async function bootstrap() {
           : autoWalk && !isFreeLookBlocked()
             ? { forward: 1, strafe: 0, sprint: movementKeys.has('ShiftLeft') || movementKeys.has('ShiftRight') }
             : null;
+
+      const isRidingBus = Boolean(busSystem?.isRiding());
+      let liveBusPose = null;
+      if (isRidingBus) {
+        liveBusPose = busSystem.getPassengerPose();
+        busSystem.setInteriorWindowClarity(character.getCameraMode() === 'first');
+        // Gently turn passenger gaze along bus curves & Vahrer Str. / Hinter dem Rennplatz turnarounds
+        const dBusYaw = wrapAngleDiff(lastBusYaw, liveBusPose.busYaw);
+        lastBusYaw = liveBusPose.busYaw;
+        if (Math.abs(dBusYaw) < 0.8) {
+          physics.state.yaw += dBusYaw;
+          physics.state.viewYaw += dBusYaw;
+        }
+        syncBusHudVisibility(true);
+        syncBusHud(liveBusPose);
+      }
 
       const pov = physics.step(
         delta,
@@ -1892,16 +2239,25 @@ async function bootstrap() {
         (surface, runMix) => {
           soundscape.triggerFootstep(surface, runMix);
         },
-        analogMove
+        analogMove,
+        liveBusPose
       );
       physicsStep = pov;
 
-      if (bicycle.isRiding()) {
-        // Update bicycle physics/sway/world-matrices BEFORE character IK for zero 1-frame lag!
-        bicycle.update(delta, nowSec, pov.worldPos, pov, weatherState);
-        character.setRidingBike(true, pov, bicycle.getActiveBikeKinematics());
-        if (dom.bikeSpeedVal) {
-          dom.bikeSpeedVal.textContent = (Math.abs(pov.bikeSpeed || 0) * 3.6).toFixed(1);
+      if (isRidingBus && liveBusPose) {
+        character.setRidingBus(true, liveBusPose);
+      } else {
+        if (!isThird) {
+          camera.position.copy(pov.eyePos);
+          camera.rotation.set(physics.state.viewPitch, physics.state.viewYaw, 0, 'YXZ');
+        }
+        if (bicycle.isRiding()) {
+          // Update bicycle physics/sway/world-matrices BEFORE character IK for zero 1-frame lag!
+          bicycle.update(delta, nowSec, pov.worldPos, pov, weatherState);
+          character.setRidingBike(true, pov, bicycle.getActiveBikeKinematics());
+          if (dom.bikeSpeedVal) {
+            dom.bikeSpeedVal.textContent = (Math.abs(pov.bikeSpeed || 0) * 3.6).toFixed(1);
+          }
         }
       }
 
@@ -1918,18 +2274,23 @@ async function bootstrap() {
       if (pov.speed > 0.1) {
         projection.injectMotion(THREE.MathUtils.lerp(0.35, 1, Math.min(1, pov.speed / 6.4)));
       }
-      const nearDoor = physics.nearestRearDoor();
-      activeInteractCtx = gameplay.getInteractionContext(pov.worldPos, nearDoor, {
-        placardOpen: Boolean(activePlacard),
-        ridingBike: bicycle.isRiding(),
-        playerFootY: pov.worldPos.y - 0.90,
-      });
-      if (!activeInteractCtx && !bicycle.isRiding() && !pov.vaulting && physics.getNearbyVaultableFence()) {
-        activeInteractCtx = {
-          type: 'vault',
-          key: t('prompt.spaceKey'),
-          label: t('prompt.jumpFence'),
-        };
+      if (isRidingBus) {
+        activeInteractCtx = null;
+      } else {
+        const nearDoor = physics.nearestRearDoor();
+        activeInteractCtx = gameplay.getInteractionContext(pov.worldPos, nearDoor, {
+          placardOpen: Boolean(activePlacard),
+          ridingBike: bicycle.isRiding(),
+          ridingBus: false,
+          playerFootY: pov.worldPos.y - 0.90,
+        });
+        if (!activeInteractCtx && !bicycle.isRiding() && !pov.vaulting && physics.getNearbyVaultableFence()) {
+          activeInteractCtx = {
+            type: 'vault',
+            key: t('prompt.spaceKey'),
+            label: t('prompt.jumpFence'),
+          };
+        }
       }
       setDoorPrompt(activeInteractCtx);
     } else if (currentView === 'golf') {
@@ -1994,22 +2355,76 @@ async function bootstrap() {
     weatherCtrl.tick(delta);
     architecture.updateDoors(delta);
     realSiteElements.update(delta, nowSec, weatherState);
-    sleepingHorse.update(nowSec, weatherState, camera.position);
-    bremen2026.update(delta, weatherState, camera.position);
-    npcs.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, weatherState, camera.position);
+
+    // Step shared living ecosystem blackboard BEFORE vehicles, NPCs, cyclists, wildlife & sleeping horse!
+    const playerLive = appState === 'playing' && currentView === 'pov';
+    if (!trafficPreStepped) {
+      ecosystem.beginFrame(delta, nowSec, {
+        active: playerLive,
+        pos: physics.state.worldPos,
+        yaw: physics.state.viewYaw,
+        ridingBike: bicycle.isRiding(),
+        flashlightOn: character.isFlashlightOn(),
+        sprinting: Boolean(physicsStep?.sprinting || (physicsStep?.speed || 0) > 3.6),
+      });
+      roadsAndPlaces.updateTrafficSignals(ecosystem.signalState);
+      bremen2026.update(
+        delta,
+        weatherState,
+        camera.position,
+        ecosystem,
+        soundscape,
+        playerLive ? physics.state.worldPos : null
+      );
+    }
+    npcs.update(
+      delta,
+      nowSec,
+      appState === 'playing' ? physics.state.worldPos : null,
+      weatherState,
+      camera.position,
+      ecosystem,
+      soundscape,
+      sleepingHorse.worldPosition
+    );
+    proCyclists.update(
+      delta,
+      nowSec,
+      appState === 'playing' ? physics.state.worldPos : null,
+      weatherState,
+      camera.position,
+      ecosystem,
+      soundscape
+    );
+    sleepingHorse.update(nowSec, weatherState, camera.position, ecosystem);
     if (!bicycle.isRiding() || currentView !== 'pov' || appState !== 'playing') {
       bicycle.update(delta, nowSec, appState === 'playing' ? physics.state.worldPos : null, physicsStep, weatherState);
     }
     gameplay.update(nowSec, appState === 'playing' ? physics.state.worldPos : null);
     atmosphere.update(delta, weatherState);
-    nature.update(delta, nowSec, weatherState, camera.position, playerPos, golf ? golf.getBallPhysicsState() : null);
+    nature.update(
+      delta,
+      nowSec,
+      weatherState,
+      camera.position,
+      playerPos,
+      golf ? golf.getBallPhysicsState() : null,
+      ecosystem,
+      soundscape
+    );
 
     const projRes = projection.update(delta, now, isInsideTower);
+
+    const npcSnap = npcs.getAudioSnapshot(camera.position);
+    const proSnap = proCyclists.getAudioSnapshot(camera.position);
+    if (proSnap.nearestCyclist && (!npcSnap.nearestCyclist || proSnap.nearestCyclist.dist < npcSnap.nearestCyclist.dist)) {
+      npcSnap.nearestCyclist = proSnap.nearestCyclist;
+    }
 
     const spatialCtx = {
       camera,
       bremen2026Snap: bremen2026.getAudioSnapshot(camera.position),
-      npcSnap: npcs.getAudioSnapshot(camera.position),
+      npcSnap,
       natureSnap: nature.getAudioSnapshot(camera.position),
       projectionState: projRes,
       sleepingHorsePos: sleepingHorse.worldPosition,
@@ -2023,14 +2438,15 @@ async function bootstrap() {
       overlayOpen: Boolean(
         optionsOpen || journalOpen || projectorDeskOpen || activePlacard || gameplay.isDialogueOpen()
       ),
-      interactContext: activeInteractCtx?.type === 'vault' ? null : activeInteractCtx,
+      interactContext: activeInteractCtx?.type === 'vault' || activeInteractCtx?.type === 'bus-wait' ? null : activeInteractCtx,
       bikeActive: bicycle.isRiding(),
+      busActive: Boolean(busSystem?.isRiding()),
       flashlightOn: character.isFlashlightOn(),
     });
 
     if (appState === 'playing') {
       minimap.update(mapX, mapZ, mapYaw, gameplay.getMapMarkers(), {
-        playerMode: bicycle.isRiding() ? 'bike' : 'foot',
+        playerMode: busSystem?.isRiding() ? 'bus' : bicycle.isRiding() ? 'bike' : 'foot',
       });
     }
 

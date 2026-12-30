@@ -21,6 +21,7 @@ import {
 } from 'three/tsl';
 import { DRIVING_RANGE, GOLF_BUNKERS, GOLF_HOLES, holePinXZ } from './courseData.js';
 import { sampleTerrainNormal } from './ballPhysics.js';
+import { worldXZNormalToView } from '../engine/pbrTextures.js';
 
 /** Build a terrain-conforming organic radial disc geometry (used for greens, fringes, tees & bunkers). */
 function createConformingDisc(cx, cz, rx, rz, rot, sampleTerrainHeight, yOffset = 0.035, depression = 0, segR = 10, segA = 32) {
@@ -180,21 +181,28 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
     polygonOffsetFactor: -2,
   });
 
+  const stripePhaseA = Fn(() =>
+    smoothstep(0.30, 0.70, sin(positionWorld.x.mul(1.15).add(positionWorld.z.mul(0.65))).mul(0.5).add(0.5))
+  );
+  const stripePhaseB = Fn(() =>
+    smoothstep(0.25, 0.75, sin(positionWorld.x.mul(-0.65).add(positionWorld.z.mul(1.15))).mul(0.5).add(0.5))
+  );
+
   greenMat.colorNode = Fn(() => {
     const u = uv();
     const r = length(u.sub(vec2(0.5, 0.5))).mul(2.0);
-    // Crisp bentgrass mower stripes + seasonal emerald -> amber -> frosted winter greens!
-    const stripe = sin(positionWorld.x.mul(1.15).add(positionWorld.z.mul(0.65))).mul(0.5).add(0.5);
-    let bentA = vec3(0.068, 0.175, 0.045);
-    let bentB = vec3(0.095, 0.215, 0.056);
-    let fringeCol = vec3(0.055, 0.135, 0.036);
+    // Double-cut checkerboard bentgrass mower stripes + seasonal emerald -> amber -> frosted winter greens!
+    const checker = stripePhaseA().mul(0.72).add(stripePhaseB().mul(0.28));
+    let bentA = vec3(0.066, 0.172, 0.044);
+    let bentB = vec3(0.096, 0.218, 0.056);
+    let fringeCol = vec3(0.052, 0.130, 0.035);
     bentA = mix(bentA, vec3(0.072, 0.205, 0.044), uSpringMix);
     bentB = mix(bentB, vec3(0.105, 0.255, 0.054), uSpringMix);
     bentA = mix(bentA, vec3(0.135, 0.145, 0.042), uAutumnMix);
     bentB = mix(bentB, vec3(0.172, 0.170, 0.048), uAutumnMix);
     fringeCol = mix(fringeCol, vec3(0.125, 0.112, 0.038), uAutumnMix);
-    const greenCore = mix(bentA, bentB, smoothstep(0.32, 0.68, stripe));
-    let col = mix(greenCore, fringeCol, smoothstep(0.76, 0.88, r));
+    const greenCore = mix(bentA, bentB, checker);
+    let col = mix(greenCore, fringeCol, smoothstep(0.75, 0.88, r));
     col = col.mul(mix(float(1.0), float(0.66), uWetness.mul(0.75)));
     return mix(col, vec3(0.72, 0.78, 0.85), uSnowCover.mul(0.76));
   })();
@@ -204,8 +212,11 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
     return smoothstep(1.0, 0.85, r).mul(0.95);
   })();
 
-  greenMat.normalNode = normalMap(texture(turfNormalTex, positionWorld.xz.mul(0.45)), vec2(0.45, 0.45));
-  greenMat.roughnessNode = Fn(() => mix(float(0.80), float(0.34), uWetness.mul(0.75)))();
+  greenMat.normalNode = worldXZNormalToView(texture(turfNormalTex, positionWorld.xz.mul(0.45)).rgb, float(0.45));
+  greenMat.roughnessNode = Fn(() => {
+    const nap = stripePhaseA().sub(0.5).mul(0.05).mul(float(1.0).sub(uWetness.mul(0.6)));
+    return clamp(mix(float(0.80), float(0.34), uWetness.mul(0.75)).add(nap), 0.28, 0.92);
+  })();
 
   // -------------------------------------------------------------------------
   // 2. Sculpted Contoured White-Sand Bunker Material (TSL)
@@ -220,13 +231,20 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
 
   bunkerMat.colorNode = Fn(() => {
     const r = length(uv().sub(vec2(0.5, 0.5))).mul(2.0);
-    const rake = sin(positionWorld.x.mul(4.5).add(positionWorld.z.mul(2.2))).mul(0.045).add(0.98);
-    // Authentic bleached Bremen quartz bunker sand in linear RGB
-    const brightSand = vec3(0.52, 0.44, 0.30).mul(rake);
-    const rimShadow = vec3(0.31, 0.26, 0.17);
-    const col = mix(brightSand, rimShadow, smoothstep(0.68, 0.94, r));
-    const wetSand = col.mul(mix(float(1.0), float(0.62), uWetness.mul(0.8)));
-    return mix(wetSand, vec3(0.76, 0.81, 0.88), uSnowCover.mul(0.72));
+    // Concentric contour rake lines hugging each bunker bowl + cross-wind sand drift ripples
+    const concentricRake = sin(r.mul(28.0)).mul(0.032);
+    const driftRipple = sin(positionWorld.x.mul(4.5).add(positionWorld.z.mul(2.2))).mul(0.025);
+    const rakeShade = float(0.99).add(concentricRake).add(driftRipple);
+
+    // Authentic matte Bremen quartz bunker sand (linear RGB), darker damp rim shadow & turf lip collar
+    const brightSand = vec3(0.51, 0.43, 0.29).mul(rakeShade);
+    const rimShadow = vec3(0.28, 0.23, 0.15);
+    const lipTurf = mix(vec3(0.075, 0.14, 0.042), vec3(0.125, 0.112, 0.038), uAutumnMix);
+
+    let col = mix(brightSand, rimShadow, smoothstep(0.64, 0.88, r));
+    col = mix(col, lipTurf, smoothstep(0.87, 0.96, r).mul(0.65));
+    col = col.mul(mix(float(1.0), float(0.60), uWetness.mul(0.82)));
+    return mix(col, vec3(0.76, 0.81, 0.88), uSnowCover.mul(0.72));
   })();
 
   bunkerMat.opacityNode = Fn(() => {
@@ -234,7 +252,8 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
     return smoothstep(1.0, 0.80, r).mul(0.97);
   })();
 
-  bunkerMat.normalNode = normalMap(texture(sandNormalTex, positionWorld.xz.mul(0.6)), vec2(1.05, 1.05));
+  bunkerMat.normalNode = worldXZNormalToView(texture(sandNormalTex, positionWorld.xz.mul(0.6)).rgb, float(0.85));
+  bunkerMat.roughnessNode = Fn(() => mix(float(0.95), float(0.58), uWetness.mul(0.75)))();
 
   for (const b of GOLF_BUNKERS) {
     const geom = createConformingDisc(b.x, b.z, b.rx, b.rz, b.rot, sampleTerrainHeight, 0.04, 0.18, 8, 28);
@@ -620,63 +639,89 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
   const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 });
   const particleInst = new THREE.InstancedMesh(pGeo, pMat, maxParticles);
   particleInst.count = 0;
+  particleInst.visible = false;
   particleInst.frustumCulled = false;
   gameplayGroup.add(particleInst);
-  const particles = [];
+
+  const _colWater = new THREE.Color(0xcce6f2);
+  const _colBunker = new THREE.Color(0xe8d4a6);
+  const _colTurf = new THREE.Color(0x527d38);
+  const _colDew = new THREE.Color(0xdceef2);
+  for (let i = 0; i < maxParticles; i++) {
+    particleInst.setColorAt(i, _colTurf);
+  }
+  if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
+
+  const particlePool = Array.from({ length: maxParticles }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    life: 0,
+    maxLife: 1,
+    color: _colTurf,
+  }));
+  let particleCursor = 0;
+
+  function allocParticle(x, y, z, vx, vy, vz, life, maxLife, color) {
+    const slot = particlePool[particleCursor];
+    particleCursor = (particleCursor + 1) % maxParticles;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.life = life;
+    slot.maxLife = maxLife;
+    slot.color = color;
+  }
 
   function spawnBurst(pos, kind = 'turf', count = 22) {
-    const col =
-      kind === 'water'
-        ? new THREE.Color(0xcce6f2)
-        : kind === 'bunker'
-          ? new THREE.Color(0xe8d4a6)
-          : new THREE.Color(0x527d38);
-    pMat.color.copy(col);
+    const col = kind === 'water' ? _colWater : kind === 'bunker' ? _colBunker : _colTurf;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = (kind === 'water' ? 3.2 : 2.1) + Math.random() * 4.2;
       const up = (kind === 'water' ? 4.4 : 2.5) + Math.random() * 3.8;
-      particles.push({
-        x: pos.x,
-        y: pos.y + 0.05,
-        z: pos.z,
-        vx: Math.cos(ang) * spd,
-        vy: up,
-        vz: Math.sin(ang) * spd,
-        life: 0.45 + Math.random() * 0.45,
-        maxLife: 0.9,
-      });
-      if (particles.length > maxParticles) particles.shift();
+      allocParticle(
+        pos.x,
+        pos.y + 0.05,
+        pos.z,
+        Math.cos(ang) * spd,
+        up,
+        Math.sin(ang) * spd,
+        0.45 + Math.random() * 0.45,
+        0.9,
+        col
+      );
     }
   }
 
   function spawnRollSpray(pos, vel, lie = 'fairway', wetness = 0.2) {
     // Fine turf clippings & morning dew droplets flicked backward off the spinning golf ball!
     const isWet = wetness > 0.35 && Math.random() < 0.55;
-    const col =
-      lie === 'bunker'
-        ? new THREE.Color(0xe6d2a4)
-        : isWet
-          ? new THREE.Color(0xdceef2)
-          : new THREE.Color(0x4b7433);
-    pMat.color.copy(col);
+    const col = lie === 'bunker' ? _colBunker : isWet ? _colDew : _colTurf;
     const hSpd = Math.hypot(vel.x, vel.z) || 1;
     const bx = -vel.x / hSpd;
     const bz = -vel.z / hSpd;
     const count = lie === 'rough' ? 5 : 3;
     for (let i = 0; i < count; i++) {
       const spread = (Math.random() - 0.5) * 1.4;
-      particles.push({
-        x: pos.x + (Math.random() - 0.5) * 0.08,
-        y: pos.y + 0.02,
-        z: pos.z + (Math.random() - 0.5) * 0.08,
-        vx: bx * (0.8 + Math.random() * 1.4) + -bz * spread,
-        vy: 0.8 + Math.random() * 1.5,
-        vz: bz * (0.8 + Math.random() * 1.4) + bx * spread,
-        life: 0.22 + Math.random() * 0.22,
-        maxLife: 0.45,
-      });
-      if (particles.length > maxParticles) particles.shift();
+      allocParticle(
+        pos.x + (Math.random() - 0.5) * 0.08,
+        pos.y + 0.02,
+        pos.z + (Math.random() - 0.5) * 0.08,
+        bx * (0.8 + Math.random() * 1.4) + -bz * spread,
+        0.8 + Math.random() * 1.5,
+        bz * (0.8 + Math.random() * 1.4) + bx * spread,
+        0.22 + Math.random() * 0.22,
+        0.45,
+        col
+      );
     }
   }
 
@@ -843,11 +888,12 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
 
     // 7. Update impact burst particles
     let alive = 0;
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
+    for (let i = 0; i < maxParticles; i++) {
+      const p = particlePool[i];
+      if (!p.active) continue;
       p.life -= delta;
       if (p.life <= 0) {
-        particles.splice(i, 1);
+        p.active = false;
         continue;
       }
       p.vy -= 11.5 * delta;
@@ -858,10 +904,16 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
       tmpDummy.rotation.set(p.life * 6, p.life * 4, 0);
       tmpDummy.scale.setScalar(Math.max(0.15, (p.life / p.maxLife) * 1.1));
       tmpDummy.updateMatrix();
-      particleInst.setMatrixAt(alive++, tmpDummy.matrix);
+      particleInst.setMatrixAt(alive, tmpDummy.matrix);
+      particleInst.setColorAt(alive, p.color);
+      alive++;
     }
     particleInst.count = alive;
-    if (alive > 0) particleInst.instanceMatrix.needsUpdate = true;
+    particleInst.visible = alive > 0;
+    if (alive > 0) {
+      particleInst.instanceMatrix.needsUpdate = true;
+      if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
+    }
   }
 
   return {

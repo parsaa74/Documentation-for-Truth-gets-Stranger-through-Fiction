@@ -202,6 +202,7 @@ export function createTouchControls({
     overlayOpen: false,
     interactContext: null,
     bikeActive: false,
+    busActive: false,
     flashlightOn: false,
   };
 
@@ -567,8 +568,8 @@ export function createTouchControls({
     root.classList.toggle('is-hidden', !effective || (!showPause && !showPov));
     root.setAttribute('aria-hidden', String(!effective || (!showPause && !showPov)));
     pauseBtn.classList.toggle('is-hidden', !showPause);
-    stickZone.classList.toggle('is-hidden', !showPov);
-    actionsEl.classList.toggle('is-hidden', !showPov);
+    stickZone.classList.toggle('is-hidden', !showPov || context.busActive);
+    actionsEl.classList.toggle('is-hidden', !showPov || context.busActive);
 
     const hasInteract = Boolean(context.interactContext);
     interactBtn.classList.toggle('is-available', hasInteract);
@@ -615,6 +616,7 @@ export function createTouchControls({
     if ('overlayOpen' in ctx) context.overlayOpen = Boolean(ctx.overlayOpen);
     if ('interactContext' in ctx) context.interactContext = ctx.interactContext;
     if ('bikeActive' in ctx) context.bikeActive = Boolean(ctx.bikeActive);
+    if ('busActive' in ctx) context.busActive = Boolean(ctx.busActive);
     if ('flashlightOn' in ctx) context.flashlightOn = Boolean(ctx.flashlightOn);
     syncUI();
   }

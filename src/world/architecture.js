@@ -7,8 +7,11 @@ import {
   normalMap,
   instanceIndex,
   positionWorld,
+  normalLocal,
   normalWorld,
+  normalWorldGeometry,
   cameraPosition,
+  length,
   normalize,
   dot,
   pow,
@@ -28,7 +31,7 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { batchStaticMeshes, ensureMeshUvs } from '../engine/meshBatcher.js';
-import { getPbrTextureSet, createWorldPbrMaterial } from '../engine/pbrTextures.js';
+import { getPbrTextureSet, createWorldPbrMaterial, worldFacadeNormalToView } from '../engine/pbrTextures.js';
 import {
   CONTEXT_UTM_ORIGIN,
   FLOOR_SPECS,
@@ -183,9 +186,9 @@ function makeArchitecturalMaps(kind = 'render', maxAniso = 8) {
 function makeMat(color, opts = {}) {
   return new THREE.MeshStandardNodeMaterial({
     color,
-    roughness: opts.roughness ?? 0.88,
+    roughness: opts.roughness ?? 0.80,
     metalness: opts.metalness ?? 0.02,
-    envMapIntensity: opts.envMapIntensity ?? 0.22,
+    envMapIntensity: opts.envMapIntensity ?? 0.65,
     map: opts.map || null,
     bumpMap: opts.bumpMap || null,
     bumpScale: opts.bumpScale ?? 0.02,
@@ -216,18 +219,18 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   const weatheredMetalMaps = getPbrTextureSet('metal_weathered', 2, 2, maxAniso);
   const foliageGroundMaps = getPbrTextureSet('soil_turf', 3, 2, maxAniso);
 
-  const concrete = createWorldPbrMaterial('concrete_paver', 0xd6d8d0, { tileMeters: 2.6, roughness: 0.94, normalStrength: 0.72, maxAniso });
-  const concreteDark = createWorldPbrMaterial('concrete_paver', 0x909892, { tileMeters: 2.4, roughness: 0.95, normalStrength: 0.80, maxAniso });
-  const masonryConcrete = createWorldPbrMaterial('paver_blocks', 0xcfd1c9, { tileMeters: 1.8, roughness: 0.95, normalStrength: 0.95, maxAniso });
-  const roofFelt = createWorldPbrMaterial('slate_roof', 0x525a5d, { tileMeters: 1.6, roughness: 0.90, metalness: 0.04, normalStrength: 1.35, maxAniso });
-  const steel = createWorldPbrMaterial('metal_weathered', 0x3b4341, { tileMeters: 1.2, roughness: 0.64, metalness: 0.42, envMapIntensity: 0.28, normalStrength: 1.0, maxAniso });
-  const agedGalvanized = makeMat(0x98a2a0, { ...metalMaps, metalness: 0.48, roughness: 0.62, bumpScale: 0.045, envMapIntensity: 0.28 });
-  const stairSteel = createWorldPbrMaterial('metal_weathered', 0x7b8581, { tileMeters: 1.1, roughness: 0.66, metalness: 0.44, envMapIntensity: 0.28, normalStrength: 1.0, maxAniso });
-  const stairDarkSteel = createWorldPbrMaterial('metal_weathered', 0x3c4543, { tileMeters: 1.1, roughness: 0.64, metalness: 0.44, envMapIntensity: 0.26, normalStrength: 1.0, maxAniso });
-  const shutterMat = createWorldPbrMaterial('metal_weathered', 0x2c3332, { tileMeters: 1.0, roughness: 0.68, metalness: 0.30, envMapIntensity: 0.24, normalStrength: 1.1, maxAniso });
-  const drainMat = createWorldPbrMaterial('metal_weathered', 0x626c68, { tileMeters: 0.9, roughness: 0.66, metalness: 0.40, envMapIntensity: 0.26, normalStrength: 1.0, maxAniso });
-  const weedMat = createWorldPbrMaterial('soil_turf', 0x456343, { tileMeters: 0.7, roughness: 0.95, metalness: 0, envMapIntensity: 0.16, normalStrength: 1.25, maxAniso });
-  const warmWood = createWorldPbrMaterial('wood_painted', 0xdcd6c6, { tileMeters: 1.15, roughness: 0.88, metalness: 0.02, normalStrength: 1.25, maxAniso });
+  const concrete = createWorldPbrMaterial('concrete_paver', 0xd2d4cc, { tileMeters: 2.6, normalStrength: 0.95, patinaStrength: 1.75, maxAniso });
+  const concreteDark = createWorldPbrMaterial('concrete_paver', 0x7d847e, { tileMeters: 2.4, normalStrength: 1.0, patinaStrength: 1.9, maxAniso });
+  const masonryConcrete = createWorldPbrMaterial('paver_blocks', 0xc9cbc2, { tileMeters: 1.8, normalStrength: 0.95, patinaStrength: 1.5, maxAniso });
+  const roofFelt = createWorldPbrMaterial('slate_roof', 0x454c50, { tileMeters: 1.6, metalness: 0.04, normalStrength: 1.05, maxAniso });
+  const steel = createWorldPbrMaterial('metal_weathered', 0x3b4341, { tileMeters: 1.2, metalness: 0.52, normalStrength: 0.90, maxAniso });
+  const agedGalvanized = makeMat(0x98a2a0, { ...metalMaps, metalness: 0.56, roughness: 0.46, bumpScale: 0.04, envMapIntensity: 0.88 });
+  const stairSteel = createWorldPbrMaterial('metal_weathered', 0x7b8581, { tileMeters: 1.1, metalness: 0.54, normalStrength: 0.90, maxAniso });
+  const stairDarkSteel = createWorldPbrMaterial('metal_weathered', 0x3c4543, { tileMeters: 1.1, metalness: 0.52, normalStrength: 0.90, maxAniso });
+  const shutterMat = createWorldPbrMaterial('metal_weathered', 0x2c3332, { tileMeters: 1.0, metalness: 0.36, normalStrength: 0.95, maxAniso });
+  const drainMat = createWorldPbrMaterial('metal_weathered', 0x626c68, { tileMeters: 0.9, metalness: 0.50, normalStrength: 0.90, maxAniso });
+  const weedMat = createWorldPbrMaterial('soil_turf', 0x456343, { tileMeters: 0.7, metalness: 0, normalStrength: 0.95, maxAniso });
+  const warmWood = createWorldPbrMaterial('wood_painted', 0xdcd6c6, { tileMeters: 1.15, metalness: 0.02, normalStrength: 1.0, maxAniso });
 
   const archLinkGlass = new THREE.MeshPhysicalNodeMaterial({
     color: 0xbcd4cf,
@@ -411,8 +414,14 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     addBox(exteriorShellGroup, [shutterW - 0.08, 0.018, 0.036], [shutterX, y, -2.48], steel);
   }
 
-  // Rainwater downspouts, slim roof aerial, and sprouting ledge saplings (from photo!)
+  // Rainwater downspouts (lower + upper facade stack with collector hopper & brackets), slim roof aerial, and sprouting ledge saplings (from photo!)
   addBox(exteriorShellGroup, [0.09, 4.15, 0.09], [3.32, 2.08, -2.28], drainMat);
+  addBox(exteriorShellGroup, [0.09, 8.0, 0.09], [3.32, 8.34, -2.59], drainMat);
+  addBox(exteriorShellGroup, [0.09, 0.12, 0.36], [3.32, 4.18, -2.44], drainMat);
+  addBox(exteriorShellGroup, [0.22, 0.19, 0.24], [3.32, 12.24, -2.50], drainMat);
+  for (const bracketY of [5.65, 8.55, 11.35]) {
+    addBox(exteriorShellGroup, [0.13, 0.045, 0.14], [3.32, bracketY, -2.55], shutterMat);
+  }
   addBox(exteriorShellGroup, [0.035, 1.25, 0.035], [3.22, 12.05, -2.18], drainMat);
   const addLedgeWeed = (rootX, rootY, scale = 1) => {
     [
@@ -458,6 +467,9 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   const slabLevels = [4.27, 7.14, 10.08, 12.78];
   slabLevels.forEach((y) => addBox(interior, [intW, 0.14, intD], [0, y, 0], roomFloor));
 
+  const consoleChassisMat = makeMat(0x21282a, { roughness: 0.34, metalness: 0.72 });
+  const consoleBevelMat = makeMat(0x161b1d, { roughness: 0.42, metalness: 0.65 });
+
   const roomLights = [];
   FLOOR_SPECS.forEach((spec, floor) => {
     const floorY = TOWER_STORY_FLOORS[floor];
@@ -478,6 +490,16 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     addBox(interior, [Math.min(intW * 0.38, deskW), 0.07, 0.5], [deskX * 0.35, floorY + 0.71, 0.64], roomFurniture);
     addBox(interior, [Math.min(2.8, deskW * 0.75), 0.035, 0.13], [deskX, ceilY - 0.06, -0.35], ceilingStripMat);
 
+    // Architectural cable management, vertical conduit risers & rear-pier DMX distribution boxes
+    const conduitX = deskX + deskW * 0.38;
+    const riserH = ceilY - (floorY + 0.78);
+    addBox(interior, [0.036, riserH, 0.036], [conduitX, floorY + 0.78 + riserH * 0.5, -0.58], consoleChassisMat);
+    addBox(interior, [deskW * 0.84, 0.22, 0.035], [deskX, floorY + 0.56, -0.54], consoleBevelMat);
+    addBox(interior, [0.28, 0.36, 0.11], [-2.28, floorY + 1.48, 2.04], consoleChassisMat);
+    addBox(interior, [0.24, 0.30, 0.025], [-2.28, floorY + 1.48, 1.975], consoleBevelMat);
+    const dmxRiserH = ceilY - (floorY + 1.66);
+    addBox(interior, [0.032, dmxRiserH, 0.032], [-2.28, floorY + 1.66 + dmxRiserH * 0.5, 2.06], consoleChassisMat);
+
     const pt = new THREE.PointLight(0xffebc2, floor === 2 ? 2.4 : 1.8, 6.2, 1.8);
     pt.position.set(deskX, ceilY - 0.22, -0.22);
     interior.add(pt);
@@ -487,8 +509,6 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   // -------------------------------------------------------------------------
   // 2b. Physical Muybridge Projector Control Consoles (F1 / F2 / F3)
   // -------------------------------------------------------------------------
-  const consoleChassisMat = makeMat(0x21282a, { roughness: 0.34, metalness: 0.72 });
-  const consoleBevelMat = makeMat(0x161b1d, { roughness: 0.42, metalness: 0.65 });
   const consoleBrassMat = makeMat(0xd4ae64, { roughness: 0.26, metalness: 0.88 });
   const consoleSpecs = [
     { id: 'tower-console-f1', floorIndex: 0, floorY: 4.34, floorLabel: 'F1', pos: [0.0, 5.15, -0.28] },
@@ -1031,81 +1051,187 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const s = windowSeed();
     return step(0.76, s).mul(mix(0.38, 0.98, fract(s.mul(17.3))));
   });
-
-  // Interior Parallax Room + Fresnel Sky Reflection Shader (gives real 3D hotel room depth behind glass!)
-  venueWindowMat.colorNode = Fn(() => {
+  const windowFrameMask = Fn(() => {
     const u = uv();
     const border = step(0.055, u.x).mul(step(u.x, 0.945)).mul(step(0.065, u.y)).mul(step(u.y, 0.935));
     const mullion = step(0.025, u.x.sub(0.5).abs());
     const transom = step(0.02, u.y.sub(0.74).abs());
-    const frameMask = border.mul(mullion).mul(transom);
+    return border.mul(mullion).mul(transom);
+  });
 
+  // Interior Parallax Room + Schlick Fresnel Sky Reflection Shader (true 3D hotel room depth on every wing!)
+  venueWindowMat.colorNode = Fn(() => {
+    const u = uv();
+    const s = windowSeed();
+    const frameMask = windowFrameMask();
+
+    const n = normalize(normalWorld);
     const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const nDotV = clamp(abs(dot(normalize(normalWorld), viewDir)), 0.0, 1.0);
-    const fresnel = pow(float(1.0).sub(nDotV), 3.6);
+    const nDotV = clamp(abs(dot(n, viewDir)), 0.0, 1.0);
+    const fresnel = float(0.04).add(pow(float(1.0).sub(nDotV), 4.0).mul(0.86));
 
-    // Virtual 3D recessed interior room parallax (depth offset proportional to viewing angle)
-    const pShift = vec2(viewDir.x.mul(0.22), viewDir.y.mul(-0.18));
+    // Tangent-projected 3D recessed interior room parallax (perspective-accurate on track & south wings)
+    const wallTangent = normalize(vec3(n.z, 0.0, n.x.negate()).add(vec3(0.0001, 0.0, 0.0)));
+    const pShift = vec2(dot(viewDir, wallTangent).mul(-0.24), viewDir.y.mul(-0.20));
     const roomUv = clamp(u.add(pShift), 0.0, 1.0);
-    const backWall = smoothstep(0.18, 0.22, roomUv.x)
-      .mul(smoothstep(0.82, 0.78, roomUv.x))
-      .mul(smoothstep(0.16, 0.22, roomUv.y))
-      .mul(smoothstep(0.86, 0.80, roomUv.y));
+    const backWall = smoothstep(0.16, 0.22, roomUv.x)
+      .mul(float(1.0).sub(smoothstep(0.78, 0.84, roomUv.x)))
+      .mul(smoothstep(0.14, 0.20, roomUv.y))
+      .mul(float(1.0).sub(smoothstep(0.80, 0.86, roomUv.y)));
     const ceilingMask = smoothstep(0.76, 0.88, roomUv.y);
-    const curtainMask = smoothstep(0.22, 0.08, u.x).add(smoothstep(0.78, 0.92, u.x)).clamp(0.0, 1.0);
+    const floorMask = float(1.0).sub(smoothstep(0.12, 0.22, roomUv.y));
 
-    // Dark recessed interior depth + pale curtain edges + cool Bremen sky Fresnel reflection
-    const interiorBase = mix(vec3(0.032, 0.042, 0.052), vec3(0.068, 0.075, 0.078), backWall.mul(0.6).add(ceilingMask.mul(0.4)));
-    const withCurtain = mix(interiorBase, vec3(0.13, 0.135, 0.125), curtainMask.mul(0.45));
-    const skyRefl = mix(vec3(0.08, 0.13, 0.18), vec3(0.28, 0.36, 0.42), uDaylightArch);
-    const glassCol = mix(withCurtain, skyRefl, clamp(fresnel.mul(0.78).add(0.14), 0.0, 0.92));
-    const frameCol = vec3(0.11, 0.125, 0.132);
+    // Per-room asymmetric drapery pleats & partially drawn venetian blinds
+    const cL = mix(float(0.11), float(0.28), fract(s.mul(3.71)));
+    const cR = float(1.0).sub(mix(float(0.11), float(0.28), fract(s.mul(7.13))));
+    const curtainMask = float(1.0)
+      .sub(smoothstep(cL.sub(0.09), cL, u.x))
+      .add(smoothstep(cR, cR.add(0.09), u.x))
+      .clamp(0.0, 1.0);
+    const pleat = sin(u.x.mul(95.0).add(s.mul(18.0))).mul(0.08).add(0.92);
+
+    const hasBlind = step(0.52, fract(s.mul(5.37)));
+    const blindEdge = float(1.0).sub(hasBlind.mul(mix(float(0.18), float(0.58), fract(s.mul(11.93)))));
+    const blindMask = hasBlind.mul(smoothstep(blindEdge.sub(0.025), blindEdge.add(0.015), u.y));
+    const slatStripe = sin(u.y.mul(180.0)).mul(0.06).add(0.94);
+
+    // Recessed interior suite depth + per-room curtains/blinds + grazing Bremen sky reflection
+    const suiteWallTone = mix(vec3(0.066, 0.072, 0.076), vec3(0.086, 0.080, 0.072), fract(s.mul(9.3)));
+    const interiorBase = mix(
+      vec3(0.024, 0.032, 0.042),
+      suiteWallTone,
+      backWall.mul(0.58).add(ceilingMask.mul(0.42))
+    ).mul(float(1.0).sub(floorMask.mul(0.28)));
+    const curtainCol = mix(vec3(0.11, 0.115, 0.11), vec3(0.22, 0.215, 0.20), uDaylightArch).mul(pleat);
+    const withCurtain = mix(interiorBase, curtainCol, curtainMask.mul(0.56));
+    const blindCol = mix(vec3(0.12, 0.125, 0.125), vec3(0.32, 0.315, 0.295), uDaylightArch).mul(slatStripe);
+    const withBlind = mix(withCurtain, blindCol, blindMask.mul(0.62));
+
+    const skyGrad = mix(vec3(0.22, 0.30, 0.37), vec3(0.34, 0.42, 0.48), smoothstep(0.08, 0.92, u.y));
+    const skyRefl = mix(vec3(0.07, 0.11, 0.16), skyGrad, uDaylightArch);
+    const glassCol = mix(withBlind, skyRefl, clamp(fresnel.mul(0.76).add(0.11), 0.0, 0.90));
+    const frameBevel = mix(float(0.84), float(1.12), smoothstep(0.05, 0.95, u.y));
+    const frameCol = vec3(0.105, 0.118, 0.126).mul(frameBevel);
     return mix(frameCol, glassCol, frameMask);
   })();
 
+  venueWindowMat.roughnessNode = Fn(() => mix(float(0.54), float(0.09), windowFrameMask()))();
+  venueWindowMat.metalnessNode = Fn(() => mix(float(0.42), float(0.18), windowFrameMask()))();
+
   venueWindowMat.emissiveNode = Fn(() => {
     const u = uv();
-    const border = step(0.06, u.x).mul(step(u.x, 0.94)).mul(step(0.075, u.y)).mul(step(u.y, 0.925));
-    const mullion = step(0.028, u.x.sub(0.5).abs());
-    const transom = step(0.022, u.y.sub(0.74).abs());
+    const s = windowSeed();
+    const frameMask = windowFrameMask();
+    const n = normalize(normalWorld);
     const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const roomUv = clamp(u.add(vec2(viewDir.x.mul(0.20), viewDir.y.mul(-0.16))), 0.0, 1.0);
-    // Warm ceiling bounce & recessed back-wall lamp pool inside lit rooms
-    const lampPool = smoothstep(0.95, 0.25, roomUv.sub(vec2(0.5, 0.62)).length());
-    const curtainShade = mix(1.0, 0.42, smoothstep(0.20, 0.06, u.x).add(smoothstep(0.80, 0.94, u.x)).clamp(0.0, 1.0));
-    const warmTint = mix(vec3(1.0, 0.76, 0.44), vec3(0.90, 0.85, 0.72), fract(windowSeed().mul(9.7)));
+    const wallTangent = normalize(vec3(n.z, 0.0, n.x.negate()).add(vec3(0.0001, 0.0, 0.0)));
+    const roomUv = clamp(
+      u.add(vec2(dot(viewDir, wallTangent).mul(-0.22), viewDir.y.mul(-0.18))),
+      0.0,
+      1.0
+    );
+    // Warm bedside/desk lamp pool & recessed ceiling cove bounce inside lit hotel rooms
+    const lampX = mix(float(0.32), float(0.68), fract(s.mul(13.1)));
+    const lampPool = float(1.0).sub(smoothstep(0.18, 0.88, roomUv.sub(vec2(lampX, 0.56)).length()));
+    const ceilingGlow = smoothstep(0.72, 0.94, roomUv.y).mul(0.52);
+
+    const cL = mix(float(0.11), float(0.28), fract(s.mul(3.71)));
+    const cR = float(1.0).sub(mix(float(0.11), float(0.28), fract(s.mul(7.13))));
+    const curtainMask = float(1.0)
+      .sub(smoothstep(cL.sub(0.09), cL, u.x))
+      .add(smoothstep(cR, cR.add(0.09), u.x))
+      .clamp(0.0, 1.0);
+    const hasBlind = step(0.52, fract(s.mul(5.37)));
+    const blindEdge = float(1.0).sub(hasBlind.mul(mix(float(0.18), float(0.58), fract(s.mul(11.93)))));
+    const blindMask = hasBlind.mul(smoothstep(blindEdge.sub(0.025), blindEdge.add(0.015), u.y));
+
+    const curtainShade = mix(float(1.0), float(0.36), curtainMask);
+    const blindShade = mix(float(1.0), float(0.28), blindMask);
+    const warmTint = mix(vec3(1.0, 0.74, 0.42), vec3(0.92, 0.85, 0.70), fract(s.mul(9.7)));
     return warmTint
       .mul(windowLitMask())
-      .mul(border)
-      .mul(mullion)
-      .mul(transom)
+      .mul(frameMask)
       .mul(curtainShade)
-      .mul(float(0.35).add(lampPool.mul(0.75)))
+      .mul(blindShade)
+      .mul(float(0.28).add(lampPool.mul(0.72)).add(ceilingGlow))
       .mul(uDuskWindowGlow)
       .mul(0.68);
   })();
 
-  const grandstandWoodMat = createWorldPbrMaterial('wood_painted', 0xe2dfd4, { tileMeters: 1.35, roughness: 0.89, normalStrength: 0.85, maxAniso });
-  const grandstandInteriorMat = createWorldPbrMaterial('wood_weathered', 0x3b403c, { tileMeters: 1.3, roughness: 0.95, normalStrength: 0.95, envMapIntensity: 0.14, maxAniso });
-  const grandstandBenchMat = createWorldPbrMaterial('wood_weathered', 0x9b7f61, { tileMeters: 1.1, roughness: 0.91, normalStrength: 1.05, maxAniso });
-  const grandstandSlateMat = createWorldPbrMaterial('slate_roof', 0x869098, { tileMeters: 1.8, roughness: 0.88, metalness: 0.04, normalStrength: 1.25, maxAniso });
-  const hedgeMat = createWorldPbrMaterial('soil_turf', 0x2f4d28, { tileMeters: 0.85, roughness: 0.96, metalness: 0.0, normalStrength: 1.25, envMapIntensity: 0.14, maxAniso });
-  const hotelWhiteMat = createWorldPbrMaterial('concrete_paver', 0xdddfd9, { tileMeters: 2.8, roughness: 0.92, normalStrength: 0.62, maxAniso });
+  const grandstandWoodMat = createWorldPbrMaterial('wood_painted', 0xdfdcd0, { tileMeters: 1.35, normalStrength: 0.95, patinaStrength: 1.35, maxAniso });
+  const grandstandInteriorMat = createWorldPbrMaterial('wood_weathered', 0x3b403c, { tileMeters: 1.3, normalStrength: 0.95, envMapIntensity: 0.42, maxAniso });
+  const grandstandBenchMat = createWorldPbrMaterial('wood_weathered', 0x8f7456, { tileMeters: 1.1, normalStrength: 1.0, maxAniso });
+  const grandstandSlateMat = createWorldPbrMaterial('slate_roof', 0x4e565c, { tileMeters: 1.8, metalness: 0.04, normalStrength: 1.05, maxAniso });
+  const hedgeMat = createWorldPbrMaterial('soil_turf', 0x2a4523, { tileMeters: 0.85, metalness: 0.0, normalStrength: 0.95, maxAniso });
+  const hotelWhiteMat = createWorldPbrMaterial('concrete_paver', 0xd8dad3, { tileMeters: 2.8, normalStrength: 0.85, patinaStrength: 1.2, maxAniso });
   const pergolaGlassMat = new THREE.MeshPhysicalNodeMaterial({
-    color: 0x6ea6ad,
-    roughness: 0.1,
-    metalness: 0.14,
+    color: 0x36545a,
+    roughness: 0.07,
+    metalness: 0.10,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 0.95,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.42,
     side: THREE.DoubleSide,
   });
+  // Photo-realistic panoramic hotel restaurant glazing: recessed dark warm-lit dining interior +
+  // perspective parallax ceiling lights + physical Schlick Fresnel sky & tree reflections (replaces flat blue!)
   const restaurantGlassMat = new THREE.MeshPhysicalNodeMaterial({
-    color: 0x3b6378,
-    roughness: 0.09,
-    metalness: 0.22,
-    transparent: true,
-    opacity: 0.82,
+    roughness: 0.06,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.0,
   });
+  restaurantGlassMat.colorNode = Fn(() => {
+    const u = uv();
+    const n = normalize(normalWorldGeometry);
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const nDotV = clamp(abs(dot(n, viewDir)), 0.0, 1.0);
+    const fresnel = float(0.05).add(pow(float(1.0).sub(nDotV), 4.2).mul(0.88));
+
+    // Parallax-recessed hotel restaurant interior (dark warm timber ceiling, dining tables, rear bar wall)
+    const wallT = normalize(vec3(n.z, 0.0, n.x.negate()).add(vec3(0.0001, 0.0, 0.0)));
+    const pShift = vec2(dot(viewDir, wallT).mul(-0.28), viewDir.y.mul(-0.22));
+    const worldPan = fract(dot(positionWorld.xz, wallT.xz).mul(0.32).add(pShift.x));
+    const roomY = clamp(u.y.add(pShift.y), 0.0, 1.0);
+
+    // Subtle interior depth: dark floor, shadowed mid-tables, warm acoustic ceiling + column ribs
+    const colShadow = smoothstep(0.02, 0.08, worldPan).mul(smoothstep(0.98, 0.92, worldPan));
+    const ceilingBand = smoothstep(0.68, 0.88, roomY);
+    const lowerShade = smoothstep(0.08, 0.36, roomY);
+    const interiorBase = mix(
+      vec3(0.016, 0.020, 0.024),
+      vec3(0.058, 0.052, 0.044),
+      ceilingBand.mul(0.55).add(lowerShade.mul(0.35))
+    ).mul(colShadow.mul(0.45).add(0.55));
+
+    // Subtle dark-green reflected tree canopy silhouette along lower reflection + bright overcast/blue sky above
+    const reflDir = viewDir.negate().sub(n.mul(dot(viewDir.negate(), n).mul(2.0)));
+    const reflH = smoothstep(-0.08, 0.38, reflDir.y);
+    const treeSilhouette = smoothstep(0.02, 0.16, reflDir.y.add(sin(positionWorld.x.mul(0.45).add(positionWorld.z.mul(0.35))).mul(0.04)));
+    const reflGround = mix(vec3(0.05, 0.075, 0.045), vec3(0.09, 0.13, 0.08), uDaylightArch);
+    const reflSky = mix(vec3(0.06, 0.10, 0.15), vec3(0.34, 0.44, 0.54), uDaylightArch);
+    const envRefl = mix(reflGround, reflSky, clamp(reflH.mul(0.65).add(treeSilhouette.mul(0.35)), 0.0, 1.0));
+
+    return mix(interiorBase, envRefl, clamp(fresnel.mul(0.82).add(0.10), 0.0, 0.92));
+  })();
+  restaurantGlassMat.emissiveNode = Fn(() => {
+    const u = uv();
+    const n = normalize(normalWorldGeometry);
+    const viewDir = normalize(cameraPosition.sub(positionWorld));
+    const wallT = normalize(vec3(n.z, 0.0, n.x.negate()).add(vec3(0.0001, 0.0, 0.0)));
+    const pShift = vec2(dot(viewDir, wallT).mul(-0.28), viewDir.y.mul(-0.22));
+    const cellU = fract(dot(positionWorld.xz, wallT.xz).mul(0.32).add(pShift.x));
+    const roomY = clamp(u.y.add(pShift.y), 0.0, 1.0);
+    // Warm recessed restaurant ceiling pendant lamps visible dimly in daylight and glowing warmly at dusk
+    const lampDist = length(vec2(cellU.sub(0.5).mul(1.8), roomY.sub(0.76).mul(2.4)));
+    const pendantGlow = float(1.0).sub(smoothstep(0.06, 0.42, lampDist));
+    const ambientRoom = smoothstep(0.18, 0.85, roomY).mul(0.22);
+    const power = float(0.14).add(uDuskWindowGlow.mul(0.78));
+    return vec3(1.0, 0.78, 0.46).mul(pendantGlow.mul(0.85).add(ambientRoom)).mul(power);
+  })();
   const grandstandLampMat = new THREE.MeshStandardNodeMaterial({
     color: 0xfff0d0,
     emissive: 0xffd796,
@@ -1125,11 +1251,71 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   const gsFrontZ = -2.25; // sits proud of LoD2 wall at Z = -1.73 for true open colonnade depth!
   const gsBayCount = 12;
   const gsBayW = gsLen / gsBayCount;
+  // Clean entry opening aligned with the 2026 concrete entry stair in realSiteElements.js (lx = 6.35, width = 2.15 m)
+  const gsEntryMinX = 5.24;
+  const gsEntryMaxX = 7.46;
+
+  // Recessed rear gallery clerestory windows + roof-soffit ambient occlusion on grandstandInteriorMat (0 extra meshes!)
+  const baseGrandstandInteriorColor = grandstandInteriorMat.colorNode;
+  const baseGrandstandInteriorRough = grandstandInteriorMat.roughnessNode;
+  const evalGrandstandGallery = () => {
+    const u = uv();
+    const frontFace = step(0.5, normalLocal.z.negate());
+    // 12 historic bays along the 57.75 m recessed back wall, 4 recessed square gallery windows per bay
+    const bayU = fract(u.x.mul(float(gsBayCount)));
+    const inBaySpan = step(0.08, bayU).mul(step(bayU, 0.92));
+    const winSpan = clamp(bayU.sub(0.08).div(0.84), 0.0, 1.0);
+    const cellU = fract(winSpan.mul(4.0));
+    // Vertical band: y = 3.54..4.10 m (above top timber bench at 3.39 m and below arch soffit >= 4.15 m)
+    const inWinY = step(0.662, u.y).mul(step(u.y, 0.770));
+    const cellV = clamp(u.y.sub(0.662).div(0.108), 0.0, 1.0);
+    const outerOpening = step(0.16, cellU).mul(step(cellU, 0.84)).mul(inBaySpan).mul(inWinY).mul(frontFace);
+    const innerGlass = step(0.22, cellU)
+      .mul(step(cellU, 0.78))
+      .mul(step(0.10, cellV))
+      .mul(step(cellV, 0.90))
+      .mul(inBaySpan)
+      .mul(inWinY)
+      .mul(frontFace);
+    const mullionV = step(0.036, cellU.sub(0.5).abs());
+    const glassPane = innerGlass.mul(mullionV);
+    const winId = floor(u.x.mul(float(gsBayCount * 4)));
+    const winRand = fract(sin(winId.mul(127.1).add(311.7)).mul(43758.5453));
+    // Deep roof overhang soffit darkening at upper gallery ceiling + lower bench recess shadow
+    const soffitAo = float(1.0)
+      .sub(smoothstep(0.72, 0.98, u.y).mul(0.42))
+      .mul(float(0.76).add(smoothstep(0.02, 0.24, u.y).mul(0.24)));
+    return { outerOpening, glassPane, winRand, soffitAo, cellV };
+  };
+  grandstandInteriorMat.colorNode = Fn(() => {
+    const g = evalGrandstandGallery();
+    const wallCol = baseGrandstandInteriorColor.mul(g.soffitAo);
+    const frameCol = vec3(0.085, 0.095, 0.088);
+    const glassCol = mix(vec3(0.026, 0.033, 0.031), vec3(0.082, 0.096, 0.090), uDaylightArch.mul(0.55));
+    const withFrame = mix(wallCol, frameCol, g.outerOpening);
+    return mix(withFrame, glassCol, g.glassPane);
+  })();
+  grandstandInteriorMat.roughnessNode = Fn(() => {
+    const g = evalGrandstandGallery();
+    return mix(baseGrandstandInteriorRough, float(0.22), g.glassPane);
+  })();
+  grandstandInteriorMat.emissiveNode = Fn(() => {
+    const g = evalGrandstandGallery();
+    // Subtle warm ceiling-lamp bounce inside the recessed rear gallery windows (commentator-tower-ground-2026.jpg)
+    const ceilingBounce = smoothstep(0.08, 0.86, g.cellV).mul(0.55).add(0.45);
+    const warmAmber = mix(vec3(0.95, 0.64, 0.28), vec3(1.0, 0.78, 0.44), fract(g.winRand.mul(7.1)));
+    const litStrength = mix(float(0.28), float(1.0), smoothstep(0.16, 0.82, g.winRand));
+    const intensity = float(0.14).add(uDuskWindowGlow.mul(0.56));
+    return warmAmber.mul(g.glassPane).mul(ceilingBounce).mul(litStrength).mul(intensity);
+  })();
 
   // Deep recessed shadow backing wall inside the grandstand colonnade
   addBox(grandstandGroup, [gsLen - 0.1, 5.2, 0.16], [gsMidX, 2.7, -1.78], grandstandInteriorMat);
-  // Tiered spectator benches & white loge box front parapet (matches grandstand.jpg)
-  addBox(grandstandGroup, [gsLen - 0.2, 1.05, 0.65], [gsMidX, 0.55, gsFrontZ + 0.18], grandstandWoodMat);
+  // Low solid loge deck plinth split cleanly around the concrete entry stair + tiered spectator benches
+  const westLogeW = gsEntryMinX - gsStartX;
+  const eastLogeW = gsEndX - 0.05 - gsEntryMaxX;
+  addBox(grandstandGroup, [westLogeW, 0.44, 0.48], [gsStartX + westLogeW * 0.5, 0.22, gsFrontZ + 0.16], grandstandWoodMat);
+  addBox(grandstandGroup, [eastLogeW, 0.44, 0.48], [gsEntryMaxX + eastLogeW * 0.5, 0.22, gsFrontZ + 0.16], grandstandWoodMat);
   for (let row = 0; row < 4; row++) {
     addBox(
       grandstandGroup,
@@ -1138,23 +1324,79 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       grandstandBenchMat
     );
   }
-  // White timber columns & arched decorative wooden spandrel bays (matches commentator-tower-ground-reference.png!)
+
+  // Authentic 1907 scalloped/notched arched timber valance spandrels (grandstand.jpg & commentator-tower-ground-2026.jpg)
+  // Built as a strictly x-monotone closed polygon (zero hole degeneracies) with 18 Victorian valance teeth per bay
   const archSpanShape = new THREE.Shape();
-  archSpanShape.moveTo(-gsBayW * 0.5, 0);
-  archSpanShape.lineTo(gsBayW * 0.5, 0);
-  archSpanShape.lineTo(gsBayW * 0.5, 1.35);
-  archSpanShape.lineTo(-gsBayW * 0.5, 1.35);
+  const halfBayW = gsBayW * 0.5;
+  const archHalf = gsBayW * 0.46;
+  const archPeak = 1.08;
+  const scallopCount = 18;
+  archSpanShape.moveTo(-halfBayW, 0);
+  archSpanShape.lineTo(-halfBayW, 1.35);
+  archSpanShape.lineTo(halfBayW, 1.35);
+  archSpanShape.lineTo(halfBayW, 0);
+  archSpanShape.lineTo(archHalf, 0);
+  for (let s = 0; s < scallopCount; s++) {
+    const tMid = (s + 0.5) / scallopCount;
+    const tNext = (s + 1) / scallopCount;
+    const uMid = 1 - 2 * tMid;
+    const uNext = 1 - 2 * tNext;
+    const yMidCurve = archPeak * (1 - uMid * uMid);
+    const yNextCurve = archPeak * (1 - uNext * uNext);
+    const toothDrop = 0.075 * Math.min(1, yMidCurve / 0.15);
+    archSpanShape.lineTo(uMid * archHalf, Math.max(0.015, yMidCurve - toothDrop));
+    archSpanShape.lineTo(uNext * archHalf, yNextCurve);
+  }
+  archSpanShape.lineTo(-halfBayW, 0);
   archSpanShape.closePath();
-  const archCut = new THREE.Path();
-  archCut.moveTo(-gsBayW * 0.46, 0);
-  archCut.quadraticCurveTo(0, 1.15, gsBayW * 0.46, 0);
-  archCut.closePath();
-  archSpanShape.holes.push(archCut);
-  const archSpanGeo = new THREE.ExtrudeGeometry(archSpanShape, { depth: 0.22, bevelEnabled: false, curveSegments: 14 });
+  const archSpanGeo = new THREE.ExtrudeGeometry(archSpanShape, { depth: 0.22, bevelEnabled: false, curveSegments: 1 });
+
+  // Reusable galvanized downspout cylinders (merged into the single agedGalvanized batch in Grandstand1907 -> 0 extra meshes!)
+  const downspoutPipeGeo = new THREE.CylinderGeometry(0.042, 0.042, 4.24, 8);
+  const downspoutElbowGeo = new THREE.CylinderGeometry(0.042, 0.042, 1.276, 8);
+  const downspoutElbowAngle = -Math.atan2(0.84, 0.96);
 
   for (let i = 0; i <= gsBayCount; i++) {
     const colX = gsStartX + i * gsBayW;
+    // Painted timber colonnade post + chamfered plinth collar + carved necking ring & capital (grandstand.jpg)
     addBox(grandstandGroup, [0.22, 5.3, 0.24], [colX, 2.68, gsFrontZ], grandstandWoodMat);
+    addBox(grandstandGroup, [i === 0 ? 0.26 : 0.30, 0.34, 0.30], [colX, 0.17, gsFrontZ], grandstandWoodMat);
+    addBox(grandstandGroup, [0.27, 0.08, 0.29], [colX, 3.96, gsFrontZ], grandstandWoodMat);
+    addBox(grandstandGroup, [0.31, 0.13, 0.33], [colX, 4.10, gsFrontZ], grandstandWoodMat);
+
+    // 45°/38° diagonal timber knee braces (Kopfbänder) tying each column into the scalloped arch spandrel
+    if (i < gsBayCount) {
+      addBox(grandstandGroup, [0.11, 1.08, 0.14], [colX + 0.385, 4.185, gsFrontZ], grandstandWoodMat, [0, 0, -0.656]);
+    }
+    if (i > 0) {
+      addBox(grandstandGroup, [0.11, 1.08, 0.14], [colX - 0.385, 4.185, gsFrontZ], grandstandWoodMat, [0, 0, 0.656]);
+    }
+
+    // Galvanized wrought-iron tension tie rod tying each column capital back into the rear gallery beam
+    addBox(grandstandGroup, [0.032, 0.032, 0.44], [colX, 4.12, gsFrontZ + 0.21], agedGalvanized);
+
+    // Galvanized rainwater downspouts (Fallrohre) with swan-neck elbows from gutter at bays 0, 4, 8, 12
+    if (i % 4 === 0) {
+      const dpX = i === 0 ? colX + 0.17 : colX - 0.17;
+      const pipe = new THREE.Mesh(downspoutPipeGeo, agedGalvanized);
+      pipe.position.set(dpX, 2.24, gsFrontZ - 0.14);
+      pipe.castShadow = true;
+      pipe.receiveShadow = true;
+      grandstandGroup.add(pipe);
+
+      const elbow = new THREE.Mesh(downspoutElbowGeo, agedGalvanized);
+      elbow.position.set(dpX, 4.83, gsFrontZ - 0.56);
+      elbow.rotation.x = downspoutElbowAngle;
+      elbow.castShadow = true;
+      elbow.receiveShadow = true;
+      grandstandGroup.add(elbow);
+
+      addBox(grandstandGroup, [0.11, 0.05, 0.11], [dpX, 1.55, gsFrontZ - 0.14], agedGalvanized);
+      addBox(grandstandGroup, [0.11, 0.05, 0.11], [dpX, 3.35, gsFrontZ - 0.14], agedGalvanized);
+      addBox(grandstandGroup, [0.09, 0.22, 0.09], [dpX, 0.14, gsFrontZ - 0.20], agedGalvanized, [0.58, 0, 0]);
+    }
+
     if (i < gsBayCount) {
       const bayCenterX = colX + gsBayW * 0.5;
       const archMesh = new THREE.Mesh(archSpanGeo, grandstandWoodMat);
@@ -1175,16 +1417,35 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const rx = gsStartX + (gsLen * i) / (gsBayCount * 2);
     addBox(grandstandGroup, [0.09, 0.16, 1.52], [rx, 5.46, gsFrontZ - 0.26], grandstandWoodMat, [0.22, 0, 0]);
   }
-  // White loge handrail, private box dividers (grandstand.jpg) & dark rainwater gutter along eave front
-  addBox(grandstandGroup, [gsLen - 0.2, 0.07, 0.09], [gsMidX, 1.15, gsFrontZ - 0.18], grandstandWoodMat);
+  // Open white vertical-baluster loge railing (split cleanly at concrete stair entry) + capped newel posts & box dividers
+  addBox(grandstandGroup, [westLogeW, 0.06, 0.08], [gsStartX + westLogeW * 0.5, 0.46, gsFrontZ - 0.14], grandstandWoodMat);
+  addBox(grandstandGroup, [westLogeW, 0.075, 0.10], [gsStartX + westLogeW * 0.5, 1.15, gsFrontZ - 0.14], grandstandWoodMat);
+  addBox(grandstandGroup, [eastLogeW, 0.06, 0.08], [gsEntryMaxX + eastLogeW * 0.5, 0.46, gsFrontZ - 0.14], grandstandWoodMat);
+  addBox(grandstandGroup, [eastLogeW, 0.075, 0.10], [gsEntryMaxX + eastLogeW * 0.5, 1.15, gsFrontZ - 0.14], grandstandWoodMat);
+  addBox(grandstandGroup, [0.055, 0.64, 0.055], [5.00, 0.80, gsFrontZ - 0.14], grandstandWoodMat);
+  for (const nx of [gsEntryMinX, gsEntryMaxX]) {
+    addBox(grandstandGroup, [0.14, 1.24, 0.14], [nx, 0.62, gsFrontZ - 0.14], grandstandWoodMat);
+    addBox(grandstandGroup, [0.19, 0.07, 0.19], [nx, 1.27, gsFrontZ - 0.14], grandstandWoodMat);
+  }
+  const spindlesPerBay = 10;
+  for (let i = 0; i < gsBayCount; i++) {
+    const bayStartX = gsStartX + i * gsBayW + 0.24;
+    const baySpan = gsBayW - 0.48;
+    for (let s = 0; s < spindlesPerBay; s++) {
+      const sx = bayStartX + (baySpan * (s + 0.5)) / spindlesPerBay;
+      if (sx >= gsEntryMinX - 0.10 && sx <= gsEntryMaxX + 0.10) continue;
+      addBox(grandstandGroup, [0.055, 0.64, 0.055], [sx, 0.80, gsFrontZ - 0.14], grandstandWoodMat);
+    }
+  }
   for (let i = 1; i < gsBayCount; i++) {
     const divX = gsStartX + i * gsBayW;
-    addBox(grandstandGroup, [0.12, 1.05, 1.15], [divX, 0.56, gsFrontZ + 0.35], grandstandWoodMat);
+    addBox(grandstandGroup, [0.12, 1.02, 0.58], [divX, 0.53, gsFrontZ + 0.13], grandstandWoodMat);
+    addBox(grandstandGroup, [0.18, 0.06, 0.62], [divX, 1.06, gsFrontZ + 0.13], grandstandWoodMat);
   }
   addBox(grandstandGroup, [gsLen + 0.8, 0.09, 0.11], [gsMidX, 5.33, gsFrontZ - 0.98], agedGalvanized);
 
-  // Lush dark-green manicured boxwood hedge along the front base of the grandstand (from photo!)
-  addBox(grandstandGroup, [gsLen * 0.62, 1.35, 1.15], [gsStartX + gsLen * 0.34, 0.65, gsFrontZ - 0.72], hedgeMat);
+  // Lush dark-green manicured boxwood hedge starting cleanly east of the concrete entry stair (commentator-tower-ground-2026.jpg)
+  addBox(grandstandGroup, [35.58, 1.32, 1.12], [25.41, 0.64, gsFrontZ - 0.78], hedgeMat);
 
   // Rear Turquoise Glass Conservatory Canopy (Glasdach over Führring paddock: towerLocal X=+5..+63, Z=+19.4..+31.2)
   const canopyLen = 58.0;
@@ -1436,11 +1697,11 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const stuccoSet = getPbrTextureSet('concrete_paver', 1, 1, maxAniso);
     const klinkerSet = getPbrTextureSet('klinker_brick', 1, 1, maxAniso);
 
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.93, metalness: 0.02, envMapIntensity: 0.20 });
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.02, envMapIntensity: 0.72 });
 
-    const facadeEval = () => {
-      const n = normalWorld;
-      const isRoof = smoothstep(0.42, 0.65, abs(n.y));
+    const facadeGrid = () => {
+      const n = normalize(normalWorldGeometry);
+      const isRoof = smoothstep(0.42, 0.65, n.y);
       // For merged LoD2 context mesh, keep crisp textured Bremen plaster on Hero Complex (Hotel/Grandstand/Tote)
       let applyFacade = float(1.0);
       if (isLod2) {
@@ -1451,9 +1712,15 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         const inHero = step(-96.0, tlx).mul(step(tlx, 110.0)).mul(step(-18.0, tlz)).mul(step(tlz, 46.0));
         applyFacade = float(1.0).sub(inHero);
       }
-      // Triplanar horizontal wall coordinate (chooses X or Z based on wall normal)
+      const notRoofHero = float(1.0).sub(isRoof).mul(applyFacade);
+      const isSouthKlinker = isLod2 ? step(196.0, positionWorld.z) : float(isBrick ? 1.0 : 0.0);
+      const isModernWall = float(isModern ? 1.0 : 0.0).mul(float(1.0).sub(isSouthKlinker));
+
+      // Sign-safe right-handed horizontal wall coordinate matching worldFacadeNormalToView
+      const signX = step(0.0, n.x).mul(2.0).sub(1.0);
+      const signZ = step(0.0, n.z).mul(2.0).sub(1.0);
       const useZ = step(abs(n.z), abs(n.x));
-      const horiz = mix(positionWorld.x, positionWorld.z, useZ);
+      const horiz = mix(positionWorld.x.mul(signZ), positionWorld.z.mul(signX.negate()), useZ);
       const bldHash = fract(sin(floor(positionWorld.x.div(18.0)).mul(12.9898).add(floor(positionWorld.z.div(18.0)).mul(78.233))).mul(43758.5453));
 
       const uBay = fract(horiz.div(bayW));
@@ -1461,69 +1728,251 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       const bayId = floor(horiz.div(bayW));
       const floorId = floor(positionWorld.y.div(floorH));
 
-      // Window cutout mask (avoid ground plinth < 0.7 m)
+      // Neue Vahr modernist recessed balcony loggias (every 3rd bay above ground floor, phased per building)
+      const balCycle = fract(bayId.add(floor(bldHash.mul(3.0))).div(3.0));
+      const isBalconyBay = isModernWall
+        .mul(step(0.20, bldHash))
+        .mul(step(0.60, balCycle))
+        .mul(step(1.0, floorId))
+        .mul(notRoofHero);
+      const balX = step(0.06, uBay).mul(step(uBay, 0.94));
+      const balconyVoid = isBalconyBay.mul(balX);
+      const balconyLip = balconyVoid.mul(step(vFloor, 0.075));
+      const balconyParapet = balconyVoid.mul(step(0.075, vFloor)).mul(step(vFloor, 0.34));
+      const balconyRail = balconyVoid.mul(step(0.34, vFloor)).mul(step(vFloor, 0.375));
+      const balconyLower = balconyVoid.mul(step(vFloor, 0.375));
+
+      // Zone-authentic window proportions (wide ribbon on Neue Vahr slabs, classic casements on south Klinker)
       const abovePlinth = step(0.65, positionWorld.y);
-      const winX = isModern
-        ? step(0.11, uBay).mul(step(uBay, 0.89))
-        : step(0.20, uBay).mul(step(uBay, 0.80));
-      const winY = isModern
-        ? step(0.26, vFloor).mul(step(vFloor, 0.80))
-        : step(0.24, vFloor).mul(step(vFloor, 0.78));
+      const winPadX = mix(float(isModern ? 0.11 : 0.20), float(0.20), isSouthKlinker);
+      const winPadBot = mix(float(isModern ? 0.26 : 0.24), float(0.24), isSouthKlinker);
+      const winPadTop = mix(float(isModern ? 0.80 : 0.78), float(0.78), isSouthKlinker);
+      const winX = step(winPadX, uBay).mul(step(uBay, float(1.0).sub(winPadX)));
+      const winY = step(winPadBot, vFloor).mul(step(vFloor, winPadTop));
+      const winV = clamp(vFloor.sub(winPadBot).div(winPadTop.sub(winPadBot)), 0.0, 1.0);
       const mullion = step(0.035, abs(uBay.sub(0.5)));
-      const windowMask = winX.mul(winY).mul(abovePlinth).mul(float(1.0).sub(isRoof)).mul(applyFacade);
-      const glassMask = windowMask.mul(mullion);
 
-      // Real 512px Nano Banana Bremen concrete plaster & authentic red Klinker brick!
-      const isSouthKlinker = isLod2 ? step(196.0, positionWorld.z) : float(isBrick ? 1.0 : 0.0);
-      const wallUv = vec2(horiz, positionWorld.y).mul(0.36);
-      const brickUv = vec2(horiz, positionWorld.y).mul(0.42);
-      const stuccoSample = texture(stuccoSet.map, wallUv).rgb.mul(1.24);
-      const brickSample = texture(klinkerSet.map, brickUv).rgb.mul(1.28);
-      const stuccoNorm = texture(stuccoSet.normalMap, wallUv).rgb;
-      const brickNorm = texture(klinkerSet.normalMap, brickUv).rgb;
-      const wallNorm = mix(stuccoNorm, brickNorm, isSouthKlinker);
+      const activeWindowMask = winX.mul(winY).mul(abovePlinth).mul(notRoofHero).mul(float(1.0).sub(balconyLower));
+      const activeGlassMask = activeWindowMask.mul(mullion);
 
-      const modernWall = mix(wallBaseA, wallBaseB, bldHash).mul(stuccoSample);
-      // Klinker brick already carries authentic kiln-fired terracotta + sandy mortar color!
-      const klinkerWall = brickSample.mul(mix(vec3(0.92, 0.90, 0.88), vec3(1.08, 1.04, 0.98), bldHash));
-      const districtWall = mix(modernWall, klinkerWall, isSouthKlinker);
-      const plinthDirty = smoothstep(2.2, 0.0, positionWorld.y).mul(0.14);
-      const floorSeam = smoothstep(0.0, 0.045, vFloor).mul(0.07).add(0.93);
+      // Exterior pale concrete sill ledge under non-balcony windows
+      const sillX = step(winPadX.sub(0.025), uBay).mul(step(uBay, float(1.025).sub(winPadX)));
+      const sillMask = step(winPadBot.sub(0.055), vFloor)
+        .mul(step(vFloor, winPadBot))
+        .mul(sillX)
+        .mul(abovePlinth)
+        .mul(float(1.0).sub(isBalconyBay))
+        .mul(notRoofHero);
 
-      const heroPlaster = vec3(0.68, 0.68, 0.64).mul(stuccoSample).mul(floorSeam).mul(float(1.0).sub(plinthDirty));
-      const wallCol = mix(heroPlaster, districtWall.mul(float(1.0).sub(plinthDirty)), applyFacade);
+      // Per-window seed, drawn venetian blind/shade occlusion, and dusk illumination mask
+      const cellSeed = fract(sin(bayId.mul(19.17).add(floorId.mul(47.31)).add(bldHash.mul(113.0))).mul(43758.5453));
+      const hasBlind = step(0.32, fract(cellSeed.mul(5.7)));
+      const blindDrop = hasBlind.mul(fract(cellSeed.mul(13.7)).mul(0.66));
+      const blindMask = step(float(1.0).sub(blindDrop), winV);
+      const litMask = step(0.62, cellSeed).mul(activeGlassMask);
 
-      // Rooftop 2026 Bremen solar PV panels on select flat modernist roofs
+      // Framed 2026 Bremen rooftop solar PV modules (gated out of Hero Complex)
       const pvU = fract(positionWorld.x.mul(0.38));
       const pvV = fract(positionWorld.z.mul(0.24));
-      const pvCell = step(0.14, pvU).mul(step(pvU, 0.86)).mul(step(0.18, pvV).mul(step(pvV, 0.82)));
-      const hasSolar = step(0.58, bldHash).mul(isModern ? 1.0 : 0.35);
-      const baseRoofCol = mix(roofBase, vec3(0.09, 0.14, 0.22), pvCell.mul(hasSolar).mul(0.75)).mul(stuccoSample);
-      const roofCol = mix(baseRoofCol, vec3(0.76, 0.81, 0.88), uSnowCoverArch.mul(0.86));
+      const pvOuter = step(0.12, pvU).mul(step(pvU, 0.88)).mul(step(0.16, pvV)).mul(step(pvV, 0.84));
+      const pvInner = step(0.16, pvU).mul(step(pvU, 0.84)).mul(step(0.21, pvV)).mul(step(pvV, 0.79));
+      const pvFrame = pvOuter.sub(pvInner).clamp(0.0, 1.0);
+      const pvBus = step(0.04, abs(pvU.sub(0.5))).mul(step(0.04, abs(pvV.sub(0.5))));
+      const hasSolar = step(0.58, bldHash)
+        .mul(mix(float(isModern ? 1.0 : 0.35), float(0.28), isSouthKlinker))
+        .mul(applyFacade);
+      const pvMask = pvOuter.mul(hasSolar);
 
-      const frameCol = mix(vec3(0.16, 0.18, 0.20), vec3(0.72, 0.72, 0.68), isSouthKlinker);
-      const glassDay = mix(vec3(0.08, 0.11, 0.15), vec3(0.24, 0.32, 0.38), uDaylightArch);
-
-      const cellSeed = fract(sin(bayId.mul(19.17).add(floorId.mul(47.31)).add(bldHash.mul(113.0))).mul(43758.5453));
-      const litMask = step(0.62, cellSeed).mul(glassMask);
-
-      const wallWithFrame = mix(wallCol, frameCol, windowMask);
-      const wallFinal = mix(wallWithFrame, glassDay, glassMask);
-      const finalCol = mix(wallFinal, roofCol, isRoof);
-      return { finalCol, litMask, glassMask, cellSeed, wallNorm, isRoof };
+      return {
+        n,
+        isRoof,
+        applyFacade,
+        notRoofHero,
+        isSouthKlinker,
+        isModernWall,
+        horiz,
+        bldHash,
+        uBay,
+        vFloor,
+        isBalconyBay,
+        balconyVoid,
+        balconyLip,
+        balconyParapet,
+        balconyRail,
+        winPadX,
+        winPadTop,
+        winX,
+        winV,
+        activeWindowMask,
+        activeGlassMask,
+        sillMask,
+        cellSeed,
+        blindMask,
+        litMask,
+        pvInner,
+        pvFrame,
+        pvBus,
+        hasSolar,
+        pvMask,
+      };
     };
 
-    mat.colorNode = Fn(() => facadeEval().finalCol)();
-    mat.normalNode = Fn(() => {
-      const f = facadeEval();
-      const nStr = float(0.66).mul(float(1.0).sub(f.glassMask)).mul(float(1.0).sub(f.isRoof.mul(0.5)));
-      return normalMap(f.wallNorm, vec2(nStr, nStr));
+    mat.colorNode = Fn(() => {
+      const g = facadeGrid();
+      // Real 1024px photogrammetry Bremen concrete plaster & authentic red Klinker brick
+      const wallUv = vec2(g.horiz, positionWorld.y).mul(0.36);
+      const brickUv = vec2(g.horiz, positionWorld.y).mul(0.42);
+      const stuccoSample = clamp(texture(stuccoSet.map, wallUv).rgb.mul(1.75), vec3(0.28), vec3(1.38));
+      const brickSample = texture(klinkerSet.map, brickUv).rgb.mul(1.28);
+
+      const modernWall = mix(wallBaseA, wallBaseB, g.bldHash).mul(stuccoSample);
+      // Klinker brick already carries authentic kiln-fired terracotta + sandy mortar color!
+      const klinkerWall = brickSample.mul(mix(vec3(0.92, 0.90, 0.88), vec3(1.08, 1.04, 0.98), g.bldHash));
+      const districtWall = mix(modernWall, klinkerWall, g.isSouthKlinker);
+
+      // Ground plinth moisture/AO, floor-seam drips, modernist panel joints, sill streaks & recessed lintel AO
+      const plinthDirty = float(1.0).sub(smoothstep(0.0, 2.4, positionWorld.y)).mul(0.32);
+      const floorSeamRaw = smoothstep(0.0, 0.055, g.vFloor).mul(0.11).add(0.89);
+      const districtFloorSeam = mix(floorSeamRaw, float(1.0), g.isSouthKlinker.mul(0.55));
+      const bayEdge = float(1.0).sub(smoothstep(0.46, 0.50, abs(g.uBay.sub(0.5))));
+      const bayJoint = float(1.0).sub(float(1.0).sub(bayEdge).mul(0.08).mul(g.isModernWall));
+      const sillStreak = float(1.0)
+        .sub(smoothstep(0.02, 0.30, g.vFloor))
+        .mul(g.winX)
+        .mul(0.16)
+        .mul(float(1.0).sub(g.isBalconyBay))
+        .mul(g.notRoofHero);
+      const lintelShadow = step(g.winPadTop, g.vFloor)
+        .mul(step(g.vFloor, g.winPadTop.add(0.055)))
+        .mul(g.winX)
+        .mul(0.22)
+        .mul(float(1.0).sub(g.isBalconyBay))
+        .mul(g.notRoofHero);
+      const macroWeather = mix(
+        float(0.88),
+        float(1.10),
+        fract(sin(floor(g.horiz.mul(0.18)).mul(17.3).add(floor(positionWorld.y.mul(0.22)).mul(31.7))).mul(43758.5453))
+      );
+      const weatherShade = clamp(float(1.0).sub(plinthDirty).sub(sillStreak).sub(lintelShadow), 0.46, 1.0).mul(macroWeather);
+
+      const heroPlaster = vec3(0.68, 0.68, 0.64).mul(stuccoSample).mul(floorSeamRaw).mul(float(1.0).sub(plinthDirty));
+      const rawWall = mix(heroPlaster, districtWall.mul(districtFloorSeam).mul(bayJoint).mul(weatherShade), g.applyFacade);
+
+      // Recessed balcony loggia depth & overhead soffit shadow behind open bay
+      const soffitAO = float(1.0).sub(smoothstep(0.70, 0.94, g.vFloor).mul(0.48));
+      const wallCol = mix(rawWall, rawWall.mul(0.52).mul(soffitAO), g.balconyVoid);
+
+      // 3D Parallax recessed window reveal + top lintel shadow + vertical sky gradient & Fresnel reflection
+      const frameCol = mix(vec3(0.14, 0.16, 0.18), vec3(0.66, 0.66, 0.62), g.isSouthKlinker);
+      const viewDir = normalize(cameraPosition.sub(positionWorld));
+      const nDotV = clamp(abs(dot(g.n, viewDir)), 0.0, 1.0);
+      const fresnel = float(0.04).add(pow(float(1.0).sub(nDotV), 4.0).mul(0.84));
+      const winU = clamp(g.uBay.sub(g.winPadX).div(float(1.0).sub(g.winPadX.mul(2.0))), 0.0, 1.0);
+      // Deep architectural top-lintel & side-jamb recess shadow inside every window aperture (kills flat sticker look!)
+      const topRecessShadow = smoothstep(float(0.76), float(0.99), g.winV);
+      const sideRecessShadow = float(1.0)
+        .sub(smoothstep(float(0.0), float(0.11), winU).mul(smoothstep(float(1.0), float(0.89), winU)));
+      const recessAo = float(1.0).sub(topRecessShadow.mul(0.68)).mul(float(1.0).sub(sideRecessShadow.mul(0.46)));
+
+      const skyGrad = mix(
+        vec3(0.04, 0.06, 0.09),
+        vec3(0.24, 0.32, 0.40),
+        uDaylightArch.mul(mix(float(0.48), float(1.04), g.winV)).clamp(0.0, 1.0)
+      );
+      const roomDark = mix(vec3(0.022, 0.028, 0.036), vec3(0.068, 0.074, 0.078), g.winV.mul(0.50));
+      const glassBase = mix(roomDark, skyGrad, clamp(fresnel.mul(0.76).add(0.18), 0.0, 0.90)).mul(recessAo);
+      const curtainEdge = g.isSouthKlinker
+        .mul(
+          float(1.0)
+            .sub(smoothstep(0.0, 0.14, abs(g.uBay.sub(g.winPadX))))
+            .add(float(1.0).sub(smoothstep(0.0, 0.14, abs(g.uBay.sub(float(1.0).sub(g.winPadX))))))
+            .clamp(0.0, 1.0)
+        )
+        .mul(step(0.4, fract(g.cellSeed.mul(8.3))));
+      const glassWithCurtain = mix(glassBase, vec3(0.28, 0.27, 0.24).mul(recessAo), curtainEdge.mul(0.42).mul(uDaylightArch));
+      const blindCol = mix(vec3(0.42, 0.41, 0.37), vec3(0.54, 0.53, 0.49), fract(g.cellSeed.mul(3.1))).mul(recessAo);
+      const glassDay = mix(glassWithCurtain, blindCol, g.blindMask.mul(0.58).mul(uDaylightArch));
+
+      const wallWithFrame = mix(wallCol, frameCol.mul(recessAo.mul(0.45).add(0.55)), g.activeWindowMask);
+      const wallWithGlass = mix(wallWithFrame, glassDay, g.activeGlassMask);
+      const sillCol = mix(vec3(0.58, 0.59, 0.57), vec3(0.68, 0.66, 0.61), g.isSouthKlinker).mul(stuccoSample);
+      const wallWithSill = mix(wallWithGlass, sillCol, g.sillMask);
+
+      // Neue Vahr painted balcony parapet panel, dark coping rail & concrete slab lip with drip shadow
+      const parapetCol = mix(
+        mix(vec3(0.58, 0.60, 0.59), vec3(0.45, 0.50, 0.53), fract(g.bldHash.mul(3.7))),
+        vec3(0.65, 0.63, 0.58),
+        step(0.68, fract(g.bldHash.mul(7.1)))
+      ).mul(stuccoSample);
+      const slabLipCol = vec3(0.68, 0.69, 0.67).mul(stuccoSample).mul(mix(float(0.78), float(1.0), step(0.022, g.vFloor)));
+      let wallFinal = mix(wallWithSill, parapetCol, g.balconyParapet);
+      wallFinal = mix(wallFinal, vec3(0.14, 0.16, 0.17), g.balconyRail);
+      wallFinal = mix(wallFinal, slabLipCol, g.balconyLip);
+
+      // Roof: zone-accurate terracotta tiles on south Vahr Klinker + framed monocrystalline PV + snow
+      const zoneRoofBase = mix(roofBase, vec3(0.38, 0.19, 0.14), g.isSouthKlinker);
+      const roofTextured = zoneRoofBase.mul(stuccoSample);
+      const pvCellCol = mix(vec3(0.18, 0.24, 0.34), vec3(0.05, 0.09, 0.16), g.pvBus);
+      const roofWithPv = mix(
+        mix(roofTextured, pvCellCol, g.pvInner.mul(g.hasSolar).mul(0.88)),
+        vec3(0.54, 0.57, 0.60),
+        g.pvFrame.mul(g.hasSolar).mul(0.82)
+      );
+      const snowAmt = mix(uSnowCoverArch.mul(0.86), uSnowCoverArch.mul(0.72), g.pvMask);
+      const roofCol = mix(roofWithPv, vec3(0.76, 0.81, 0.88), snowAmt);
+      return mix(wallFinal, roofCol, g.isRoof);
     })();
-    mat.roughnessNode = Fn(() => mix(float(0.93), float(0.18), facadeEval().glassMask))();
+    mat.normalNode = Fn(() => {
+      const g = facadeGrid();
+      const wallUv = vec2(g.horiz, positionWorld.y).mul(0.36);
+      const brickUv = vec2(g.horiz, positionWorld.y).mul(0.42);
+      const roofUv = vec2(positionWorld.x, positionWorld.z.negate()).mul(0.32);
+      const wallNorm = mix(
+        texture(stuccoSet.normalMap, wallUv).rgb,
+        texture(klinkerSet.normalMap, brickUv).rgb,
+        g.isSouthKlinker
+      );
+      const surfNorm = mix(wallNorm, texture(stuccoSet.normalMap, roofUv).rgb, g.isRoof);
+      const camDist = length(positionWorld.sub(cameraPosition));
+      const distFade = smoothstep(140.0, 12.0, camDist).mul(0.68).add(0.32);
+      const baseStrength = mix(float(0.42), float(0.62), g.isSouthKlinker);
+      const nStr = baseStrength
+        .mul(distFade)
+        .mul(float(1.0).sub(g.activeGlassMask))
+        .mul(float(1.0).sub(g.balconyParapet.mul(0.55)))
+        .mul(float(1.0).sub(g.isRoof.mul(0.45)))
+        .mul(float(1.0).sub(g.pvMask.mul(g.isRoof).mul(0.88)))
+        .mul(float(1.0).sub(g.isRoof.mul(uSnowCoverArch).mul(0.60)));
+      // True world-space facade/roof normal mapping — works identically on zero-UV LoD2 meshes!
+      return worldFacadeNormalToView(surfNorm, nStr, g.isRoof);
+    })();
+    mat.roughnessNode = Fn(() => {
+      const g = facadeGrid();
+      const wallUv = vec2(g.horiz, positionWorld.y).mul(0.36);
+      const brickUv = vec2(g.horiz, positionWorld.y).mul(0.42);
+      const stuccoR = texture(stuccoSet.roughnessMap, wallUv).r;
+      const klinkerRaw = texture(klinkerSet.roughnessMap, brickUv).r;
+      const klinkerNorm = clamp(klinkerRaw.sub(0.82).mul(6.25), 0.0, 1.0);
+      const plasterRough = clamp(stuccoR, 0.62, 0.94);
+      const klinkerRough = mix(float(0.48), float(0.92), klinkerNorm);
+      const baseWallRough = mix(plasterRough, klinkerRough, g.isSouthKlinker);
+      const wallRough = mix(baseWallRough, float(0.08), g.activeGlassMask);
+      const withRailRough = mix(wallRough, float(0.36), g.balconyRail);
+      const withSillRough = mix(withRailRough, float(0.76), g.sillMask);
+      const pvRough = mix(float(0.18), float(0.84), uSnowCoverArch);
+      const roofRough = mix(
+        mix(float(0.78), pvRough, g.pvMask),
+        float(0.82),
+        uSnowCoverArch.mul(float(1.0).sub(g.pvMask))
+      );
+      return mix(withSillRough, roofRough, g.isRoof);
+    })();
     mat.emissiveNode = Fn(() => {
-      const f = facadeEval();
-      const warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.92, 0.86, 0.72), fract(f.cellSeed.mul(7.3)));
-      return warm.mul(f.litMask).mul(uDuskWindowGlow).mul(0.72);
+      const g = facadeGrid();
+      const warm = mix(vec3(1.0, 0.78, 0.45), vec3(0.92, 0.86, 0.72), fract(g.cellSeed.mul(7.3)));
+      const litPower = mix(float(0.55), float(1.12), fract(g.cellSeed.mul(11.3)));
+      const blindDim = mix(float(1.0), float(0.36), g.blindMask);
+      return warm.mul(g.litMask).mul(blindDim).mul(litPower).mul(uDuskWindowGlow).mul(0.72);
     })();
     return mat;
   }
@@ -1551,6 +2000,29 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
         else if (cz > 195 && feat.height < 11) southGeos.push(g);
         else otherGeos.push(g);
       }
+      // Fill 6 real commercial halls south of Ludwig-Roselius-Allee absent from both LoD2 (250 m radius) & OSM
+      // so no massive flat aerial warehouse roofs sit exposed on the terrain!
+      const missingSouthHalls = [
+        { x0: -310, z0: 365, x1: -227, z1: 498, h: 9.4 }, // Hardware/commercial warehouse hall
+        { x0: -328, z0: 268, x1: -293, z1: 370, h: 7.4 }, // West commercial retail wing
+        { x0: -206, z0: 394, x1: -171, z1: 425, h: 6.8 }, // East commercial depot annex
+        { x0: -266, z0: 248, x1: -250, z1: 267, h: 5.4 }, // North service shed W
+        { x0: -236, z0: 251, x1: -222, z1: 268, h: 5.4 }, // North service shed E
+        { x0: -26, z0: 254, x1: -5, z1: 312, h: 7.4 },    // Mid-east trade hall
+      ];
+      for (const mh of missingSouthHalls) {
+        const sh = new THREE.Shape();
+        sh.moveTo(mh.x0, -mh.z0);
+        sh.lineTo(mh.x1, -mh.z0);
+        sh.lineTo(mh.x1, -mh.z1);
+        sh.lineTo(mh.x0, -mh.z1);
+        sh.closePath();
+        const g = new THREE.ExtrudeGeometry(sh, { depth: mh.h, bevelEnabled: false, curveSegments: 1 });
+        g.rotateX(-Math.PI / 2);
+        const baseElev = terrainSystem.sampleTerrainHeight((mh.x0 + mh.x1) * 0.5, (mh.z0 + mh.z1) * 0.5);
+        g.translate(0, baseElev - 0.15, 0);
+        otherGeos.push(g);
+      }
       const addMerged = (geos, style, name) => {
         if (!geos.length) return;
         const merged = mergeGeometries(geos, false);
@@ -1577,14 +2049,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     concrete.roughness = THREE.MathUtils.lerp(0.94, 0.56, wet * 0.72);
     masonryConcrete.roughness = THREE.MathUtils.lerp(0.96, 0.58, wet * 0.72);
     agedGalvanized.roughness = THREE.MathUtils.lerp(0.42, 0.22, wet * 0.75);
-    concrete.color
-      .setHex(0xcfd2cb)
-      .lerp(new THREE.Color(0x9ea5a0), wet * 0.32)
-      .lerp(new THREE.Color(0xdce4ec), frost * 0.18 + snow * 0.16);
-    masonryConcrete.color
-      .setHex(0xd4d6ce)
-      .lerp(new THREE.Color(0xa6aba4), wet * 0.28)
-      .lerp(new THREE.Color(0xdde5ed), frost * 0.16 + snow * 0.14);
+    // Porous rain darkening & winter ledge snow on concrete/masonryConcrete are driven zero-GC via setWorldPbrWeather() in main.js.
 
     // Warm evening window glow in Atlantic Hotel / Grandstand as darkness or dark storms arrive
     const duskGlow = THREE.MathUtils.clamp(

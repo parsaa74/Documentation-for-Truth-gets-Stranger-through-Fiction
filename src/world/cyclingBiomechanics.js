@@ -20,16 +20,79 @@ import * as THREE from 'three/webgpu';
 
 export const BIKE_GEOMETRY = {
   wheelRadius: 0.349,
+  frontWheelRadius: 0.349,
+  rearWheelRadius: 0.349,
   frontHub: { y: 0.350, z: 0.560 },
   rearHub: { y: 0.350, z: -0.561 },
   saddle: { y: 1.020, z: -0.355 }, // aligns rider sit-bones squarely on saddle cushion
-  bottomBracket: { y: 0.312, z: -0.125 }, // clears front tire cleanly with zero toe overlap
-  crankRadius: 0.155,
-  pedalHalfWidthX: 0.168,
-  ankleAbovePedal: 0.076,
+  bottomBracket: { y: 0.307, z: -0.112 }, // exact measured BB axle in bike_ebike.glb
+  crankRadius: 0.1655, // exact measured crank arm length in bike_ebike.glb (165.5 mm)
+  crankRestAngleR: Math.PI * 0.5, // right pedal at 3 o'clock in GLB rest pose
+  pedalCenterXL: 0.128, // centered on left pedal platform (+0.057..+0.177), clears left crank (+0.075)
+  pedalCenterXR: -0.138, // centered on right pedal platform (-0.191..-0.080), clears right crank (-0.084)
+  pedalHalfWidthX: 0.133,
+  pedalTopOffsetY: 0.012, // top platform surface height above pedal spindle
+  ankleAbovePedal: 0.076, // ankle height perpendicular above boot sole
+  ankleBehindBallZ: 0.086, // forefoot/ball rests over pedal spindle (86 mm forward of ankle joint)
   stemPivot: { y: 1.050, z: 0.385 },
   gripL: { x: 0.312, y: 1.068, z: 0.348 },
   gripR: { x: -0.312, y: 1.067, z: 0.348 },
+  frontLed: { y: 0.92, z: 0.42 },
+  rearLed: { y: 0.72, z: -0.56 },
+};
+
+/** Millimeter-calibrated bike frame geometries across all rideable & NPC Bremen bicycles. */
+export const BIKE_PROFILES = {
+  ebike: {
+    ...BIKE_GEOMETRY,
+    npcSaddleZ: -0.285, // aligns shorter-arm NPC shoulders naturally within reach of e-bike grips
+  },
+  city: {
+    wheelRadius: 0.335,
+    frontWheelRadius: 0.335,
+    rearWheelRadius: 0.335,
+    frontHub: { y: 0.336, z: 0.554 },
+    rearHub: { y: 0.336, z: -0.554 },
+    saddle: { y: 0.922, z: -0.255 },
+    npcSaddleZ: -0.245,
+    bottomBracket: { y: 0.302, z: -0.069 },
+    crankRadius: 0.1748,
+    crankRestAngleR: Math.atan2(0.088, -0.151), // ~2.614 rad (5 o'clock rest pose in bike_city.glb)
+    pedalCenterXL: 0.195,
+    pedalCenterXR: -0.195,
+    pedalHalfWidthX: 0.195,
+    pedalTopOffsetY: 0.012,
+    ankleAbovePedal: 0.076,
+    ankleBehindBallZ: 0.084,
+    stemPivot: { y: 1.010, z: 0.330 },
+    gripL: { x: 0.315, y: 1.028, z: 0.215 },
+    gripR: { x: -0.315, y: 1.028, z: 0.215 },
+    frontLed: { y: 0.76, z: 0.38 },
+    rearLed: { y: 0.64, z: -0.57 },
+  },
+  cargo: {
+    wheelRadius: 0.331,
+    frontWheelRadius: 0.261,
+    rearWheelRadius: 0.331,
+    frontHub: { y: 0.263, z: 0.963 },
+    rearHub: { y: 0.328, z: -0.879 },
+    saddle: { y: 1.036, z: -0.575 },
+    npcSaddleZ: -0.44,
+    bottomBracket: { y: 0.302, z: -0.451 },
+    crankRadius: 0.174,
+    crankRestAngleR: Math.PI * 0.5, // right pedal at 3 o'clock in bike_cargo.glb
+    pedalCenterXL: 0.161,
+    pedalCenterXR: -0.166,
+    pedalHalfWidthX: 0.163,
+    pedalTopOffsetY: 0.013,
+    ankleAbovePedal: 0.076,
+    ankleBehindBallZ: 0.086,
+    stemPivot: { y: 1.020, z: 0.160 },
+    gripL: { x: 0.355, y: 1.028, z: 0.010 },
+    gripR: { x: -0.355, y: 1.028, z: 0.010 },
+    frontLed: { y: 0.71, z: 0.86 },
+    rearLed: { y: 0.933, z: -0.780 },
+  },
 };
 
 function shortestAngleDiff(from, to) {
@@ -45,14 +108,15 @@ function shortestAngleDiff(from, to) {
  *   0 = 12 o'clock (TDC), PI/2 = 3 o'clock (max power), PI = 6 o'clock (BDC), 3PI/2 = 9 o'clock.
  */
 export function computeProAnklingPitch(theta, effortMix = 0.5) {
-  // Subtle, efficient pro ROM (~16°-20° total):
-  //   12-2 o'clock: slightly toes-up / neutral preparing to push over top
-  //   2-4 o'clock: slight heel drop (+5°..+7°) transferring glute/quad torque smoothly
-  //   5-7 o'clock (BDC): mild toe-dip (-10°..-13°) through bottom transition
-  //   8-11 o'clock: neutral unweighted recovery
-  const powerDrop = Math.sin(theta - 0.35) * (0.09 + 0.04 * effortMix);
-  const bdcDip = Math.cos(theta - 0.15) * (0.08 + 0.03 * effortMix);
-  return THREE.MathUtils.clamp(powerDrop + bdcDip - 0.04, -0.24, 0.16);
+  // 2-harmonic competitive road ankling ROM (16°-22°, clamped [-0.24, +0.16] rad):
+  //   12 o'clock (TDC): slight toe-down sweep (-3°..-4°) across the top dead spot
+  //   2-4 o'clock (power phase): peak heel drop (+6°..+9°) locking Achilles to transfer torque
+  //   5:30-7 o'clock (BDC): crisp toe-dip (-10°..-12.5°) pulling cleanly through bottom
+  //   8-11 o'clock (recovery): relaxed near-neutral angle (-3°..-5°)
+  const scale = 0.84 + 0.34 * effortMix;
+  const h1 = 0.1031 * Math.sin(theta) + 0.0561 * Math.cos(theta);
+  const h2 = -0.0113 * Math.sin(theta * 2) - 0.0769 * Math.cos(theta * 2);
+  return THREE.MathUtils.clamp(-0.0426 + scale * (h1 + h2), -0.24, 0.16);
 }
 
 /**
@@ -60,12 +124,20 @@ export function computeProAnklingPitch(theta, effortMix = 0.5) {
  * `theta = 0` -> 12 o'clock (TDC, top); `theta = PI/2` -> 3 o'clock (forward);
  * `theta = PI` -> 6 o'clock (BDC, bottom); `theta = 3PI/2` -> 9 o'clock (rear).
  */
-export function sampleCrankAnkleLocal(theta, isLeft, out) {
-  const bb = BIKE_GEOMETRY.bottomBracket;
-  const r = BIKE_GEOMETRY.crankRadius;
-  const x = isLeft ? BIKE_GEOMETRY.pedalHalfWidthX : -BIKE_GEOMETRY.pedalHalfWidthX;
-  const y = bb.y + Math.cos(theta) * r + BIKE_GEOMETRY.ankleAbovePedal;
-  const z = bb.z + Math.sin(theta) * r;
+export function sampleCrankAnkleLocal(theta, isLeft, out, solePitch = 0, geom = BIKE_GEOMETRY) {
+  const bb = geom.bottomBracket;
+  const r = geom.crankRadius;
+  const x = isLeft ? geom.pedalCenterXL : geom.pedalCenterXR;
+  const pedalTopY = bb.y + Math.cos(theta) * r + geom.pedalTopOffsetY;
+  const pedalZ = bb.z + Math.sin(theta) * r;
+  // Pivot boot around the ball-of-foot contact patch on top of the moving pedal platform
+  // (+solePitch = heel dropped / toe up -> ankle drops and shifts slightly aft)
+  const cP = Math.cos(solePitch);
+  const sP = Math.sin(solePitch);
+  const h = geom.ankleAbovePedal;
+  const b = geom.ankleBehindBallZ;
+  const y = pedalTopY + h * cP - b * sP;
+  const z = pedalZ - h * sP - b * cP;
   return out.set(x, y, z);
 }
 
@@ -158,14 +230,17 @@ export function createCyclingController() {
     prevSpeed = signedSpeed;
     smoothAccel += (instAccel - smoothAccel) * (1 - Math.exp(-dt * 8));
 
-    // Countersteer visual twitch on sharp turn initiation at speed
+    // Frame-rate-independent countersteer nudge on sharp turn initiation at speed:
+    // turning LEFT (rawSteer 0 -> -1, steerDelta < 0) briefly nudges handlebarYaw NEGATIVE (right)
+    // before settling into the steady left turn-in line (prevents same-side wrist snap).
     const steerDelta = (rawSteer - prevSteer) / dt;
     prevSteer = rawSteer;
     const speedGate = THREE.MathUtils.smoothstep(speed, 2.8, 7.5);
-    if (Math.abs(steerDelta) > 1.2 && speedGate > 0.25) {
-      counterSteerTwitch += THREE.MathUtils.clamp(-steerDelta * 0.025 * speedGate, -0.09, 0.09);
-    }
-    counterSteerTwitch *= Math.exp(-dt * 12);
+    const counterTarget = Math.abs(steerDelta) > 0.45 && speedGate > 0.15
+      ? THREE.MathUtils.clamp(steerDelta * 0.012 * speedGate, -0.055, 0.055)
+      : 0;
+    const counterRate = Math.abs(counterTarget) > Math.abs(counterSteerTwitch) ? 22 : 11;
+    counterSteerTwitch += (counterTarget - counterSteerTwitch) * (1 - Math.exp(-dt * counterRate));
 
     smoothSteer += (rawSteer - smoothSteer) * (1 - Math.exp(-dt * 11));
     smoothLean += (rawLean - smoothLean) * (1 - Math.exp(-dt * 9.5));
@@ -283,12 +358,13 @@ export function createCyclingController() {
     // 4. Pelvis & Torso Kinematics (relative to bike frame!)
     // - Seated cruise: sit-bones squarely on saddle leather
     // - Standstill: drops slightly forward off saddle nose toward ground-planted left foot
-    // - Out-of-saddle sprint (Wiegetritt): lifts +0.145m & surges +0.165m forward over BB!
+    // - Out-of-saddle sprint (Wiegetritt): shifts +0.165m forward off saddle nose & lifts +0.046m
+    //   (dipping at 6/12 o'clock BDC so downstroke leg keeps ~20° knee bend and stays glued to pedal!)
     // - Braking: shifts -0.055m rearward over rear wheel for stability
     const cadenceBobY =
-      (Math.abs(Math.cos(crankPhase)) - 0.5) * 0.024 * standMix * pedalingGate +
+      (0.5 - Math.abs(Math.cos(crankPhase))) * 0.022 * standMix * pedalingGate +
       Math.cos(crankPhase * 2) * 0.006 * (1 - standMix) * pedalingGate;
-    const pelvisLiftY = standMix * 0.145 - stopMix * 0.065 + cadenceBobY;
+    const pelvisLiftY = standMix * 0.046 - stopMix * 0.065 + cadenceBobY;
     const pelvisShiftZ = standMix * 0.165 + aeroMix * 0.036 - brakeMix * 0.055 + stopMix * 0.12;
     const pelvisShiftX = stopMix * 0.075 + powerPhaseSin * 0.016 * standMix;
 
@@ -333,15 +409,19 @@ export function createCyclingController() {
     rotGrip(BIKE_GEOMETRY.gripR, out.gripLocalR);
 
     // 6. Pedal / Boot Ankle Local Targets & Realistic Pro Ankling
-    sampleCrankAnkleLocal(leftCrankPhase, true, out.ankleLocalL);
-    sampleCrankAnkleLocal(crankPhase, false, out.ankleLocalR);
-
     const effortMix = THREE.MathUtils.clamp(standMix * 0.8 + aeroMix * 0.5 + (boosting ? 0.4 : 0), 0, 1);
     let solePitchL = computeProAnklingPitch(leftCrankPhase, effortMix);
     let solePitchR = computeProAnklingPitch(crankPhase, effortMix);
 
-    // During pro cornering: loaded outside foot drops heel slightly (+0.08 rad) to press weight into tire!
-    if (cornerMix > 0.2 && !isPedaling) {
+    // Hard braking on level pedals (3 & 9 o'clock): drop both heels (+0.08 rad) to brace against deceleration
+    if (brakeMix > 0.05 && !isPedaling) {
+      const braceW = brakeMix * (1.0 - cornerMix);
+      solePitchL = THREE.MathUtils.lerp(solePitchL, 0.08, braceW);
+      solePitchR = THREE.MathUtils.lerp(solePitchR, 0.08, braceW);
+    }
+
+    // During pro cornering: loaded outside foot drops heel slightly (+0.09 rad) to press weight into tire!
+    if (cornerMix > 0.02 && !isPedaling) {
       if (smoothLean < 0) {
         // Left turn -> right foot is outside & down at 6 o'clock
         solePitchR = THREE.MathUtils.lerp(solePitchR, 0.09, cornerMix);
@@ -352,6 +432,10 @@ export function createCyclingController() {
         solePitchR = THREE.MathUtils.lerp(solePitchR, -0.06, cornerMix);
       }
     }
+
+    // Compute exact ankle IK targets pivoting the boot's ball cleanly on top of the moving pedals
+    sampleCrankAnkleLocal(leftCrankPhase, true, out.ankleLocalL, solePitchL);
+    sampleCrankAnkleLocal(crankPhase, false, out.ankleLocalR, solePitchR);
 
     // At standstill: blend left foot smoothly off pedal onto tarmac beside the bike!
     if (stopMix > 0.02) {

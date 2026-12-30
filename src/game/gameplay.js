@@ -36,6 +36,19 @@ const DEFAULT_FOOT_OFFSET = 0.90;
 
 const cosTw = Math.cos(TOWER_ROTATION);
 const sinTw = Math.sin(TOWER_ROTATION);
+const BIKE_LABEL_KEYS = {
+  'Grandstand Promenade': 'bike.label.grandstand',
+  'ATLANTIC Hotel Forecourt': 'bike.label.hotel',
+  'Rennplatz Bus 25 Cycleway': 'bike.label.rennplatz',
+};
+
+function getLocalizedBikeLabel(bike) {
+  const raw = bike?.label || bike?.name;
+  if (!raw) return t('bike.defaultName');
+  const key = BIKE_LABEL_KEYS[raw];
+  return key ? t(key) : raw;
+}
+
 function towerToWorld(lx, lz) {
   return [
     TOWER_POSITION.x + lx * cosTw + lz * sinTw,
@@ -68,10 +81,12 @@ export function createGameplaySystem({
   onOpenProjectorDesk = null,
   onOpenPlacard = null,
   onMountBike = null,
+  onBoardBus = null,
   onVoiceLine = null,
   onVoiceStop = null,
   architecture = null,
   bicycle = null,
+  busSystem = null,
 }) {
   const root = new THREE.Group();
   root.name = 'Bremen Field Archive Beacons';
@@ -833,7 +848,30 @@ export function createGameplaySystem({
       };
     }
 
+    const boardable =
+      !extra?.ridingBus && typeof busSystem?.getBoardableBus === 'function'
+        ? busSystem.getBoardableBus(playerPos, 6.4)
+        : null;
     const npc = npcSystem.findNearestNpc(playerPos, 4.4);
+    const npcDist = npc
+      ? Math.hypot(playerPos.x - npc.worldPos.x, playerPos.z - npc.worldPos.z)
+      : Infinity;
+
+    // Prioritize an open BSAG Bus 25 at a stop over nearby standing NPCs (e.g., Lina at Rennplatz)
+    // unless the player is literally face-to-face (< 1.1m) with the NPC!
+    if (boardable && !(npc && npcDist < 1.1 && npcDist < boardable.distance)) {
+      const lblKey = boardable.vordereinstieg
+        ? 'prompt.boardBusFrontLabel'
+        : 'prompt.boardBusLabel';
+      return {
+        type: 'bus-board',
+        key: 'E',
+        label: t(lblKey, { dest: boardable.destination }),
+        prompt: t('prompt.boardBus', { dest: boardable.destination }),
+        target: boardable,
+      };
+    }
+
     if (npc) {
       const shortRole = getNpcRole(npc).split('·')[0].trim();
       return {
@@ -845,10 +883,10 @@ export function createGameplaySystem({
       };
     }
 
-    if (!extra?.ridingBike && typeof bicycle?.getNearestMountableBike === 'function') {
+    if (!extra?.ridingBike && !extra?.ridingBus && typeof bicycle?.getNearestMountableBike === 'function') {
       const bike = bicycle.getNearestMountableBike(playerPos, 3.2);
       if (bike) {
-        const bikeName = bike.label || bike.name || t('bike.defaultName');
+        const bikeName = getLocalizedBikeLabel(bike);
         return {
           type: 'bike',
           key: 'E',
@@ -880,6 +918,28 @@ export function createGameplaySystem({
         prompt: t('prompt.landmarkPhoto', { title: loc.title }),
         target: lm,
       };
+    }
+
+    if (!extra?.ridingBus && typeof busSystem?.getWaitingStopInfo === 'function') {
+      const waitInfo = busSystem.getWaitingStopInfo(playerPos);
+      if (waitInfo) {
+        const eta = waitInfo.arrivingNow ? t('prompt.busArriving') : `${waitInfo.etaMin} min`;
+        return {
+          type: 'bus-wait',
+          key: 'H',
+          label: t('prompt.busWaitingLabel', {
+            stop: waitInfo.stopName,
+            dest: waitInfo.destination,
+            eta,
+          }),
+          prompt: t('prompt.busWaitingLabel', {
+            stop: waitInfo.stopName,
+            dest: waitInfo.destination,
+            eta,
+          }),
+          target: waitInfo,
+        };
+      }
     }
 
     return null;
@@ -917,6 +977,10 @@ export function createGameplaySystem({
     if (ctx.type === 'npc' && ctx.target) {
       openDialogue(ctx.target, weatherState);
       return { action: 'npc', id: ctx.target.id };
+    }
+    if (ctx.type === 'bus-board' && ctx.target) {
+      const boarded = onBoardBus ? onBoardBus(ctx.target) : true;
+      return { action: 'bus-board', target: ctx.target, ok: Boolean(boarded) };
     }
     if (ctx.type === 'bike' && ctx.target) {
       const mounted = onMountBike ? onMountBike(ctx.target) : true;
@@ -984,6 +1048,9 @@ export function createGameplaySystem({
         if (lm) {
           const loc = getLandmarkText(lm, lang);
           return { ...p, title: loc.title, subtitle: loc.subtitle };
+        }
+        if (String(p.id).startsWith('snap-')) {
+          return { ...p, title: t('toast.snapshotTitle') };
         }
         return { ...p };
       }),
@@ -1067,6 +1134,14 @@ export function createGameplaySystem({
       for (const b of bikes) {
         if (b && typeof b.x === 'number' && typeof b.z === 'number') {
           out.push({ ...b, kind: 'bike' });
+        }
+      }
+    }
+    if (typeof busSystem?.getMinimapMarkers === 'function') {
+      const busMarks = busSystem.getMinimapMarkers() || [];
+      for (const bm of busMarks) {
+        if (bm && typeof bm.x === 'number' && typeof bm.z === 'number') {
+          out.push(bm);
         }
       }
     }

@@ -21,6 +21,8 @@ export function createDebugApi(ctx) {
     sleepingHorse,
     bremen2026,
     npcs,
+    proCyclists,
+    ecosystem,
     bicycle,
     physics,
     gameplay,
@@ -47,13 +49,41 @@ export function createDebugApi(ctx) {
     jumpToMinute: actions.jumpToMinute,
     teleportPlayer: (wx, wz, yaw = 0) => {
       if (bicycle.isRiding()) actions.dismountBike(true);
-      const y = terrain.sampleTerrainHeight(wx, wz);
+      if (bremen2026.busSystem?.isRiding()) actions.alightBus(true, true);
+      const y = terrain.sampleVisualGroundHeight(wx, wz);
       const eye = new THREE.Vector3(wx, y + 1.72, wz);
       const look = new THREE.Vector3(wx - Math.sin(yaw) * 10, y + 1.6, wz - Math.cos(yaw) * 10);
       physics.teleportEye(eye, look);
       character.setPoseAt(wx, wz, yaw + Math.PI, y);
       character.resetCameraSmooth();
     },
+    teleportToBusStop: (stopId = 'rennplatz_w', summonBus = false) => {
+      if (bicycle.isRiding()) actions.dismountBike(true);
+      if (bremen2026.busSystem?.isRiding()) actions.alightBus(true, true);
+      const busSys = bremen2026.busSystem;
+      const st = busSys?.stops?.find((s) => s.id === stopId) || busSys?.stops?.[1];
+      if (!st) return null;
+      const y = terrain.sampleVisualGroundHeight(st.platformX, st.platformZ);
+      const faceYaw = st.direction === 'east' ? 0 : Math.PI; // face toward the carriageway!
+      const eye = new THREE.Vector3(st.platformX, y + 1.72, st.platformZ);
+      const look = new THREE.Vector3(st.roadX, y + 1.6, st.roadZ);
+      physics.teleportEye(eye, look);
+      character.setPoseAt(st.platformX, st.platformZ, faceYaw, y);
+      character.resetCameraSmooth();
+      let busInfo = null;
+      if (summonBus) {
+        busInfo = busSys.summonBusToStop(st.id, st.direction === 'east' ? 1 : 0);
+      }
+      return { stop: st, bus: busInfo };
+    },
+    boardBus: (busIndexOrTarget = null) => actions.boardBus(busIndexOrTarget),
+    exitBus: (force = false) => actions.alightBus(force),
+    requestBusStop: () => actions.requestBusStop(),
+    validateBusTicket: () => actions.validateBusTicket(),
+    cycleBusSeat: (dir = 1) => actions.cycleBusSeat(dir),
+    summonBusToStop: (stopId = 'rennplatz_w', busIdx = 0) =>
+      bremen2026.busSystem?.summonBusToStop?.(stopId, busIdx) || null,
+    getBusStates: () => bremen2026.busSystem?.getBusStates?.() || [],
     teleportToTowerFloor: actions.teleportToTowerFloor,
     setExhibitionMinute: (m) => {
       if (dom.eveningTime) dom.eveningTime.value = String(m);
@@ -93,8 +123,14 @@ export function createDebugApi(ctx) {
     projection,
     gameplay,
     npcs,
+    proCyclists,
     bremen2026,
+    ecosystem,
     realSiteElements,
+    getTrafficStates: () => bremen2026.getTrafficStates(),
+    getCyclistStates: () => npcs.getCyclistStates(),
+    getProCyclistStates: () => proCyclists?.getStates?.() || [],
+    getNpcSchedule: () => npcs.getScheduleSnapshot?.(getState().weatherState, proCyclists?.cyclists) || null,
     get golf() {
       return getState().golf;
     },
@@ -122,7 +158,7 @@ export function createDebugApi(ctx) {
         dialogueOpen: gameplay.isDialogueOpen(),
         parkedCarCount: bremen2026.parkedCarCount,
         trafficCount: bremen2026.trafficCount,
-        npcCount: npcs.npcCount,
+        npcCount: npcs.npcCount + (proCyclists?.cyclists?.length || 0),
         journal: {
           landmarks: jSnap.discoveredCount,
           totalLandmarks: jSnap.totalLandmarks,
@@ -159,6 +195,32 @@ export function createDebugApi(ctx) {
           })(),
         },
         locomotionMode: physics.getLocomotionMode(),
+        bus: (() => {
+          const busSys = bremen2026.busSystem;
+          if (!busSys) return null;
+          const pose = busSys.getPassengerPose();
+          return {
+            riding: pose.riding,
+            busIndex: pose.busIndex,
+            busId: pose.busId,
+            direction: pose.direction,
+            destination: pose.destination,
+            speedKmh: pose.speedKmh,
+            stopped: pose.stopped,
+            doorsOpen: pose.doorsOpen,
+            kneeling: pose.kneeling,
+            haltewunsch: pose.haltewunsch,
+            vordereinstieg: pose.vordereinstieg,
+            betweenStopsAllowed: pose.betweenStopsAllowed,
+            ticketStatus: busSys.getTicketStatus(),
+            ridesCompleted: busSys.getRidesCompleted(),
+            seatId: pose.seat?.id || null,
+            currentStop: pose.currentStopName,
+            nextStop: pose.nextStopName,
+            nextStopDistM: pose.nextStopDistM,
+            fleet: busSys.getBusStates(),
+          };
+        })(),
         qualityTier: engine.tier,
         performance: frameStats.getStats(),
         loadMs,
@@ -170,13 +232,17 @@ export function createDebugApi(ctx) {
             character: character.isLoaded(),
             bremen2026: bremen2026.isHydrated(),
             npcs: npcs.isHydrated(),
+            proCyclists: Boolean(proCyclists?.isHydrated?.()),
             bicycle: bikeState.assetsReady,
           },
         },
         lod: {
           npcs: npcs.getLodStats(),
+          proCyclists: proCyclists?.getLodStats?.() || null,
           vehicles: bremen2026.getLodStats(),
         },
+        npcSchedule: npcs.getScheduleSnapshot?.(weatherState, proCyclists?.cyclists) || null,
+        ecosystem: ecosystem?.getTelemetry?.() ?? null,
         touchControls: touchControls.getState(),
         audio: {
           enabled: soundscape.enabled,

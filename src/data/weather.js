@@ -439,13 +439,29 @@ export function solarPosition(date, latitude = TOWER_LAT, longitude = TOWER_LON)
     Math.sin(lat) * Math.sin(declination) +
     Math.cos(lat) * Math.cos(declination) * Math.cos(hourAngle);
   const zenith = Math.acos(THREE.MathUtils.clamp(cosZenith, -1, 1));
-  const altitude = 90 - zenith / rad;
+  const geomAltitude = 90 - zenith / rad;
+
+  // Saemundsson atmospheric refraction near the flat Weser horizon (arcminutes -> degrees)
+  let refractionDeg = 0;
+  if (geomAltitude > -1.2) {
+    const h = Math.max(geomAltitude, -0.5);
+    const refrAngle = Math.min(89.85, h + 10.3 / (h + 5.11));
+    refractionDeg = Math.max(0, 1.02 / Math.tan(refrAngle * rad) / 60);
+    refractionDeg *= THREE.MathUtils.smoothstep(geomAltitude, -1.2, 0.2);
+  }
+  const altitude = geomAltitude + refractionDeg;
+
+  // Kasten-Young (1989) relative optical air mass for physical Rayleigh & ozone extinction
+  const clampedAlt = Math.max(0.25, altitude);
+  const airMass =
+    1 / (Math.sin(clampedAlt * rad) + 0.50572 * Math.pow(clampedAlt + 6.07995, -1.6364));
+
   const denom = Math.max(1e-6, Math.cos(lat) * Math.sin(zenith));
   const azBase =
     Math.acos(THREE.MathUtils.clamp((Math.sin(lat) * Math.cos(zenith) - Math.sin(declination)) / denom, -1, 1)) /
     rad;
   const azimuth = hourAngle > 0 ? (azBase + 180) % 360 : (540 - azBase) % 360;
-  return { altitude, azimuth };
+  return { altitude, geomAltitude, azimuth, airMass };
 }
 
 export function solarDirectionVector(solar, target = new THREE.Vector3()) {
@@ -456,6 +472,61 @@ export function solarDirectionVector(solar, target = new THREE.Vector3()) {
     Math.sin(altitude),
     -Math.cos(azimuth) * Math.cos(altitude)
   );
+}
+
+/** Date- and site-coupled lunar ephemeris (altitude, azimuth, synodic phase & illumination) at Bremen. */
+export function lunarPosition(date, latitude = TOWER_LAT, longitude = TOWER_LON) {
+  const rad = Math.PI / 180;
+  const jd = date.getTime() / 86400000 + 2440587.5;
+  const d = jd - 2451545.0;
+
+  // Truncated astronomical lunar ecliptic coordinates (ELP2000 principal terms)
+  const L = (218.316 + 13.176396 * d) * rad;
+  const M = (134.963 + 13.064993 * d) * rad;
+  const F = (93.272 + 13.22935 * d) * rad;
+  const eclLon = L + 6.289 * rad * Math.sin(M);
+  const eclLat = 5.128 * rad * Math.sin(F);
+  const eps = 23.4397 * rad;
+
+  const ra = Math.atan2(
+    Math.sin(eclLon) * Math.cos(eps) - Math.tan(eclLat) * Math.sin(eps),
+    Math.cos(eclLon)
+  );
+  const dec = Math.asin(
+    THREE.MathUtils.clamp(
+      Math.sin(eclLat) * Math.cos(eps) + Math.cos(eclLat) * Math.sin(eps) * Math.sin(eclLon),
+      -1,
+      1
+    )
+  );
+
+  const gmst = (280.16 + 360.9856235 * d) * rad;
+  const ha = gmst + longitude * rad - ra;
+  const lat = latitude * rad;
+  const altitude =
+    Math.asin(
+      THREE.MathUtils.clamp(
+        Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha),
+        -1,
+        1
+      )
+    ) / rad;
+  const azimuth =
+    (Math.atan2(
+      -Math.cos(dec) * Math.sin(ha),
+      Math.cos(lat) * Math.sin(dec) - Math.sin(lat) * Math.cos(dec) * Math.cos(ha)
+    ) /
+      rad +
+      360) %
+    360;
+
+  // Synodic phase angle (0 = new moon, PI = full moon) & illuminated fraction
+  const sunM = (357.528 + 0.9856003 * d) * rad;
+  const sunLon = (280.46 + 0.9856474 * d + 1.915 * Math.sin(sunM) + 0.02 * Math.sin(2 * sunM)) * rad;
+  const phaseAngle = (((eclLon - sunLon) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const illumination = 0.5 * (1 - Math.cos(phaseAngle));
+
+  return { altitude, azimuth, phaseAngle, illumination };
 }
 
 export function weatherDescription(weather) {
@@ -498,14 +569,16 @@ export function cardinalDirection(degrees) {
   return points[Math.round((((degrees % 360) + 360) % 360) / 45) % 8];
 }
 
-export function estimatedAmbientLux(solarAltitude, cloudCoverPct) {
+export function estimatedAmbientLux(solarAltitude, cloudCoverPct, lunarIllum = 0, lunarAltitude = -10) {
   const clearLux =
     solarAltitude >= 0
       ? Math.min(100000, 400 * Math.exp(solarAltitude * 0.16))
       : 400 * Math.pow(10, solarAltitude * 0.35);
   const cloud = THREE.MathUtils.clamp(cloudCoverPct / 100, 0, 1);
   const cloudFactor = solarAltitude > -6 ? 1 - cloud * 0.66 : 1;
-  return Math.max(0.06 + cloud * 0.05, clearLux * cloudFactor);
+  const moonElev = THREE.MathUtils.smoothstep(lunarAltitude, -2, 35);
+  const moonLux = 0.24 * THREE.MathUtils.clamp(lunarIllum, 0, 1) * moonElev * (1 - cloud * 0.72);
+  return Math.max(0.06 + cloud * 0.05 + moonLux, clearLux * cloudFactor + moonLux);
 }
 
 export class WeatherController {
@@ -885,13 +958,23 @@ export class WeatherController {
 
     const solar = solarPosition(dateUtc, TOWER_LAT, TOWER_LON);
     const sunDirection = solarDirectionVector(solar);
-    const daylight = THREE.MathUtils.smoothstep(solar.altitude, -6, 6);
-    const directSun = THREE.MathUtils.smoothstep(solar.altitude, -0.8, 6);
+    const lunar = lunarPosition(dateUtc, TOWER_LAT, TOWER_LON);
+    const moonDirection = solarDirectionVector(lunar);
+    const geomAlt = solar.geomAltitude ?? solar.altitude;
+    const daylight = THREE.MathUtils.smoothstep(geomAlt, -6, 6);
+    const directSun = THREE.MathUtils.smoothstep(solar.altitude, -0.5, 6);
     const nearHorizon = 1 - THREE.MathUtils.smoothstep(Math.abs(solar.altitude), 1.5, 16);
     const hazeStrength = THREE.MathUtils.clamp(weather.haze_boost ?? 0, 0, 1);
     const goldenHour = THREE.MathUtils.clamp(
-      nearHorizon * THREE.MathUtils.smoothstep(solar.altitude, -8, 0) +
+      nearHorizon * THREE.MathUtils.smoothstep(geomAlt, -8, 0) +
         hazeStrength * daylight * 0.42,
+      0,
+      1
+    );
+    // Civil/nautical twilight envelope (-9.5°..+8.5°, peaking around -2°..+2°) for Belt of Venus & Chappuis ozone
+    const twilight = THREE.MathUtils.clamp(
+      THREE.MathUtils.smoothstep(geomAlt, -9.5, -1.2) *
+        (1 - THREE.MathUtils.smoothstep(geomAlt, 1.5, 8.5)),
       0,
       1
     );
@@ -901,7 +984,8 @@ export class WeatherController {
     const snowStrength = THREE.MathUtils.smoothstep(weather.snowfall ?? 0, 0.05, 3.6);
     const rainStrength = THREE.MathUtils.smoothstep(weather.precipitation ?? 0, 0.03, 3.2) * (1 - snowStrength * 0.85);
     const stormStrength = THREE.MathUtils.clamp(
-      (weather.storm_intensity ?? 0) + (weather.weather_code >= 95 ? 0.85 : 0),
+      (weather.storm_intensity ?? 0) +
+        (weather.weather_code >= 96 ? 1.0 : weather.weather_code >= 95 ? 0.88 : 0),
       0,
       1
     );
@@ -949,10 +1033,28 @@ export class WeatherController {
       1
     );
 
-    const windRad = THREE.MathUtils.degToRad(weather.wind_direction_10m);
+    // Short-lived Weser squall-front gust surges & convective outflow veering (active only during storms)
+    let squallGust = 0;
+    let effectiveWindKmh = weather.wind_speed_10m;
+    let effectiveWindDir = weather.wind_direction_10m;
+    if (stormStrength > 0.15) {
+      const tSec = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+      const primarySurge = Math.pow(0.5 + 0.5 * Math.sin(tSec * 0.37 + Math.sin(tSec * 0.13) * 1.4), 2.2);
+      const sharpEddy = Math.pow(0.5 + 0.5 * Math.sin(tSec * 0.91 + 1.1), 3.0);
+      squallGust = THREE.MathUtils.clamp((primarySurge * 0.72 + sharpEddy * 0.36) * stormStrength, 0, 1);
+      const gustCeiling = Math.max(weather.wind_gusts_10m ?? weather.wind_speed_10m * 1.5, weather.wind_speed_10m);
+      effectiveWindKmh = THREE.MathUtils.lerp(weather.wind_speed_10m, gustCeiling, squallGust * 0.72);
+      effectiveWindDir = (weather.wind_direction_10m + Math.sin(tSec * 0.29) * 9.0 * stormStrength + 360) % 360;
+    }
+
+    const windRad = THREE.MathUtils.degToRad(effectiveWindDir);
     const windVector = new THREE.Vector2(-Math.sin(windRad), Math.cos(windRad));
-    const windStrength = THREE.MathUtils.clamp(weather.wind_speed_10m / 16, 0.14, 2.35);
-    const ambientLux = estimatedAmbientLux(solar.altitude, weather.cloud_cover);
+    const windStrength = THREE.MathUtils.clamp(
+      THREE.MathUtils.clamp(weather.wind_speed_10m / 16, 0.14, 2.35) + squallGust * 0.42,
+      0.14,
+      2.75
+    );
+    const ambientLux = estimatedAmbientLux(solar.altitude, weather.cloud_cover, lunar.illumination, lunar.altitude);
 
     // Season shader weights (normalized so 'auto' keeps exact original Sep exhibition palette)
     const seasonBlend = {
@@ -997,13 +1099,16 @@ export class WeatherController {
       weather,
       description: desc,
       descriptionKey: descKey,
-      cardinalWind: cardinalDirection(weather.wind_direction_10m),
-      windSpeedKmh: weather.wind_speed_10m,
+      cardinalWind: cardinalDirection(effectiveWindDir),
+      windSpeedKmh: effectiveWindKmh,
       solar,
       sunDirection,
+      lunar,
+      moonDirection,
       daylight,
       directSun,
       goldenHour,
+      twilight,
       cloud,
       humidity,
       rainStrength,
@@ -1012,6 +1117,7 @@ export class WeatherController {
       frostAmount,
       iceStrength,
       stormStrength,
+      squallGust,
       hazeStrength,
       wetness,
       mistStrength,

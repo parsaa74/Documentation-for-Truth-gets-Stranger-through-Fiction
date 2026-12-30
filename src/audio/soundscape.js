@@ -118,6 +118,18 @@ export function createSoundscape() {
   let birdsPanner = null;
   let birdsRealGain = null;
 
+  let canopyPanner = null;
+  let canopyWindFilter = null;
+  let canopyWindGain = null;
+  let canopyRealWindFilter = null;
+  let canopyRealWindGain = null;
+  let canopyRainFilter = null;
+  let canopyRainGain = null;
+  let canopyRealRainFilter = null;
+  let canopyRealRainGain = null;
+  let canopyWindRealActive = false;
+  let canopyRainRealActive = false;
+
   let horsePanner = null;
   let horseBreathGain = null;
 
@@ -128,6 +140,23 @@ export function createSoundscape() {
   let cyclistPanner = null;
   let cyclistGain = null;
   let cyclistFilter = null;
+  let cyclistFreehubSrc = null;
+  let cyclistFreehubFilter = null;
+  let cyclistFreehubGain = null;
+  let cyclistEbikeOsc1 = null;
+  let cyclistEbikeOsc2 = null;
+  let cyclistEbikeFilter = null;
+  let cyclistEbikeGain = null;
+  let cyclistCargoFilter = null;
+  let cyclistCargoLfo = null;
+  let cyclistCargoGain = null;
+  let _prevBusX = NaN;
+  let _prevBusZ = NaN;
+  let _prevBusT = 0;
+  let _prevCycId = null;
+  let _prevCycX = NaN;
+  let _prevCycZ = NaN;
+  let _prevCycT = 0;
 
   let towerProjectorPanner = null;
   let projFanGain = null;
@@ -139,6 +168,10 @@ export function createSoundscape() {
   let bikeTireFilter = null;
   let bikeHubGain = null;
   let bikeHubOsc = null;
+
+  // Player footstep anti-repetition state (left/right shoe parity + non-colliding noise cursor)
+  let footStepParity = 1;
+  let stepNoiseCursor = 0.23;
 
   // Real foley loading state & decoded one-shot buffers
   let foleyLoadStarted = false;
@@ -475,6 +508,56 @@ export function createSoundscape() {
     birdsRealGain.gain.value = 0.0;
     birdsRealGain.connect(birdsPanner);
 
+    // 7a. Spatial overhead woodland canopy bed (seasonal foliage rustle / bare-branch winter whistle + canopy rain patter)
+    canopyPanner = createSpatialPanner(7.5, 92, 1.35);
+    canopyPanner.connect(interiorFilter);
+
+    const canopyWindSrc = ctx.createBufferSource();
+    canopyWindSrc.buffer = noiseBuffer;
+    canopyWindSrc.loop = true;
+    canopyWindFilter = ctx.createBiquadFilter();
+    canopyWindFilter.type = 'bandpass';
+    canopyWindFilter.frequency.value = 1150;
+    canopyWindFilter.Q.value = 1.0;
+    canopyWindGain = ctx.createGain();
+    canopyWindGain.gain.value = 0.0;
+    canopyWindSrc.connect(canopyWindFilter);
+    canopyWindFilter.connect(canopyWindGain);
+    canopyWindGain.connect(canopyPanner);
+    canopyWindSrc.start(0, 0.73);
+
+    canopyRealWindFilter = ctx.createBiquadFilter();
+    canopyRealWindFilter.type = 'bandpass';
+    canopyRealWindFilter.frequency.value = 1350;
+    canopyRealWindFilter.Q.value = 0.75;
+    canopyRealWindGain = ctx.createGain();
+    canopyRealWindGain.gain.value = 0.0;
+    canopyRealWindFilter.connect(canopyRealWindGain);
+    canopyRealWindGain.connect(canopyPanner);
+
+    const canopyRainSrc = ctx.createBufferSource();
+    canopyRainSrc.buffer = noiseBuffer;
+    canopyRainSrc.loop = true;
+    canopyRainFilter = ctx.createBiquadFilter();
+    canopyRainFilter.type = 'bandpass';
+    canopyRainFilter.frequency.value = 2350;
+    canopyRainFilter.Q.value = 1.05;
+    canopyRainGain = ctx.createGain();
+    canopyRainGain.gain.value = 0.0;
+    canopyRainSrc.connect(canopyRainFilter);
+    canopyRainFilter.connect(canopyRainGain);
+    canopyRainGain.connect(canopyPanner);
+    canopyRainSrc.start(0, 1.85);
+
+    canopyRealRainFilter = ctx.createBiquadFilter();
+    canopyRealRainFilter.type = 'highpass';
+    canopyRealRainFilter.frequency.value = 1480;
+    canopyRealRainFilter.Q.value = 0.7;
+    canopyRealRainGain = ctx.createGain();
+    canopyRealRainGain.gain.value = 0.0;
+    canopyRealRainFilter.connect(canopyRealRainGain);
+    canopyRealRainGain.connect(canopyPanner);
+
     // 7b. Spatial sleeping thoroughbred breathing panner (real horse_breathing.ogg)
     horsePanner = createSpatialPanner(3.5, 32, 1.7);
     horsePanner.connect(interiorFilter);
@@ -492,9 +575,12 @@ export function createSoundscape() {
     voicePanner = createSpatialPanner(4.5, 40, 1.0);
     voicePanner.connect(voiceBus);
 
-    // 9. Spatial cyclist wheel whirr & close-pass bell panner
+    // 9. Spatial cyclist wheel whirr, freehub ratchet, Bosch/Shimano e-bike whir,
+    //    Lastenrad wooden-box Klinker rumble & close-pass bell panner
     cyclistPanner = createSpatialPanner(4.5, 42, 1.55);
     cyclistPanner.connect(interiorFilter);
+
+    // 9a. Base tire-on-Klinker rolling whirr
     const cycSrc = ctx.createBufferSource();
     cycSrc.buffer = noiseBuffer;
     cycSrc.loop = true;
@@ -508,6 +594,102 @@ export function createSoundscape() {
     cyclistFilter.connect(cyclistGain);
     cyclistGain.connect(cyclistPanner);
     cycSrc.start(0, 1.9);
+
+    // 9b. City / e-bike coasting freehub ratchet pawl clicking bed (24-tooth procedural impulse loop)
+    const sr = ctx.sampleRate || 48000;
+    const freehubLen = Math.max(2048, Math.round(sr));
+    const freehubBuffer = ctx.createBuffer(1, freehubLen, sr);
+    const fhData = freehubBuffer.getChannelData(0);
+    const fhTeeth = 24;
+    const fhStep = freehubLen / fhTeeth;
+    const fhClickSamples = Math.max(8, Math.min(Math.floor(sr * 0.0016), Math.floor(fhStep * 0.38)));
+    const f1 = Math.min(3400, sr * 0.32);
+    const f2 = Math.min(5900, sr * 0.38);
+    const f3 = Math.min(8800, sr * 0.43);
+    let fhSeed = 1337;
+    for (let tooth = 0; tooth < fhTeeth; tooth++) {
+      // Deterministic pawl micro-variation so ratchet sounds organic rather than mechanical
+      fhSeed = (fhSeed * 1664525 + 1013904223) >>> 0;
+      const ampVar = 0.88 + ((fhSeed & 0xff) / 255) * 0.24;
+      const pitchVar = 0.96 + (((fhSeed >>> 8) & 0xff) / 255) * 0.08;
+      const jitter = Math.floor((((fhSeed >>> 16) & 0xff) / 255 - 0.5) * Math.min(18, fhStep * 0.04));
+      const startIdx = Math.max(0, Math.min(freehubLen - fhClickSamples - 1, Math.floor(tooth * fhStep) + jitter));
+      for (let i = 0; i < fhClickSamples; i++) {
+        const u = i / sr;
+        const attack = i < 4 ? i / 4 : 1.0;
+        const tailFade = i > fhClickSamples - 10 ? (fhClickSamples - i) / 10 : 1.0;
+        const env = attack * tailFade * Math.exp(-u / 0.00032);
+        fhSeed = (fhSeed * 1664525 + 1013904223) >>> 0;
+        const microNoise = ((fhSeed & 0xffff) / 32768 - 1.0) * 0.36;
+        const ping =
+          0.42 * Math.sin(2 * Math.PI * f1 * pitchVar * u) +
+          0.28 * Math.sin(2 * Math.PI * f2 * pitchVar * u) +
+          0.16 * Math.sin(2 * Math.PI * f3 * pitchVar * u);
+        fhData[startIdx + i] += (ping + microNoise) * env * 0.38 * ampVar;
+      }
+    }
+    cyclistFreehubSrc = ctx.createBufferSource();
+    cyclistFreehubSrc.buffer = freehubBuffer;
+    cyclistFreehubSrc.loop = true;
+    cyclistFreehubFilter = ctx.createBiquadFilter();
+    cyclistFreehubFilter.type = 'bandpass';
+    cyclistFreehubFilter.frequency.value = 3400;
+    cyclistFreehubFilter.Q.value = 1.05;
+    cyclistFreehubGain = ctx.createGain();
+    cyclistFreehubGain.gain.value = 0.0;
+    cyclistFreehubSrc.connect(cyclistFreehubFilter);
+    cyclistFreehubFilter.connect(cyclistFreehubGain);
+    cyclistFreehubGain.connect(cyclistPanner);
+    cyclistFreehubSrc.start();
+
+    // 9c. E-bike pedaling Bosch/Shimano electric planetary-gear hub-motor whir
+    cyclistEbikeOsc1 = ctx.createOscillator();
+    cyclistEbikeOsc1.type = 'sine';
+    cyclistEbikeOsc1.frequency.value = 340;
+    cyclistEbikeOsc2 = ctx.createOscillator();
+    cyclistEbikeOsc2.type = 'sine';
+    cyclistEbikeOsc2.frequency.value = 843;
+    const cyclistEbikeHarmGain = ctx.createGain();
+    cyclistEbikeHarmGain.gain.value = 0.28;
+    cyclistEbikeFilter = ctx.createBiquadFilter();
+    cyclistEbikeFilter.type = 'bandpass';
+    cyclistEbikeFilter.frequency.value = 720;
+    cyclistEbikeFilter.Q.value = 0.85;
+    cyclistEbikeGain = ctx.createGain();
+    cyclistEbikeGain.gain.value = 0.0;
+    cyclistEbikeOsc1.connect(cyclistEbikeFilter);
+    cyclistEbikeOsc2.connect(cyclistEbikeHarmGain);
+    cyclistEbikeHarmGain.connect(cyclistEbikeFilter);
+    cyclistEbikeFilter.connect(cyclistEbikeGain);
+    cyclistEbikeGain.connect(cyclistPanner);
+    cyclistEbikeOsc1.start();
+    cyclistEbikeOsc2.start();
+
+    // 9d. Lastenrad (cargo) warm hollow wooden-box rolling rumble on Klinker bricks
+    const cycCargoSrc = ctx.createBufferSource();
+    cycCargoSrc.buffer = noiseBuffer;
+    cycCargoSrc.loop = true;
+    cyclistCargoFilter = ctx.createBiquadFilter();
+    cyclistCargoFilter.type = 'bandpass';
+    cyclistCargoFilter.frequency.value = 165;
+    cyclistCargoFilter.Q.value = 1.65;
+    const cycCargoMod = ctx.createGain();
+    cycCargoMod.gain.value = 0.78;
+    cyclistCargoLfo = ctx.createOscillator();
+    cyclistCargoLfo.type = 'sine';
+    cyclistCargoLfo.frequency.value = 16;
+    const cycCargoLfoDepth = ctx.createGain();
+    cycCargoLfoDepth.gain.value = 0.22;
+    cyclistCargoLfo.connect(cycCargoLfoDepth);
+    cycCargoLfoDepth.connect(cycCargoMod.gain);
+    cyclistCargoGain = ctx.createGain();
+    cyclistCargoGain.gain.value = 0.0;
+    cycCargoSrc.connect(cyclistCargoFilter);
+    cyclistCargoFilter.connect(cycCargoMod);
+    cycCargoMod.connect(cyclistCargoGain);
+    cyclistCargoGain.connect(cyclistPanner);
+    cycCargoSrc.start(0, 0.42);
+    cyclistCargoLfo.start();
 
     // 10. Tower Muybridge projector panner (DIRECT to ambienceBus, bypasses interiorFilter)
     towerProjectorPanner = createSpatialPanner(4.5, 65, 1.45);
@@ -587,14 +769,18 @@ export function createSoundscape() {
     }
   }
 
-  function startFoleyLoop(buffer, gainNode, onSource = null) {
-    if (!ctx || !buffer || !gainNode) return false;
+  function startFoleyLoop(buffer, destNode, onSource = null, offsetShift = 0) {
+    if (!ctx || !buffer || !destNode) return false;
     try {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.loop = true;
-      src.connect(gainNode);
-      const offset = buffer.duration > 1 ? Math.random() * Math.min(2.0, buffer.duration * 0.25) : 0;
+      src.connect(destNode);
+      const rawOffset =
+        buffer.duration > 1
+          ? offsetShift + Math.random() * Math.min(2.0, buffer.duration * 0.25)
+          : 0;
+      const offset = buffer.duration > 0 ? rawOffset % buffer.duration : 0;
       src.start(0, offset);
       if (typeof onSource === 'function') onSource(src);
       return true;
@@ -620,9 +806,11 @@ export function createSoundscape() {
     const handlers = {
       'meadow_wind.ogg': (buf) => {
         if (startFoleyLoop(buf, windRealGain)) foleyLoaded.meadow_wind = true;
+        if (startFoleyLoop(buf, canopyRealWindFilter, null, 6.2)) canopyWindRealActive = true;
       },
       'bremen_rain.ogg': (buf) => {
         if (startFoleyLoop(buf, rainRealGain)) foleyLoaded.bremen_rain = true;
+        if (startFoleyLoop(buf, canopyRealRainFilter, null, 6.8)) canopyRainRealActive = true;
       },
       'horse_breathing.ogg': (buf) => {
         if (startFoleyLoop(buf, horseBreathGain)) foleyLoaded.horse_breathing = true;
@@ -1055,7 +1243,7 @@ export function createSoundscape() {
     const prox = THREE.MathUtils.clamp(1.25 - distM / 1250, 0.35, 1.0);
     const gainBase = THREE.MathUtils.clamp(intensity * prox, 0.25, 1.0);
 
-    // 1. Sharp mid-low crack for closer strikes (< 950 m)
+    // 1. Sharp mid-low crack for closer strikes (< 980 m)
     if (distM < 980) {
       const crackSrc = ctx.createBufferSource();
       crackSrc.buffer = noiseBuffer;
@@ -1066,15 +1254,15 @@ export function createSoundscape() {
       crackFlt.Q.value = 0.75;
       const crackEnv = ctx.createGain();
       crackEnv.gain.setValueAtTime(0.001, t);
-      crackEnv.gain.exponentialRampToValueAtTime(0.62 * gainBase, t + 0.035);
-      crackEnv.gain.exponentialRampToValueAtTime(0.0008, t + 0.85);
+      crackEnv.gain.exponentialRampToValueAtTime(0.54 * gainBase, t + 0.032);
+      crackEnv.gain.exponentialRampToValueAtTime(0.0008, t + 0.78);
       crackSrc.connect(crackFlt);
       crackFlt.connect(crackEnv);
       crackEnv.connect(interiorFilter);
-      crackSrc.start(t, Math.random() * 1.4, 0.95);
+      crackSrc.start(t, Math.random() * 1.4, 0.85);
     }
 
-    // 2. Deep rolling North-Sea thunder rumble (layered multi-swell sub-bass noise)
+    // 2. Deep rolling North-Sea thunder rumble (layered multi-swell sub-bass noise, peak <= 0.85)
     const dur = 2.8 + (1 - prox) * 1.8 + Math.random() * 0.9;
     const rumbleSrc = ctx.createBufferSource();
     rumbleSrc.buffer = noiseBuffer;
@@ -1086,9 +1274,10 @@ export function createSoundscape() {
     rumbleFlt.Q.value = 1.2;
     const rumbleEnv = ctx.createGain();
     rumbleEnv.gain.setValueAtTime(0.001, t);
-    rumbleEnv.gain.linearRampToValueAtTime(0.78 * gainBase, t + 0.16);
-    rumbleEnv.gain.linearRampToValueAtTime(0.42 * gainBase, t + dur * 0.34);
-    rumbleEnv.gain.linearRampToValueAtTime(0.64 * gainBase, t + dur * 0.52);
+    rumbleEnv.gain.linearRampToValueAtTime(0.68 * gainBase, t + 0.22);
+    rumbleEnv.gain.linearRampToValueAtTime(0.36 * gainBase, t + dur * 0.36);
+    rumbleEnv.gain.linearRampToValueAtTime(0.56 * gainBase, t + dur * 0.56);
+    rumbleEnv.gain.linearRampToValueAtTime(0.28 * gainBase, t + dur * 0.74);
     rumbleEnv.gain.exponentialRampToValueAtTime(0.0006, t + dur);
     rumbleSrc.connect(rumbleFlt);
     rumbleFlt.connect(rumbleEnv);
@@ -1147,30 +1336,130 @@ export function createSoundscape() {
     src.start(t, Math.random() * 2.4, 0.032);
   }
 
-  function synthBikeBellInto(destNode, t, gainScale = 1.0) {
-    if (!ctx || !destNode) return;
-    // Double brass striker ("tring-tring") with bright inharmonic bell partials
-    const strikes = [0, 0.105];
-    const partials = [
-      { freq: 2320, amp: 0.22, decay: 0.48 },
-      { freq: 4650, amp: 0.11, decay: 0.34 },
-      { freq: 6180, amp: 0.055, decay: 0.20 },
-    ];
-    for (const offset of strikes) {
-      for (const p of partials) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(p.freq * (1 + (Math.random() - 0.5) * 0.006), t + offset);
-        g.gain.setValueAtTime(0.0006, t + offset);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.001, p.amp * gainScale), t + offset + 0.004);
-        g.gain.exponentialRampToValueAtTime(0.0004, t + offset + p.decay);
-        osc.connect(g);
-        g.connect(destNode);
-        osc.start(t + offset);
-        osc.stop(t + offset + p.decay + 0.03);
+  function resolveBellPitchMul(pitchMul) {
+    if (typeof pitchMul === 'number' && Number.isFinite(pitchMul)) {
+      return THREE.MathUtils.clamp(pitchMul, 0.55, 1.65);
+    }
+    if (typeof pitchMul === 'string') {
+      if (pitchMul === 'cargo' || pitchMul === 'lastenrad_hauler') return 0.78;
+      if (pitchMul === 'ebike' || pitchMul === 'sporty_ebike') return 1.18;
+      if (pitchMul === 'grinder_trekking') return 1.08;
+      if (pitchMul === 'relaxed_cruiser') return 0.94;
+      return 1.0;
+    }
+    return 1.0;
+  }
+
+  function resolveCyclistBellPitch(cyclist) {
+    if (!cyclist) return 1.0;
+    if (Number.isFinite(cyclist.bellPitchMul)) {
+      return THREE.MathUtils.clamp(cyclist.bellPitchMul, 0.55, 1.65);
+    }
+    const bikeKey = cyclist.bikeKey;
+    let base = bikeKey === 'cargo' ? 0.78 : bikeKey === 'ebike' ? 1.17 : 1.0;
+    // Deterministic subtle per-cyclist pitch individuality when cyclist.id is provided
+    if (typeof cyclist.id === 'string' && cyclist.id.length > 0) {
+      let h = 0;
+      for (let i = 0; i < cyclist.id.length; i++) {
+        h = (h * 31 + cyclist.id.charCodeAt(i)) & 0xffff;
+      }
+      base += ((h % 13) / 12 - 0.5) * 0.09;
+    }
+    return THREE.MathUtils.clamp(base, 0.55, 1.65);
+  }
+
+  function synthBellPartial(destNode, startTime, freq, amp, decay) {
+    if (!ctx || !destNode || amp <= 0.0005) return 0;
+    const nyquistSafe = Math.min(freq, (ctx.sampleRate || 48000) * 0.45);
+    if (nyquistSafe < 120) return 0;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(nyquistSafe, startTime);
+    g.gain.setValueAtTime(0.0006, startTime);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, amp), startTime + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0004, startTime + decay);
+    osc.connect(g);
+    g.connect(destNode);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        g.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+    const endDur = decay + 0.03;
+    osc.start(startTime);
+    osc.stop(startTime + endDur);
+    return endDur;
+  }
+
+  function synthBikeBellInto(destNode, t, gainScale = 1.0, pitchMul = 1.0) {
+    if (!ctx || !destNode) return 0.7;
+    const mul = resolveBellPitchMul(pitchMul);
+
+    // Authentic German brass bell dome morphing by pitchMul:
+    //  - mul >= 1.12: sporty commuter crisp high alloy ping (tight strike, nimble decay)
+    //  - mul ~= 1.00: classic Bremen mid-tone brass city bell ("tring-tring")
+    //  - mul <= 0.88: heavy Lastenrad deeper classic double-ring (wider cadence, warm shell sustain)
+    const decayScale = THREE.MathUtils.clamp(1 / Math.pow(mul, 0.55), 0.78, 1.32);
+    const highPingMix = THREE.MathUtils.smoothstep(mul, 1.06, 1.24);
+    const deepCargoMix = THREE.MathUtils.smoothstep(0.95, 0.76, mul);
+
+    const strikeGap = THREE.MathUtils.clamp(0.105 + deepCargoMix * 0.032 - highPingMix * 0.022, 0.078, 0.145);
+    const strike1Gain = gainScale * (0.94 + highPingMix * 0.08);
+    const strike2Gain = gainScale * THREE.MathUtils.lerp(1.0, 0.44, highPingMix);
+    const upperBright = THREE.MathUtils.lerp(1.0, 0.84, highPingMix);
+
+    let maxEndOffset = 0;
+
+    for (let s = 0; s < 2; s++) {
+      const offset = s === 0 ? 0 : strikeGap;
+      const st = t + offset;
+      const sGain = s === 0 ? strike1Gain : strike2Gain;
+      const strikePitch = mul * (s === 1 ? 1.0 - deepCargoMix * 0.035 : 1.0);
+      const j0 = 1 + (Math.random() - 0.5) * 0.006;
+      const j1 = 1 + (Math.random() - 0.5) * 0.006;
+      const j2 = 1 + (Math.random() - 0.5) * 0.006;
+
+      // Core brass dome partials (exact 2320 / 4650 / 6180 Hz baseline when mul === 1.0)
+      const d0 = synthBellPartial(destNode, st, 2320 * strikePitch * j0, 0.22 * sGain, 0.48 * decayScale);
+      const d1 = synthBellPartial(destNode, st, 4650 * strikePitch * j1, 0.11 * upperBright * sGain, 0.34 * decayScale);
+      const d2 = synthBellPartial(destNode, st, 6180 * strikePitch * j2, 0.055 * upperBright * sGain, 0.20 * decayScale);
+      let localMax = Math.max(d0, d1, d2);
+
+      // Warm lower shell resonance for larger/deeper brass domes (Lastenrad)
+      if (deepCargoMix > 0.02) {
+        const dLow = synthBellPartial(
+          destNode,
+          st,
+          1165 * strikePitch * (1 + (Math.random() - 0.5) * 0.004),
+          0.072 * deepCargoMix * sGain,
+          0.56 * decayScale
+        );
+        if (dLow > localMax) localMax = dLow;
+      }
+
+      // Crisp metallic striker ping shimmer for compact sporty alloy commuter bells
+      if (highPingMix > 0.05 && s === 0) {
+        const dPing = synthBellPartial(destNode, st, 3490 * strikePitch, 0.052 * highPingMix * sGain, 0.065);
+        if (dPing > localMax) localMax = dPing;
+      }
+
+      if (offset + localMax > maxEndOffset) {
+        maxEndOffset = offset + localMax;
       }
     }
+
+    return maxEndOffset;
+  }
+
+  function muteCyclistPassBy(t, tau = 0.14) {
+    if (cyclistGain) cyclistGain.gain.setTargetAtTime(0.0, t, tau);
+    if (cyclistFreehubGain) cyclistFreehubGain.gain.setTargetAtTime(0.0, t, 0.07);
+    if (cyclistEbikeGain) cyclistEbikeGain.gain.setTargetAtTime(0.0, t, 0.08);
+    if (cyclistCargoGain) cyclistCargoGain.gain.setTargetAtTime(0.0, t, tau);
   }
 
   // --- Public API ---
@@ -1220,6 +1509,8 @@ export function createSoundscape() {
     const pollenStr = weatherState?.pollenStrength ?? 0;
     const wetness = weatherState?.wetness ?? 0;
     const daylight = weatherState?.daylight ?? 0.6;
+    const foliageBare = THREE.MathUtils.clamp(weatherState?.foliageBare ?? 0, 0, 1);
+    const foliageAutumn = THREE.MathUtils.clamp(weatherState?.foliageAutumn ?? 0, 0, 1);
 
     // 1. Weather beds & interior lowpass (real meadow_wind.ogg & bremen_rain.ogg crossfade smoothly over synth)
     const gust = 0.72 + 0.28 * Math.sin(nowSec * 0.42) + 0.15 * Math.sin(nowSec * 1.13);
@@ -1320,46 +1611,76 @@ export function createSoundscape() {
         setPannerPosition(busVoicePanner, busPt.x, busPt.y + 1.8, busPt.z, t, 0.08);
       }
       const busSpeed = Math.max(0, bus.speed ?? 0);
-      const dist = hasListener
-        ? Math.hypot(busPt.x - _camPos.x, busPt.y - _camPos.y, busPt.z - _camPos.z)
-        : 999;
+      const dx = busPt.x - _camPos.x;
+      const dy = busPt.y - _camPos.y;
+      const dz = busPt.z - _camPos.z;
+      const dist = hasListener ? Math.hypot(dx, dy, dz) : 999;
       const inRange = dist < 145;
-      const motorPitch = 108 + busSpeed * 28;
+      let busDopplerMul = 1.0;
+      if (hasListener && !bus.onboard && inRange && dist > 1.0 && busSpeed > 0.4) {
+        let bvx = bus.vx;
+        let bvz = bus.vz;
+        if (!Number.isFinite(bvx) || !Number.isFinite(bvz)) {
+          const dtBus = nowSec - _prevBusT;
+          if (Number.isFinite(_prevBusX) && dtBus > 0.005 && dtBus < 0.25) {
+            const stepX = busPt.x - _prevBusX;
+            const stepZ = busPt.z - _prevBusZ;
+            if (stepX * stepX + stepZ * stepZ < 36) {
+              bvx = stepX / dtBus;
+              bvz = stepZ / dtBus;
+            }
+          }
+        }
+        if (Number.isFinite(bvx) && Number.isFinite(bvz)) {
+          const vRad = (bvx * dx + bvz * dz) / dist;
+          busDopplerMul = THREE.MathUtils.clamp(343 / (343 + vRad * 1.9), 0.82, 1.22);
+        }
+      }
+      _prevBusX = busPt.x;
+      _prevBusZ = busPt.z;
+      _prevBusT = nowSec;
+      const motorPitch = (108 + busSpeed * 28) * busDopplerMul;
       busOsc1.frequency.setTargetAtTime(motorPitch, t, 0.12);
       busOsc2.frequency.setTargetAtTime(motorPitch * 1.013, t, 0.12);
-      busMotorFilter.frequency.setTargetAtTime(260 + busSpeed * 75, t, 0.12);
+      busMotorFilter.frequency.setTargetAtTime(THREE.MathUtils.clamp((260 + busSpeed * 75) * busDopplerMul, 180, 1800), t, 0.12);
       const speedMix = THREE.MathUtils.clamp(busSpeed / 11, 0, 1);
       const idleHum = bus.stopped ? 0.015 : 0.025;
-      const distFade = inRange ? 1 - THREE.MathUtils.smoothstep(dist, 50, 140) : 0;
+      const distFade = bus.onboard ? 0.85 : inRange ? 1 - THREE.MathUtils.smoothstep(dist, 50, 140) : 0;
       busMotorGain.gain.setTargetAtTime((idleHum + speedMix * 0.13) * distFade, t, 0.15);
 
-      if (inRange && bus.justStopped) {
+      if ((inRange || bus.onboard) && bus.justStopped) {
         triggerBusBrakeHiss(t);
-        if (dist < 65 && enWorldVoices?.bsagArrive?.file && busVoicePanner) {
+        const atRennplatz = !bus.arrivedStopId || String(bus.arrivedStopId).startsWith('rennplatz');
+        if (atRennplatz && (bus.onboard || dist < 65) && enWorldVoices?.bsagArrive?.file && busVoicePanner) {
           if (bsagArriveTimer !== null) clearTimeout(bsagArriveTimer);
           const arriveFile = enWorldVoices.bsagArrive.file;
           bsagArriveTimer = setTimeout(() => {
             bsagArriveTimer = null;
             if (enabled && ctx && busVoicePanner) {
-              playWorldVoice(arriveFile, busVoicePanner, 0.92);
+              playWorldVoice(arriveFile, busVoicePanner, bus.onboard ? 1.0 : 0.92);
             }
-          }, 650);
+          }, 550);
+        } else if (bus.onboard) {
+          playBusTransitChime();
         }
       }
-      if (inRange && bus.justDeparted) {
+      if ((inRange || bus.onboard) && bus.justDeparted) {
         triggerBusDepartureChime(t);
-        if (dist < 55 && enWorldVoices?.bsagDepart?.file && busVoicePanner) {
+        const leftRennplatzWest =
+          (!bus.departedStopId || bus.departedStopId === 'rennplatz_w') && bus.direction !== 'east';
+        if (leftRennplatzWest && (bus.onboard || dist < 55) && enWorldVoices?.bsagDepart?.file && busVoicePanner) {
           if (bsagDepartTimer !== null) clearTimeout(bsagDepartTimer);
           const departFile = enWorldVoices.bsagDepart.file;
           bsagDepartTimer = setTimeout(() => {
             bsagDepartTimer = null;
             if (enabled && ctx && busVoicePanner) {
-              playWorldVoice(departFile, busVoicePanner, 0.90);
+              playWorldVoice(departFile, busVoicePanner, bus.onboard ? 1.0 : 0.90);
             }
           }, 300);
         }
       }
     } else if (busMotorGain) {
+      _prevBusX = NaN;
       busMotorGain.gain.setTargetAtTime(0.0, t, 0.2);
     }
 
@@ -1395,17 +1716,19 @@ export function createSoundscape() {
 
     // 7. Daytime woodland songbirds (scaled by season — lush in Spring, quiet in Winter & storms)
     const woodPt = extractPoint(natureSnap?.nearestWoodland);
-    if (woodPt && birdsPanner && daylight > 0.2 && rainStr < 0.55 && stormStr < 0.3 && snowStr < 0.45 && birdAct > 0.1) {
-      const dist = Number.isFinite(natureSnap.nearestWoodland.dist)
+    const woodDist = woodPt
+      ? Number.isFinite(natureSnap.nearestWoodland.dist)
         ? natureSnap.nearestWoodland.dist
         : hasListener
           ? Math.hypot(woodPt.x - _camPos.x, woodPt.y - _camPos.y, woodPt.z - _camPos.z)
-          : 999;
-      if (dist < 105) {
+          : 999
+      : 999;
+    if (woodPt && birdsPanner && daylight > 0.2 && rainStr < 0.55 && stormStr < 0.3 && snowStr < 0.45 && birdAct > 0.1) {
+      if (woodDist < 105) {
         setPannerPosition(birdsPanner, woodPt.x, woodPt.y, woodPt.z, t, 0.2);
         if (birdsRealGain) {
           if (foleyLoaded.bremen_birds) {
-            const fade = 1 - THREE.MathUtils.smoothstep(dist, 18, 102);
+            const fade = 1 - THREE.MathUtils.smoothstep(woodDist, 18, 102);
             const dayFactor = THREE.MathUtils.smoothstep(daylight, 0.2, 0.45);
             const rainFactor = 1 - THREE.MathUtils.smoothstep(rainStr, 0.25, 0.55);
             birdsRealGain.gain.setTargetAtTime(0.46 * fade * dayFactor * rainFactor * birdAct, t, 0.35);
@@ -1428,6 +1751,102 @@ export function createSoundscape() {
       }
     } else if (birdsRealGain) {
       birdsRealGain.gain.setTargetAtTime(0.0, t, 0.3);
+    }
+
+    // 7a. 3D HRTF overhead woodland canopy bed (seasonal leaf rustle / winter bare-branch whistle + rain patter & post-rain drip)
+    if (woodPt && canopyPanner && woodDist < 88) {
+      setPannerPosition(canopyPanner, woodPt.x, woodPt.y, woodPt.z, t, 0.16);
+      const canopyFade = 1 - THREE.MathUtils.smoothstep(woodDist, 10, 86);
+      const canopyGust = Math.max(
+        0.18,
+        0.68 + 0.30 * Math.sin(nowSec * 0.35 + 1.2) + 0.16 * Math.sin(nowSec * 0.91 + 2.35)
+      );
+      const leafCoverage = THREE.MathUtils.clamp(1 - foliageBare * 0.85, 0.15, 1.0);
+      const dryLeafFactor = THREE.MathUtils.clamp(foliageAutumn * (1 - foliageBare * 0.75), 0, 1);
+      const bareBranchFactor = THREE.MathUtils.smoothstep(foliageBare, 0.25, 0.78);
+
+      // Morph bandpass from warm spring/summer foliage -> crisp dry autumn leaves -> resonant bare winter branches
+      const leafFreq = 920 + windStr * 460 * canopyGust + dryLeafFactor * 640 + stormStr * 240;
+      const branchFreq = 460 + windStr * 360 * canopyGust + stormStr * 180 + snowStr * 110;
+      const targetCanopyFreq = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(leafFreq, branchFreq, bareBranchFactor),
+        320,
+        3200
+      );
+      const targetCanopyQ = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(0.95 + dryLeafFactor * 0.32, 3.1 + windStr * 0.55, bareBranchFactor),
+        0.7,
+        4.0
+      );
+      canopyWindFilter.frequency.setTargetAtTime(targetCanopyFreq, t, 0.24);
+      canopyWindFilter.Q.setTargetAtTime(targetCanopyQ, t, 0.28);
+
+      const leafEnergy = THREE.MathUtils.clamp(
+        windStr * (0.28 + dryLeafFactor * 0.08) * canopyGust * stormWindBoost * leafCoverage,
+        0,
+        0.42
+      );
+      const bareEnergy =
+        bareBranchFactor *
+        THREE.MathUtils.clamp(Math.max(0, windStr - 0.18) * 0.24 * canopyGust * stormWindBoost, 0, 0.22);
+      const leafSynthScale = canopyWindRealActive ? 0.20 : 1.0;
+      canopyWindGain.gain.setTargetAtTime((leafEnergy * leafSynthScale + bareEnergy) * canopyFade, t, 0.25);
+
+      if (canopyRealWindFilter && canopyRealWindGain) {
+        const realWindFreq = THREE.MathUtils.clamp(
+          1120 + dryLeafFactor * 620 + windStr * 320 * canopyGust,
+          850,
+          2600
+        );
+        canopyRealWindFilter.frequency.setTargetAtTime(realWindFreq, t, 0.24);
+        const realLeafAmt = canopyWindRealActive
+          ? THREE.MathUtils.clamp(
+              windStr *
+                (0.34 + dryLeafFactor * 0.10) *
+                canopyGust *
+                stormWindBoost *
+                leafCoverage *
+                (1 - bareBranchFactor * 0.82),
+              0,
+              0.48
+            ) * canopyFade
+          : 0.0;
+        canopyRealWindGain.gain.setTargetAtTime(realLeafAmt, t, 0.25);
+      }
+
+      // Overhead broadleaf rain patter + gentle post-rain wet-canopy drip shaken by gusts
+      const canopyRainCoverage = THREE.MathUtils.clamp(1 - foliageBare * 0.68, 0.28, 1.0);
+      const wetDripAmt =
+        wetness > 0.32 && snowStr < 0.15
+          ? THREE.MathUtils.smoothstep(wetness, 0.32, 0.95) *
+            (0.045 + windStr * 0.075 * canopyGust) *
+            leafCoverage
+          : 0.0;
+      const canopyRainDrive = rainActive
+        ? THREE.MathUtils.clamp(rainStr * (0.38 + stormStr * 0.14) * canopyRainCoverage, 0, 0.48)
+        : wetDripAmt;
+      const canopyRainActive = canopyRainDrive > 0.005;
+      canopyRainFilter.frequency.setTargetAtTime(
+        THREE.MathUtils.clamp(rainActive ? 2250 - rainStr * 380 : 2750, 1400, 2900),
+        t,
+        0.25
+      );
+      const canopyRainSynthScale = canopyRainRealActive && canopyRainActive ? 0.18 : 1.0;
+      canopyRainGain.gain.setTargetAtTime(
+        canopyRainActive ? canopyRainDrive * canopyRainSynthScale * canopyFade : 0.0,
+        t,
+        0.25
+      );
+      if (canopyRealRainGain) {
+        const canopyRealRainAmt =
+          canopyRainRealActive && canopyRainActive ? canopyRainDrive * 1.12 * canopyFade : 0.0;
+        canopyRealRainGain.gain.setTargetAtTime(canopyRealRainAmt, t, 0.25);
+      }
+    } else {
+      if (canopyWindGain) canopyWindGain.gain.setTargetAtTime(0.0, t, 0.25);
+      if (canopyRealWindGain) canopyRealWindGain.gain.setTargetAtTime(0.0, t, 0.25);
+      if (canopyRainGain) canopyRainGain.gain.setTargetAtTime(0.0, t, 0.25);
+      if (canopyRealRainGain) canopyRealRainGain.gain.setTargetAtTime(0.0, t, 0.25);
     }
 
     // 7b. Spatial calm resting thoroughbred breathing (Running Thunder in the meadow)
@@ -1487,31 +1906,142 @@ export function createSoundscape() {
       }
     }
 
-    // 9. Nearest cyclist wheel whirr (< 28 m) + automatic close-pass bell (< 13 m, 18 s cooldown)
+    // 9. Nearest cyclist pass-by acoustics (< 28 m): radial Doppler tire whirr,
+    //    city/e-bike coasting freehub clicks, Bosch/Shimano e-bike pedaling motor whir,
+    //    Lastenrad Klinker wooden-box rumble, and individualized close-pass brass bell
     const cyclist = npcSnap?.nearestCyclist;
-    const cycPt = extractPoint(cyclist);
-    if (cycPt && cyclistPanner) {
+    const cycSrcPt =
+      cyclist && Number.isFinite(cyclist.x) && Number.isFinite(cyclist.z)
+        ? cyclist
+        : cyclist?.pos || cyclist?.position || null;
+    const hasCycPt = Boolean(cycSrcPt && Number.isFinite(cycSrcPt.x) && Number.isFinite(cycSrcPt.z));
+
+    if (hasCycPt && cyclistPanner) {
+      const cycX = cycSrcPt.x;
+      const cycY = Number.isFinite(cycSrcPt.y) ? cycSrcPt.y : 0;
+      const cycZ = cycSrcPt.z;
+      const cdx = cycX - _camPos.x;
+      const cdy = cycY - _camPos.y;
+      const cdz = cycZ - _camPos.z;
       const dist = Number.isFinite(cyclist.dist)
         ? cyclist.dist
         : hasListener
-          ? Math.hypot(cycPt.x - _camPos.x, cycPt.y - _camPos.y, cycPt.z - _camPos.z)
+          ? Math.hypot(cdx, cdy, cdz)
           : 999;
-      const cSpeed = cyclist.speed ?? 4.8;
+      const cSpeed = Number.isFinite(cyclist.speed) ? Math.max(0, cyclist.speed) : 4.8;
       if (dist < 28 && cSpeed > 0.3) {
-        setPannerPosition(cyclistPanner, cycPt.x, cycPt.y + 0.6, cycPt.z, t, 0.05);
+        setPannerPosition(cyclistPanner, cycX, cycY + 0.6, cycZ, t, 0.05);
+        const cycId = cyclist.id ?? null;
+        let cycDopplerMul = 1.0;
+        if (hasListener && dist > 0.6) {
+          let cvx = cyclist.vx;
+          let cvz = cyclist.vz;
+          if (!Number.isFinite(cvx) || !Number.isFinite(cvz)) {
+            const dtCyc = nowSec - _prevCycT;
+            if (cycId === _prevCycId && Number.isFinite(_prevCycX) && dtCyc > 0.005 && dtCyc < 0.25) {
+              const stepX = cycX - _prevCycX;
+              const stepZ = cycZ - _prevCycZ;
+              if (stepX * stepX + stepZ * stepZ < 9) {
+                cvx = stepX / dtCyc;
+                cvz = stepZ / dtCyc;
+              }
+            }
+          }
+          if (Number.isFinite(cvx) && Number.isFinite(cvz)) {
+            const vRad = (cvx * cdx + cvz * cdz) / dist;
+            cycDopplerMul = THREE.MathUtils.clamp(343 / (343 + vRad * 2.2), 0.86, 1.16);
+          }
+        }
+        _prevCycId = cycId;
+        _prevCycX = cycX;
+        _prevCycZ = cycZ;
+        _prevCycT = nowSec;
+
+        const bikeKey = typeof cyclist.bikeKey === 'string' ? cyclist.bikeKey : 'city';
+        const isCoasting = cyclist.isPedaling === false;
+        const isPedaling = cyclist.isPedaling !== undefined ? Boolean(cyclist.isPedaling) : true;
         const fade = 1 - THREE.MathUtils.smoothstep(dist, 6, 28);
         const spdNorm = THREE.MathUtils.clamp(cSpeed / 7, 0.2, 1.2);
-        cyclistFilter.frequency.setTargetAtTime(860 + spdNorm * 520, t, 0.1);
-        cyclistGain.gain.setTargetAtTime(0.14 * spdNorm * fade, t, 0.1);
+
+        // 9a. Base tire-on-Klinker rolling whirr (subtly lower & fuller on wide Lastenrad tires)
+        const tirePitchScale = bikeKey === 'cargo' ? 0.84 : bikeKey === 'ebike' ? 1.05 : 1.0;
+        const tireGainScale = bikeKey === 'cargo' ? 1.12 : 1.0;
+        const cycFreq = THREE.MathUtils.clamp(
+          (860 + spdNorm * 520 + wetness * 320) * tirePitchScale * cycDopplerMul,
+          440,
+          2300
+        );
+        cyclistFilter.frequency.setTargetAtTime(cycFreq, t, 0.1);
+        cyclistGain.gain.setTargetAtTime(0.14 * spdNorm * tireGainScale * (1 + wetness * 0.35) * fade, t, 0.1);
+
+        // 9b. City / e-bike coasting freehub ratchet clicking bed (isPedaling === false && speed > 1.5)
+        if (cyclistFreehubGain && cyclistFreehubFilter && cyclistFreehubSrc) {
+          if ((bikeKey === 'city' || bikeKey === 'ebike') && isCoasting && cSpeed > 1.5 && dist < 24) {
+            const coastFade = 1 - THREE.MathUtils.smoothstep(dist, 3.5, 23);
+            if (cyclistFreehubSrc.playbackRate) {
+              const hubRate = THREE.MathUtils.clamp(
+                (cSpeed / 5.0) * (bikeKey === 'ebike' ? 1.15 : 1.0) * cycDopplerMul,
+                0.32,
+                2.1
+              );
+              cyclistFreehubSrc.playbackRate.setTargetAtTime(hubRate, t, 0.06);
+            }
+            const fhFreq = THREE.MathUtils.clamp(
+              (2550 + spdNorm * 1350 + (bikeKey === 'ebike' ? 350 : 0)) * cycDopplerMul,
+              1900,
+              5200
+            );
+            cyclistFreehubFilter.frequency.setTargetAtTime(fhFreq, t, 0.08);
+            const coastSpdMix = THREE.MathUtils.clamp((cSpeed - 1.5) / 4.5, 0.25, 1.15);
+            cyclistFreehubGain.gain.setTargetAtTime(0.22 * coastSpdMix * coastFade, t, 0.06);
+          } else {
+            cyclistFreehubGain.gain.setTargetAtTime(0.0, t, 0.06);
+          }
+        }
+
+        // 9c. E-bike pedaling Bosch/Shimano electric hub-motor whir scaled by speed
+        if (cyclistEbikeGain && cyclistEbikeOsc1 && cyclistEbikeOsc2 && cyclistEbikeFilter) {
+          if (bikeKey === 'ebike' && isPedaling && cSpeed > 0.35 && dist < 26) {
+            const ebikeFade = 1 - THREE.MathUtils.smoothstep(dist, 4.5, 25);
+            const ebikeNorm = THREE.MathUtils.clamp(cSpeed / 7.6, 0.08, 1.15);
+            const motorHz = THREE.MathUtils.clamp((210 + ebikeNorm * 410) * cycDopplerMul, 160, 820);
+            cyclistEbikeOsc1.frequency.setTargetAtTime(motorHz, t, 0.08);
+            cyclistEbikeOsc2.frequency.setTargetAtTime(THREE.MathUtils.clamp(motorHz * 2.48, 380, 2100), t, 0.08);
+            cyclistEbikeFilter.frequency.setTargetAtTime(THREE.MathUtils.clamp(motorHz * 1.9, 320, 1900), t, 0.09);
+            cyclistEbikeGain.gain.setTargetAtTime(0.026 * (0.30 + ebikeNorm * 0.70) * ebikeFade, t, 0.08);
+          } else {
+            cyclistEbikeGain.gain.setTargetAtTime(0.0, t, 0.07);
+          }
+        }
+
+        // 9d. Cargo (Lastenrad) warm low wooden-box rolling rumble on Klinker bricks
+        if (cyclistCargoGain && cyclistCargoFilter && cyclistCargoLfo) {
+          if (bikeKey === 'cargo' && cSpeed > 0.35 && dist < 28) {
+            const cargoFade = 1 - THREE.MathUtils.smoothstep(dist, 5, 27);
+            const cargoNorm = THREE.MathUtils.clamp(cSpeed / 4.5, 0.12, 1.25);
+            const boxHz = THREE.MathUtils.clamp((132 + cargoNorm * 58) * cycDopplerMul, 95, 290);
+            cyclistCargoFilter.frequency.setTargetAtTime(boxHz, t, 0.1);
+            const brickHz = THREE.MathUtils.clamp((cSpeed / 0.21) * cycDopplerMul, 6, 32);
+            cyclistCargoLfo.frequency.setTargetAtTime(brickHz, t, 0.1);
+            cyclistCargoGain.gain.setTargetAtTime(0.20 * cargoNorm * cargoFade, t, 0.1);
+          } else {
+            cyclistCargoGain.gain.setTargetAtTime(0.0, t, 0.1);
+          }
+        }
+
         if (dist < 13 && nowSec - lastCyclistBellSec >= 18) {
           lastCyclistBellSec = nowSec;
-          synthBikeBellInto(cyclistPanner, t, 0.9);
+          synthBikeBellInto(cyclistPanner, t, 0.9, resolveCyclistBellPitch(cyclist));
         }
       } else {
-        cyclistGain.gain.setTargetAtTime(0.0, t, 0.15);
+        _prevCycId = null;
+        _prevCycX = NaN;
+        muteCyclistPassBy(t, 0.15);
       }
     } else if (cyclistGain) {
-      cyclistGain.gain.setTargetAtTime(0.0, t, 0.15);
+      _prevCycId = null;
+      _prevCycX = NaN;
+      muteCyclistPassBy(t, 0.15);
     }
 
     // 10. Tower Muybridge projector (real tower_projector.ogg + cooling fan & optical shutter clicks, direct to ambienceBus)
@@ -1587,55 +2117,106 @@ export function createSoundscape() {
     }
   }
 
+  function nextStepNoiseOffset() {
+    stepNoiseCursor = (stepNoiseCursor + 0.37 + Math.random() * 0.85) % 2.12;
+    return stepNoiseCursor;
+  }
+
+  function playFootstepNoise(t, filterType, freq, q, peak, attack, decay, delay = 0) {
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = filterType;
+    flt.frequency.value = THREE.MathUtils.clamp(freq, 80, 11000);
+    if (q != null) flt.Q.value = q;
+    const env = ctx.createGain();
+    const s = t + delay;
+    const atk = Math.max(0.003, attack);
+    const dec = Math.max(atk + 0.008, decay);
+    env.gain.setValueAtTime(0.0006, s);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0015, peak), s + atk);
+    env.gain.exponentialRampToValueAtTime(0.0004, s + dec);
+    src.connect(flt);
+    flt.connect(env);
+    env.connect(sfxBus);
+    src.start(s, nextStepNoiseOffset(), dec + 0.025);
+  }
+
+  function playFootstepTone(t, oscType, freqStart, freqEnd, peak, attack, decay, delay = 0) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    const s = t + delay;
+    const atk = Math.max(0.003, attack);
+    const dec = Math.max(atk + 0.008, decay);
+    osc.type = oscType;
+    osc.frequency.setValueAtTime(Math.max(28, freqStart), s);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(24, freqEnd), s + dec);
+    g.gain.setValueAtTime(0.0006, s);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0015, peak), s + atk);
+    g.gain.exponentialRampToValueAtTime(0.0004, s + dec);
+    osc.connect(g);
+    g.connect(sfxBus);
+    osc.start(s);
+    osc.stop(s + dec + 0.015);
+  }
+
   function triggerFootstep(surfaceType = 'turf', runMix = 0) {
     if (!enabled || !ctx || !noiseBuffer || !sfxBus) return;
     const t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const r = THREE.MathUtils.clamp(Number.isFinite(runMix) ? runMix : 0, 0, 1);
+
+    // Alternating left/right shoe asymmetry + ±10% organic strike variance (zero machine-gunning)
+    footStepParity = -footStepParity;
+    const timbreVar = (1 + footStepParity * 0.035) * (0.9 + Math.random() * 0.2);
+    const bright = 1 + r * 0.14;
+    const heelToeDelay = THREE.MathUtils.lerp(0.046, 0.018, r) * (0.88 + Math.random() * 0.24);
 
     if (surfaceType === 'metal_stair') {
-      filter.type = 'bandpass';
-      filter.frequency.value = 920 + Math.random() * 240;
-      filter.Q.value = 3.8;
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(0.2 + runMix * 0.12, t + 0.008);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.13);
+      // Commentator Tower galvanized steel grate bite + hollow plate modal ring
+      playFootstepNoise(t, 'bandpass', 1020 * timbreVar * bright, 3.8, 0.19 + r * 0.13, 0.005, 0.12);
+      const ringBase = (415 + Math.random() * 48) * (1 + footStepParity * 0.025);
+      playFootstepTone(t, 'triangle', ringBase, ringBase * 0.82, 0.024 + r * 0.02, 0.004, 0.11);
+      playFootstepTone(t, 'sine', ringBase * 2.38, ringBase * 2.26, 0.008 + r * 0.009, 0.003, 0.068);
+    } else if (surfaceType === 'wood') {
+      // 1907 Alte Tribüne hollow timber plank cavity resonance + weathered board knock & toe scuff
+      const thumpF = (164 + Math.random() * 24) * (1 + footStepParity * 0.03);
+      playFootstepTone(t, 'sine', thumpF, thumpF * 0.46, 0.042 + r * 0.036, 0.006, 0.082);
+      playFootstepNoise(t, 'bandpass', 650 * timbreVar * bright, 1.65, 0.14 + r * 0.09, 0.007, 0.078);
+      playFootstepNoise(t, 'bandpass', 1280 * timbreVar, 2.0, 0.048 + r * 0.042, 0.006, 0.052, heelToeDelay);
+    } else if (surfaceType === 'gravel') {
+      // Führring parade ring: staggered 3-grain angular mineral displacement
+      const g2 = THREE.MathUtils.lerp(0.03, 0.018, r) * (0.88 + Math.random() * 0.24);
+      const g3 = g2 + THREE.MathUtils.lerp(0.028, 0.016, r) * (0.88 + Math.random() * 0.24);
+      playFootstepNoise(t, 'bandpass', 2250 * timbreVar * bright, 1.35, 0.14 + r * 0.09, 0.007, 0.074, 0.0);
+      playFootstepNoise(t, 'bandpass', 3100 * timbreVar * bright, 1.75, 0.105 + r * 0.068, 0.005, 0.062, g2);
+      playFootstepNoise(t, 'highpass', 1850 * timbreVar, 0.85, 0.072 + r * 0.052, 0.009, 0.078, g3);
+    } else if (surfaceType === 'asphalt') {
+      // Ludwig-Roselius-Allee & paved plazas: dense rubber heel slap + tarmac grit toe-off
+      playFootstepNoise(t, 'bandpass', 820 * timbreVar * bright, 1.9, 0.17 + r * 0.11, 0.005, 0.058, 0.0);
+      playFootstepTone(t, 'sine', 126 * timbreVar, 62, 0.022 + r * 0.024, 0.004, 0.044, 0.0);
+      playFootstepNoise(t, 'highpass', 1780 * timbreVar * bright, 0.85, 0.062 + r * 0.05, 0.004, 0.044, heelToeDelay);
+    } else if (surfaceType === 'sand') {
+      // Sandbahn, dressage arena & golf bunkers: soft yielding granular shear + dry quartz brush
+      playFootstepNoise(t, 'bandpass', 1520 * timbreVar * bright, 0.78, 0.13 + r * 0.085, 0.02, 0.132, 0.0);
+      playFootstepNoise(t, 'highpass', 2650 * timbreVar, 0.7, 0.052 + r * 0.04, 0.016, 0.1, heelToeDelay + 0.01);
     } else if (surfaceType === 'concrete_interior') {
-      filter.type = 'bandpass';
-      filter.frequency.value = 460 + Math.random() * 120;
-      filter.Q.value = 1.6;
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(0.16 + runMix * 0.1, t + 0.01);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.09);
+      // Commentator Tower interior concrete slab strike + ~32 ms enclosed room reflection slap
+      playFootstepNoise(t, 'bandpass', 500 * timbreVar * bright, 1.7, 0.16 + r * 0.1, 0.006, 0.078, 0.0);
+      playFootstepTone(t, 'sine', 140 * timbreVar, 68, 0.026 + r * 0.026, 0.005, 0.052, 0.0);
+      playFootstepNoise(t, 'bandpass', 700 * timbreVar, 1.3, 0.068 + r * 0.048, 0.008, 0.092, 0.03 + Math.random() * 0.008);
     } else if (surfaceType === 'snow') {
-      // Crisp powdery snow crunch (higher grain band + slightly longer dry-crystal compression)
-      filter.type = 'bandpass';
-      filter.frequency.value = 1950 + Math.random() * 680;
-      filter.Q.value = 1.15;
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(0.18 + runMix * 0.11, t + 0.022);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.145);
+      // Crisp Bremen winter snowpack compression crunch + cold crystal micro-squeak
+      playFootstepNoise(t, 'bandpass', 2180 * timbreVar * bright, 1.15, 0.18 + r * 0.11, 0.02, 0.138, 0.0);
+      playFootstepNoise(t, 'bandpass', 3420 * timbreVar, 2.4, 0.068 + r * 0.048, 0.014, 0.094, 0.024 + Math.random() * 0.01);
     } else if (surfaceType === 'wet_turf') {
-      filter.type = 'bandpass';
-      filter.frequency.value = 1350 + Math.random() * 350;
-      filter.Q.value = 0.9;
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(0.15 + runMix * 0.1, t + 0.015);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.11);
+      // Rain-soaked meadow heel cushion + saturated squelch-splash toe release
+      playFootstepNoise(t, 'lowpass', 630 * timbreVar, null, 0.13 + r * 0.085, 0.014, 0.095, 0.0);
+      playFootstepNoise(t, 'bandpass', 1480 * timbreVar * bright, 1.05, 0.145 + r * 0.095, 0.012, 0.108, Math.min(0.032, heelToeDelay * 0.72));
     } else {
-      filter.type = 'lowpass';
-      filter.frequency.value = 620 + Math.random() * 180;
-      env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(0.14 + runMix * 0.1, t + 0.018);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.1);
+      // Dry/damp meadow turf: warm cushioned earth footfall + soft grass blade brush
+      playFootstepNoise(t, 'lowpass', 640 * timbreVar * bright, null, 0.14 + r * 0.1, 0.016, 0.092, 0.0);
+      playFootstepNoise(t, 'bandpass', 1750 * timbreVar, 0.85, 0.045 + r * 0.042, 0.012, 0.07, heelToeDelay);
     }
-
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(sfxBus);
-    src.start(t, Math.random() * 2.2, 0.16);
   }
 
   function playGolfStrike(club, lie = 'fairway', power = 0.9) {
@@ -1670,20 +2251,26 @@ export function createSoundscape() {
     osc.stop(t + 0.13);
 
     if (!club?.putter) {
+      const isBunker = lie === 'bunker';
+      const isRough = lie === 'rough';
+      const divotDur = isBunker ? 0.24 : isRough ? 0.19 : 0.13;
       const src = ctx.createBufferSource();
       src.buffer = noiseBuffer;
       const flt = ctx.createBiquadFilter();
       const env = ctx.createGain();
       flt.type = 'bandpass';
-      flt.frequency.value = lie === 'bunker' ? 1950 : 540;
-      flt.Q.value = lie === 'bunker' ? 0.75 : 1.1;
+      flt.frequency.value = isBunker ? 1950 : isRough ? 420 : 540;
+      flt.Q.value = isBunker ? 0.75 : isRough ? 0.85 : 1.1;
       env.gain.setValueAtTime(0.001, t);
-      env.gain.exponentialRampToValueAtTime(Math.max(0.001, amp * (lie === 'bunker' ? 0.95 : 0.65)), t + 0.012);
-      env.gain.exponentialRampToValueAtTime(0.0005, t + (lie === 'bunker' ? 0.24 : 0.13));
+      env.gain.exponentialRampToValueAtTime(
+        Math.max(0.001, amp * (isBunker ? 0.95 : isRough ? 0.78 : 0.65)),
+        t + 0.012
+      );
+      env.gain.exponentialRampToValueAtTime(0.0005, t + divotDur);
       src.connect(flt);
       flt.connect(env);
       env.connect(sfxBus);
-      src.start(t, Math.random() * 2.0, 0.28);
+      src.start(t, Math.random() * 2.0, divotDur + 0.04);
     }
   }
 
@@ -1691,18 +2278,38 @@ export function createSoundscape() {
     if (!enabled || !ctx || !noiseBuffer || !sfxBus) return;
     const t = ctx.currentTime;
     const amp = THREE.MathUtils.clamp((impactSpeed / 18) * 0.26, 0.03, 0.28);
+    const isBunker = lie === 'bunker';
+    const isFirm = lie === 'green' || lie === 'tee';
+
+    // Turf/sand impact thud
     const src = ctx.createBufferSource();
     src.buffer = noiseBuffer;
     const flt = ctx.createBiquadFilter();
-    flt.type = 'lowpass';
-    flt.frequency.value = lie === 'bunker' ? 980 : 420;
+    flt.type = isBunker ? 'bandpass' : 'lowpass';
+    flt.frequency.value = isBunker ? 1150 : isFirm ? 620 : lie === 'rough' ? 310 : 440;
+    if (isBunker) flt.Q.value = 0.85;
     const env = ctx.createGain();
     env.gain.setValueAtTime(amp, t);
-    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.08);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + (isBunker ? 0.11 : 0.08));
     src.connect(flt);
     flt.connect(env);
     env.connect(sfxBus);
-    src.start(t, Math.random() * 2.0, 0.1);
+    src.start(t, Math.random() * 2.0, 0.13);
+
+    // Dimpled elastomer-cover "tock" on firm turf/green bounces
+    if (!isBunker && impactSpeed > 2.2) {
+      const tock = ctx.createOscillator();
+      const tg = ctx.createGain();
+      tock.type = 'triangle';
+      tock.frequency.setValueAtTime(isFirm ? 1050 : 780, t);
+      tock.frequency.exponentialRampToValueAtTime(isFirm ? 390 : 280, t + 0.028);
+      tg.gain.setValueAtTime(Math.max(0.001, amp * (isFirm ? 0.55 : 0.35)), t);
+      tg.gain.exponentialRampToValueAtTime(0.0005, t + 0.034);
+      tock.connect(tg);
+      tg.connect(sfxBus);
+      tock.start(t);
+      tock.stop(t + 0.04);
+    }
   }
 
   function playGolfWaterSplash() {
@@ -1774,7 +2381,7 @@ export function createSoundscape() {
     spring.stop(t + 0.032);
   }
 
-  function playBell(worldPos = null) {
+  function playBell(worldPos = null, pitchMul = 1.0) {
     if (!enabled || !ctx || !sfxBus) return;
     const t = ctx.currentTime;
     const pt = extractPoint(worldPos);
@@ -1782,16 +2389,17 @@ export function createSoundscape() {
       const panner = createSpatialPanner(5, 65, 1.5);
       setPannerPosition(panner, pt.x, pt.y, pt.z, t, 0);
       panner.connect(sfxBus);
-      synthBikeBellInto(panner, t, 0.95);
+      const durSec = synthBikeBellInto(panner, t, 0.95, pitchMul);
+      const cleanupMs = Math.max(800, Math.ceil((durSec + 0.18) * 1000));
       setTimeout(() => {
         try {
           panner.disconnect();
         } catch {
           // ignore
         }
-      }, 800);
+      }, cleanupMs);
     } else {
-      synthBikeBellInto(sfxBus, t, 0.85);
+      synthBikeBellInto(sfxBus, t, 0.85, pitchMul);
     }
   }
 
@@ -1859,7 +2467,7 @@ export function createSoundscape() {
 
       og.gain.setValueAtTime(0.0004, start);
       og.gain.exponentialRampToValueAtTime(0.035, start + 0.012);
-      og.gain.exponentialRampToValueAtTime(0.0003, start + 0.28);
+      og.gain.exponentialRampToValueAtTime(0.0004, start + 0.28);
 
       osc.connect(g);
       overtone.connect(og);
@@ -1869,6 +2477,306 @@ export function createSoundscape() {
       overtone.start(start);
       osc.stop(start + 0.6);
       overtone.stop(start + 0.32);
+    });
+  }
+
+  function playCarHorn(worldPos = null, kind = 'polite') {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    const pt = extractPoint(worldPos);
+    const outNode = pt ? createSpatialPanner(8, 120, 1.35) : sfxBus;
+    if (pt) {
+      setPannerPosition(outNode, pt.x, pt.y + 0.9, pt.z, t, 0);
+      outNode.connect(sfxBus);
+    }
+
+    const isBus = kind === 'bus';
+    const pulses = kind === 'double'
+      ? [{ off: 0.0, dur: 0.16 }, { off: 0.24, dur: 0.22 }]
+      : isBus
+        ? [{ off: 0.0, dur: 0.34 }]
+        : [{ off: 0.0, dur: 0.20 }];
+    // Authentic European dual-tone major-third automotive horn (415+510 Hz car, 255+322 Hz bus)
+    const freqs = isBus ? [255, 322] : [415, 512];
+    const amp = isBus ? 0.14 : 0.11;
+
+    for (const p of pulses) {
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(isBus ? 620 : 1080, t + p.off);
+      flt.Q.value = 1.1;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0005, t + p.off);
+      env.gain.exponentialRampToValueAtTime(amp, t + p.off + 0.018);
+      env.gain.setValueAtTime(amp * 0.92, t + p.off + p.dur - 0.03);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + p.off + p.dur + 0.025);
+      flt.connect(env);
+      env.connect(outNode);
+
+      for (const f of freqs) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f * (0.985 + Math.random() * 0.03), t + p.off);
+        osc.connect(flt);
+        osc.start(t + p.off);
+        osc.stop(t + p.off + p.dur + 0.04);
+      }
+    }
+
+    if (pt) {
+      setTimeout(() => {
+        try {
+          outNode.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 900);
+    }
+  }
+
+  function playBrakeHiss(worldPos = null, isBus = false) {
+    if (!enabled || !ctx || !noiseBuffer || !sfxBus) return;
+    const t = ctx.currentTime;
+    const pt = extractPoint(worldPos);
+    const outNode = pt ? createSpatialPanner(6, 75, 1.45) : sfxBus;
+    if (pt) {
+      setPannerPosition(outNode, pt.x, pt.y + 0.4, pt.z, t, 0);
+      outNode.connect(sfxBus);
+    }
+
+    const dur = isBus ? 0.46 : 0.24;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(isBus ? 2450 : 1850, t);
+    flt.frequency.exponentialRampToValueAtTime(isBus ? 1150 : 880, t + dur);
+    flt.Q.value = isBus ? 1.8 : 2.6;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0005, t);
+    env.gain.exponentialRampToValueAtTime(isBus ? 0.14 : 0.085, t + 0.02);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    src.connect(flt);
+    flt.connect(env);
+    env.connect(outNode);
+    src.start(t, Math.random() * 1.8, dur + 0.04);
+
+    if (pt) {
+      setTimeout(() => {
+        try {
+          outNode.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 850);
+    }
+  }
+
+  function playDogWoof(worldPos = null) {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    const pt = extractPoint(worldPos);
+    const outNode = pt ? createSpatialPanner(4, 55, 1.5) : sfxBus;
+    if (pt) {
+      setPannerPosition(outNode, pt.x, pt.y + 0.65, pt.z, t, 0);
+      outNode.connect(sfxBus);
+    }
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(195, t);
+    osc.frequency.exponentialRampToValueAtTime(325, t + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(135, t + 0.16);
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'bandpass';
+    flt.frequency.setValueAtTime(640, t);
+    flt.Q.value = 1.9;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.001, t);
+    env.gain.exponentialRampToValueAtTime(0.16, t + 0.022);
+    env.gain.exponentialRampToValueAtTime(0.0005, t + 0.18);
+    osc.connect(flt);
+    flt.connect(env);
+    env.connect(outNode);
+    osc.start(t);
+    osc.stop(t + 0.20);
+
+    if (pt) {
+      setTimeout(() => {
+        try {
+          outNode.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 450);
+    }
+  }
+
+  function playBirdFlush(worldPos = null) {
+    if (!enabled || !ctx || !noiseBuffer || !sfxBus) return;
+    const t = ctx.currentTime;
+    const pt = extractPoint(worldPos);
+    const outNode = pt ? createSpatialPanner(5, 65, 1.4) : sfxBus;
+    if (pt) {
+      setPannerPosition(outNode, pt.x, pt.y + 2.5, pt.z, t, 0);
+      outNode.connect(sfxBus);
+    }
+    for (let i = 0; i < 4; i++) {
+      const off = i * 0.075;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(780 + i * 90, t + off);
+      flt.Q.value = 1.5;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0005, t + off);
+      env.gain.exponentialRampToValueAtTime(0.065 * (1 - i * 0.16), t + off + 0.015);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + off + 0.065);
+      src.connect(flt);
+      flt.connect(env);
+      env.connect(outNode);
+      src.start(t + off, Math.random() * 1.5, 0.08);
+    }
+    if (pt) {
+      setTimeout(() => {
+        try {
+          outNode.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 650);
+    }
+  }
+
+  /** Authentic German BSAG red STOP / Haltewunsch two-tone chime inside the cabin. */
+  function playBusHaltewunsch() {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    const notes = [
+      { freq: 1174.66, off: 0.0, dur: 0.22 }, // D6
+      { freq: 880.0, off: 0.14, dur: 0.34 },  // A5
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, t + n.off);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0005, t + n.off);
+      env.gain.exponentialRampToValueAtTime(0.14, t + n.off + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0004, t + n.off + n.dur);
+      osc.connect(env);
+      env.connect(sfxBus);
+      osc.start(t + n.off);
+      osc.stop(t + n.off + n.dur + 0.02);
+    }
+  }
+
+  /** Authentic Bremen VBN Ticket Entwerter mechanical stamp or BOB contactless double-beep. */
+  function playBusEntwerter(kind = 'stamp') {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    if (kind === 'bob') {
+      // Crisp contactless BOB e-ticket confirmation double-beep
+      for (const off of [0.0, 0.11]) {
+        const osc = ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(off === 0 ? 1568 : 2093, t + off);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0005, t + off);
+        env.gain.exponentialRampToValueAtTime(0.11, t + off + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0004, t + off + 0.09);
+        osc.connect(env);
+        env.connect(sfxBus);
+        osc.start(t + off);
+        osc.stop(t + off + 0.10);
+      }
+      return;
+    }
+    // Mechanical VBN paper ticket Entwerter punch ("ka-chunk!") + subtle confirmation ping
+    if (noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      flt.type = 'bandpass';
+      flt.frequency.setValueAtTime(1450, t);
+      flt.Q.value = 2.2;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.001, t);
+      env.gain.exponentialRampToValueAtTime(0.18, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0005, t + 0.085);
+      src.connect(flt);
+      flt.connect(env);
+      env.connect(sfxBus);
+      src.start(t, 0.1, 0.1);
+    }
+    const thump = ctx.createOscillator();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(240, t + 0.02);
+    thump.frequency.exponentialRampToValueAtTime(92, t + 0.09);
+    const tEnv = ctx.createGain();
+    tEnv.gain.setValueAtTime(0.001, t + 0.02);
+    tEnv.gain.exponentialRampToValueAtTime(0.14, t + 0.032);
+    tEnv.gain.exponentialRampToValueAtTime(0.0005, t + 0.11);
+    thump.connect(tEnv);
+    tEnv.connect(sfxBus);
+    thump.start(t + 0.02);
+    thump.stop(t + 0.12);
+  }
+
+  /** Authentic BSAG eCitaro 3-pulse warning beep ("Piep-piep-piep") before doors close. */
+  function playBusDoorBeep(worldPos = null, isOnboard = false) {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    const pt = !isOnboard ? extractPoint(worldPos) : null;
+    const outNode = pt ? createSpatialPanner(6, 55, 1.45) : sfxBus;
+    if (pt) {
+      setPannerPosition(outNode, pt.x, pt.y + 1.4, pt.z, t, 0);
+      outNode.connect(sfxBus);
+    }
+    for (let i = 0; i < 3; i++) {
+      const off = i * 0.24;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(2350, t + off);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0004, t + off);
+      env.gain.exponentialRampToValueAtTime(isOnboard ? 0.065 : 0.08, t + off + 0.01);
+      env.gain.exponentialRampToValueAtTime(0.0004, t + off + 0.12);
+      osc.connect(env);
+      env.connect(outNode);
+      osc.start(t + off);
+      osc.stop(t + off + 0.13);
+    }
+    if (pt) {
+      setTimeout(() => {
+        try {
+          outNode.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 950);
+    }
+  }
+
+  /** Gentle 3-note BSAG Bremen PA pre-announcement chime for stops along Line 25. */
+  function playBusTransitChime() {
+    if (!enabled || !ctx || !sfxBus) return;
+    const t = ctx.currentTime;
+    const notes = [739.99, 587.33, 440.0]; // F#5 - D5 - A4
+    notes.forEach((freq, i) => {
+      const off = i * 0.15;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + off);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0004, t + off);
+      env.gain.exponentialRampToValueAtTime(0.085, t + off + 0.018);
+      env.gain.exponentialRampToValueAtTime(0.0004, t + off + 0.36);
+      osc.connect(env);
+      env.connect(sfxBus);
+      osc.start(t + off);
+      osc.stop(t + off + 0.38);
     });
   }
 
@@ -1889,6 +2797,14 @@ export function createSoundscape() {
     playFlashlightClick,
     playBell,
     playBikeBell: playBell,
+    playCarHorn,
+    playBrakeHiss,
+    playBusHaltewunsch,
+    playBusEntwerter,
+    playBusDoorBeep,
+    playBusTransitChime,
+    playDogWoof,
+    playBirdFlush,
     playShutter,
     playCameraShutter: playShutter,
     playDiscovery,

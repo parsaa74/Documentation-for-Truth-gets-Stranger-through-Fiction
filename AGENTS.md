@@ -8,6 +8,7 @@ Interactive Three.js `0.187.0` (`three/webgpu` + TSL) + Rapier3D open-world prev
 - **Coordinate helpers**: Always convert via `towerLocalToWorld`, `worldToTowerLocal`, `trackLocalToWorld`, `geoToWorld` (`src/config/site.js`).
 - **Terrain ground truth**: Always place objects with `terrainSystem.sampleTerrainHeight(wx, wz)` and register obstacles with `registerCollider` + `registerGrassExclude`.
 - **Single-source architecture map**: Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before touching unfamiliar systems; update it when adding modules or keybindings.
+- **50 Realism Subagents**: Delegate scoped realism work via the `realism-subagents` skill or [`.agents/subagents/REGISTRY.md`](.agents/subagents/REGISTRY.md) (`node scripts/subagents.mjs --cluster <slug>` / `--show <id>`).
 
 ## Chronological Experience Ledger (Recall Before Editing)
 

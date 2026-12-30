@@ -8,7 +8,12 @@ import {
   holeDistanceMeters,
   holePinXZ,
 } from './courseData.js';
-import { GolfBallPhysics, LIE_PARAMS } from './ballPhysics.js';
+import {
+  GolfBallPhysics,
+  LIE_PARAMS,
+  computeBladeQuadDrag,
+  computeGreenRollDecel,
+} from './ballPhysics.js';
 import { createGolfCourseVisuals } from './courseVisuals.js';
 
 function scoreTerm(strokes, par) {
@@ -73,6 +78,7 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, o
   let cachedAimArc = null;
   let aimDirty = true;
   let lastWeatherState = null;
+  let lastGreenDecelKey = -1;
 
   const listeners = new Set();
   function emitState() {
@@ -123,9 +129,16 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, o
     const dist = distToPin();
     if (playMode === 'range') return 1.0;
     if (club.putter) {
-      // Calibrate recommended target tick for putts using real green rolling speed
-      const p = Math.pow(THREE.MathUtils.clamp((dist * 1.15) / club.carryM, 0.14, 1.0), 1 / 1.32);
-      return THREE.MathUtils.clamp(p, 0.16, 1.0);
+      // Exact kinematic inverse of Stimpmeter green decel = a + b*v^2 under live Bremen rain/snow/frost!
+      // Aims ~0.45 m past hole so the ball reaches the cup at authentic ~0.85 m/s dying-weight capture pace.
+      const greenDecel = computeGreenRollDecel(lastWeatherState, 'green');
+      const weatherMul = greenDecel / LIE_PARAMS.green.rollDecel;
+      const quadDrag = computeBladeQuadDrag('green') * weatherMul;
+      const targetDist = Math.max(0.4, dist + 0.45);
+      const neededSpeed = Math.sqrt((greenDecel / quadDrag) * (Math.exp(2 * quadDrag * targetDist) - 1));
+      const launchCos = Math.cos(THREE.MathUtils.degToRad(club.loftDeg));
+      const p = Math.pow(THREE.MathUtils.clamp(neededSpeed / (club.launchSpeed * launchCos), 0.05, 1.0), 1 / 1.32);
+      return THREE.MathUtils.clamp(p, 0.14, 1.0);
     }
     const lieMul = (LIE_PARAMS[currentLie] || LIE_PARAMS.fairway).powerMul;
     return THREE.MathUtils.clamp(dist / (club.carryM * lieMul * 1.04), 0.28, 1.0);
@@ -352,14 +365,17 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, o
     }
     strokeCount += 2; // stroke + 1 penalty stroke
     showBanner('Water Hazard (+1 Penalty)', 'Dropping back to last dry lie', 2.8);
-    ball.placeAt(lastDryXZ[0], lastDryXZ[1], 0.022);
     const surf = classifyGolfSurface(lastDryXZ[0], lastDryXZ[1], currentHole());
     currentLie = surf.lie;
+    ball.placeAt(lastDryXZ[0], lastDryXZ[1], currentLie === 'tee' ? 0.052 : 0.022);
     aimAtCurrentTarget();
     clubIndex = recommendClub(distToPin(), currentLie);
     targetPower = computeRecommendedPower();
     phase = 'idle';
     swingCursor = 0;
+    clubAngleRad = 0;
+    fastForward = false;
+    scoutMode = false;
     aimDirty = true;
     emitState();
   }
@@ -381,6 +397,16 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, o
     if (!active) {
       visuals.updateVisuals({ delta, nowSec, isGolfMode: false });
       return;
+    }
+
+    // Refresh Stimpmeter-calibrated putt pace & aim preview whenever live Bremen green moisture/frost changes
+    const greenDecelKey = Math.round(computeGreenRollDecel(weatherState, 'green') * 1000);
+    if (greenDecelKey !== lastGreenDecelKey) {
+      lastGreenDecelKey = greenDecelKey;
+      if (phase === 'idle') {
+        targetPower = computeRecommendedPower();
+        aimDirty = true;
+      }
     }
 
     if (bannerTimer > 0) {
@@ -424,17 +450,30 @@ export function createGolfGame(scene, terrainSystem, natureSystem, soundscape, o
     if (phase === 'swingAnim' || phase === 'flight') {
       const simDelta = delta * (fastForward ? 2.4 : 1.0);
       ball.step(simDelta, weatherState, playMode === 'course' ? currentHole() : null, playMode === 'course' ? currentPinXZ() : null, {
-        onBounce: (p, lie, spd) => {
+        onBounce: (p, lie, spd, plugged) => {
           soundscape?.playGolfBounce?.(lie, spd);
-          if (lie === 'bunker' && spd > 1.8) visuals.spawnBurst(p, 'bunker', 18);
-          else if (spd > 3.2) visuals.spawnBurst(p, 'turf', 10);
+          if (lie === 'bunker' && plugged) {
+            visuals.spawnBurst(p, 'bunker', 28);
+            showBanner('Plugged in Sand!', 'Buried fried-egg bunker lie', 1.8);
+          } else if (lie === 'bunker' && spd > 1.8) {
+            visuals.spawnBurst(p, 'bunker', 18);
+          } else if (spd > 3.2) {
+            visuals.spawnBurst(p, 'turf', 10);
+          }
         },
         onGrassRoll: (p, v, lie) => {
           visuals.spawnRollSpray(p, v, lie, weatherState.wetness || 0);
         },
         onWaterHazard: handleWaterHazard,
         onCupDrop: handleCupDrop,
-        onLipOut: () => showBanner('Lip-Out!', 'So close — brushed the cup edge', 1.8),
+        onLipOut: (_pos, kind) => {
+          soundscape?.playGolfBounce?.('green', 7);
+          showBanner(
+            'Lip-Out!',
+            kind === 'horseshoe' ? 'Horseshoe curl around the cup rim' : 'Too fast — burned the back lip',
+            1.9
+          );
+        },
         onTreeHit: (p, kind) => {
           soundscape?.playGolfBounce?.('fairway', kind === 'trunk' ? 14 : 5);
           if (kind === 'trunk') showBanner('Timber!', 'Deflected off a Bremen oak trunk', 1.6);

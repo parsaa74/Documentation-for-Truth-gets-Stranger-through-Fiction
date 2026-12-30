@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+<title>Galopprennbahn Bremen — 2027 HUD Overlays</title>
+<style>
+  :root {
+    --paper: #F6F3EB;
+    --paper-muted: rgba(246, 243, 235, 0.75);
+    --paper-dim: rgba(246, 243, 235, 0.52);
+    --ink: #14191F;
+    --glass: rgba(20, 25, 31, 0.76);
+    --glass-deep: rgba(20, 25, 31, 0.82);
+    --hairline: rgba(246, 243, 235, 0.22);
+    --hairline-soft: rgba(246, 243, 235, 0.12);
+    --crimson: #C41E3A;
+    --cobalt: #3D7BF2;
+    --sage: #6EA875;
+    --gold: #E8B84B;
+    --sans: 'Inter', 'DejaVu Sans', system-ui, -apple-system, sans-serif;
+    --mono: 'JetBrainsMono Nerd Font', 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
+    --tshadow: 0 1px 2px rgba(10, 14, 18, 0.58), 0 0 10px rgba(10, 14, 18, 0.28);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: transparent !important;
+    font-family: var(--sans);
+    color: var(--paper);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    user-select: none;
+  }
+
+  #stage {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    background: transparent;
+  }
+
+  .clip-layer {
+    position: absolute;
+    inset: 0;
+    display: none;
+    pointer-events: none;
+  }
+  .clip-layer.active { display: block; }
+
+  .glass {
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--hairline);
+    box-shadow: 0 12px 34px rgba(8, 12, 16, 0.38), inset 0 1px 0 rgba(246, 243, 235, 0.10);
+  }
+
+  .glass-deep {
+    background: var(--glass-deep);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--hairline);
+    box-shadow: 0 14px 38px rgba(8, 12, 16, 0.44), inset 0 1px 0 rgba(246, 243, 235, 0.11);
+  }
+
+  .mono {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tshadow { text-shadow: var(--tshadow); }
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--paper-muted);
+    text-shadow: var(--tshadow);
+  }
+
+  .keycap-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .keycap-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--paper-muted);
+    letter-spacing: 0.01em;
+    text-shadow: var(--tshadow);
+  }
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 7px;
+    min-width: 22px;
+    height: 20px;
+    border-radius: 5px;
+    border: 1px solid rgba(246, 243, 235, 0.32);
+    background: rgba(246, 243, 235, 0.10);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--paper);
+    letter-spacing: 0.04em;
+  }
+
+  /* ==================== SHARED DOP10 MINIMAP ==================== */
+  #minimap-wrap {
+    position: absolute;
+    right: 40px;
+    bottom: 36px;
+    width: 210px;
+    height: 210px;
+    border-radius: 16px;
+    overflow: hidden;
+    display: none;
+    z-index: 40;
+  }
+  #minimap-wrap.active { display: block; }
+  #minimap-canvas {
+    width: 210px;
+    height: 210px;
+    display: block;
+  }
+  .minimap-north {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: rgba(20, 25, 31, 0.82);
+    border: 1px solid rgba(246, 243, 235, 0.28);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--paper);
+  }
+  .minimap-meta {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+    color: rgba(246, 243, 235, 0.78);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    pointer-events: none;
+  }
+
+  /* ==================== CLIP 01: BSAG BUS 25 ==================== */
+  .transit-pill {
+    position: absolute;
+    top: 34px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 11px 22px 11px 12px;
+    border-radius: 14px;
+    min-width: 560px;
+  }
+  .bsag-badge {
+    width: 48px;
+    height: 44px;
+    border-radius: 9px;
+    background: var(--crimson);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 14px rgba(196, 30, 58, 0.42);
+    flex-shrink: 0;
+  }
+  .bsag-badge .line-lbl {
+    font-family: var(--mono);
+    font-size: 8.5px;
+    letter-spacing: 0.14em;
+    opacity: 0.88;
+    line-height: 1;
+  }
+  .bsag-badge .line-num {
+    font-family: var(--mono);
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.05;
+  }
+  .transit-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+  }
+  .transit-title {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--paper);
+    text-shadow: var(--tshadow);
+  }
+  .transit-sub {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--paper-muted);
+    letter-spacing: 0.03em;
+  }
+  .transit-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding-left: 16px;
+    border-left: 1px solid var(--hairline);
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--sage);
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--sage);
+    box-shadow: 0 0 8px var(--sage);
+  }
+
+  .objective-card {
+    position: absolute;
+    left: 42px;
+    bottom: 36px;
+    padding: 16px 20px 15px;
+    border-radius: 14px;
+    width: 382px;
+  }
+  .objective-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .objective-accent {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--gold);
+  }
+  .objective-title {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    margin-bottom: 4px;
+    text-shadow: var(--tshadow);
+  }
+  .objective-desc {
+    font-size: 13.5px;
+    color: var(--paper-muted);
+    line-height: 1.4;
+    padding-bottom: 11px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--hairline-soft);
+  }
+
+  /* ==================== CLIP 02: BIRD WATCHING ==================== */
+  .optics-vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      ellipse 78% 78% at 50% 50%,
+      rgba(20, 25, 31, 0) 64%,
+      rgba(16, 20, 26, 0.28) 84%,
+      rgba(10, 14, 18, 0.72) 100%
+    );
+  }
+  .optics-svg {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+  }
+  .species-card {
+    position: absolute;
+    width: 344px;
+    padding: 15px 18px 14px;
+    border-radius: 14px;
+  }
+  .species-tag {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+  .tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    color: var(--gold);
+    text-transform: uppercase;
+  }
+  .species-name {
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1.1;
+    text-shadow: var(--tshadow);
+  }
+  .species-latin {
+    font-size: 12.5px;
+    font-style: italic;
+    color: var(--paper-muted);
+    margin-top: 2px;
+    margin-bottom: 11px;
+  }
+  .species-telemetry {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    gap: 8px;
+    padding: 9px 0;
+    border-top: 1px solid var(--hairline-soft);
+    border-bottom: 1px solid var(--hairline-soft);
+    margin-bottom: 10px;
+  }
+  .tel-cell { display: flex; flex-direction: column; gap: 2px; }
+  .tel-k {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    color: var(--paper-dim);
+  }
+  .tel-v {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--paper);
+  }
+  .species-habitat {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--sage);
+    letter-spacing: 0.03em;
+  }
+
+  .spectrogram-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 36px;
+    transform: translateX(-50%);
+    width: 470px;
+    padding: 10px 16px 11px;
+    border-radius: 13px;
+  }
+  .spec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 7px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--paper-muted);
+  }
+  .spec-head .live-rec { color: var(--sage); }
+  #spec-canvas { width: 438px; height: 36px; display: block; }
+
+  .optics-keys {
+    position: absolute;
+    right: 40px;
+    bottom: 38px;
+    padding: 10px 15px;
+    border-radius: 11px;
+  }
+
+  /* ==================== CLIP 03: BOTANICAL SCANNER ==================== */
+  .plant-card {
+    position: absolute;
+    left: 60%;
+    top: 34%;
+    width: 492px;
+    padding: 18px 22px 16px;
+    border-radius: 16px;
+  }
+  .plant-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.15em;
+    color: var(--sage);
+    margin-bottom: 6px;
+  }
+  .plant-title {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    line-height: 1.12;
+    text-shadow: var(--tshadow);
+  }
+  .plant-latin {
+    font-size: 13px;
+    font-style: italic;
+    color: var(--paper-muted);
+    margin-top: 2px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--hairline-soft);
+  }
+  .utility-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 13px;
+  }
+  .utility-row {
+    display: grid;
+    grid-template-columns: 24px 1fr;
+    gap: 10px;
+    align-items: start;
+  }
+  .utility-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: rgba(110, 168, 117, 0.14);
+    border: 1px solid rgba(110, 168, 117, 0.34);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 1px;
+  }
+  .utility-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--gold);
+    margin-bottom: 2px;
+  }
+  .utility-text {
+    font-size: 12.5px;
+    line-height: 1.38;
+    color: var(--paper-muted);
+  }
+  .plant-footer {
+    padding-top: 11px;
+    border-top: 1px solid var(--hairline-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .plant-abundance {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--paper-muted);
+  }
+
+  /* ==================== CLIP 04: EA SPORTS GOLF ==================== */
+  #golf-tracer-canvas {
+    position: absolute;
+    inset: 0;
+    width: 1920px;
+    height: 1080px;
+  }
+  .golf-hole-plate {
+    position: absolute;
+    left: 42px;
+    top: 34px;
+    border-radius: 14px;
+    overflow: hidden;
+    min-width: 404px;
+  }
+  .golf-hole-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 10px 18px;
+    background: rgba(246, 243, 235, 0.08);
+    border-bottom: 1px solid var(--hairline);
+  }
+  .golf-course {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    color: var(--gold);
+  }
+  .golf-hole-badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--paper);
+  }
+  .golf-hole-bot {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 11px 18px 12px;
+    gap: 20px;
+  }
+  .golf-pin-dist {
+    font-family: var(--mono);
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--paper);
+  }
+  .golf-pin-sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.11em;
+    color: var(--paper-muted);
+    margin-left: 6px;
+  }
+  .golf-elev {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--sage);
+    letter-spacing: 0.08em;
+  }
+
+  .golf-wind-card {
+    position: absolute;
+    right: 40px;
+    top: 34px;
+    width: 158px;
+    padding: 12px 14px 13px;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .golf-wind-val {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--paper);
+    letter-spacing: 0.04em;
+  }
+  .golf-wind-sub {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    color: var(--paper-dim);
+  }
+
+  .golf-swing-card {
+    position: absolute;
+    left: 42px;
+    bottom: 36px;
+    width: 304px;
+    padding: 14px 18px 15px;
+    border-radius: 16px;
+  }
+  .golf-tempo-readout {
+    margin-top: 4px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--sage);
+    text-align: center;
+  }
+
+  .golf-flight-card {
+    position: absolute;
+    right: 40px;
+    bottom: 36px;
+    width: 348px;
+    padding: 14px 18px 15px;
+    border-radius: 16px;
+  }
+  .golf-club-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    margin-bottom: 11px;
+    border-bottom: 1px solid var(--hairline-soft);
+  }
+  .golf-club-name {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+  .golf-shot-shape {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(61, 123, 242, 0.22);
+    border: 1px solid rgba(61, 123, 242, 0.55);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: #B9D3FF;
+  }
+  .golf-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+  .golf-m-lbl {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    color: var(--paper-dim);
+    margin-bottom: 3px;
+  }
+  .golf-m-val {
+    font-family: var(--mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--paper);
+  }
+
+  /* ==================== CLIP 05: NPC DIALOGUE ==================== */
+  .compass-strip {
+    position: absolute;
+    right: 40px;
+    top: 32px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--paper-muted);
+  }
+  .compass-strip .active-dir {
+    color: var(--gold);
+    font-weight: 700;
+  }
+  .compass-tick {
+    width: 1px;
+    height: 10px;
+    background: var(--hairline);
+  }
+
+  .dialogue-choices {
+    position: absolute;
+    right: 40px;
+    bottom: 264px;
+    width: 392px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .choice-item {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 14px;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--paper-muted);
+    position: relative;
+  }
+  .choice-item.selected {
+    color: var(--paper);
+    border-color: rgba(232, 184, 75, 0.45);
+    box-shadow: 0 10px 28px rgba(8, 12, 16, 0.42), inset 3px 0 0 var(--gold);
+  }
+  .choice-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--gold);
+    flex-shrink: 0;
+  }
+  .choice-pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--gold);
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .subtitle-stack {
+    position: absolute;
+    left: 50%;
+    bottom: 36px;
+    transform: translateX(-50%);
+    width: 820px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .speaker-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 15px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+  }
+  .speaker-name { font-weight: 700; color: var(--gold); }
+  .speaker-role { color: var(--paper-muted); }
+  .subtitle-box {
+    width: 100%;
+    padding: 14px 24px 13px;
+    border-radius: 14px;
+    text-align: center;
+  }
+  .subtitle-de {
+    font-size: 16.5px;
+    font-weight: 500;
+    line-height: 1.42;
+    color: var(--paper);
+    text-shadow: var(--tshadow);
+    margin-bottom: 5px;
+  }
+  .subtitle-en {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--paper-muted);
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+
+  <!-- ==================== CLIP 01 ==================== -->
+  <section id="clip01_bus_rennplatz" class="clip-layer">
+    <div id="c1-pill" class="transit-pill glass-deep">
+      <div class="bsag-badge">
+        <span class="line-lbl">LINIE</span>
+        <span class="line-num">25</span>
+      </div>
+      <div class="transit-main">
+        <div class="transit-title">HALTESTELLE RENNPLATZ · BREMEN-VAHR</div>
+        <div class="transit-sub">BSAG eCitaro G · Wagen 4805 · Tarifzone 100</div>
+      </div>
+      <div class="transit-status">
+        <span id="c1-dot" class="status-dot"></span>
+        <span id="c1-status">ARRIVED</span>
+      </div>
+    </div>
+
+    <div id="c1-obj" class="objective-card glass">
+      <div class="objective-head">
+        <span class="objective-accent"></span>
+        <span class="eyebrow">ACTIVE SITE · BREMEN-VAHR</span>
+      </div>
+      <div class="objective-title">GALOPPRENNBAHN BREMEN</div>
+      <div class="objective-desc">Explore the 30 ha former racecourse</div>
+      <div class="keycap-row">
+        <span class="keycap-item"><span class="keycap">E</span> Inspect</span>
+        <span class="keycap-item"><span class="keycap">TAB</span> Journal</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CLIP 02 ==================== -->
+  <section id="clip02_bird_watching" class="clip-layer">
+    <div class="optics-vignette"></div>
+    <svg class="optics-svg" viewBox="0 0 1920 1080" fill="none">
+      <!-- Subtle peripheral optical ring & golden-ratio ticks (center 75% untouched) -->
+      <rect x="34" y="30" width="1852" height="1020" rx="34" stroke="rgba(246,243,235,0.14)" stroke-width="1" />
+      <!-- Golden ratio peripheral ticks at 38.2% & 61.8% edges only -->
+      <line x1="733" y1="30" x2="733" y2="54" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="1187" y1="30" x2="1187" y2="54" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="733" y1="1026" x2="733" y2="1050" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="1187" y1="1026" x2="1187" y2="1050" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="34" y1="413" x2="58" y2="413" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="34" y1="667" x2="58" y2="667" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="1862" y1="413" x2="1886" y2="413" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <line x1="1862" y1="667" x2="1886" y2="667" stroke="rgba(246,243,235,0.28)" stroke-width="1" />
+      <!-- Top optical header readouts -->
+      <text x="58" y="64" fill="rgba(246,243,235,0.72)" font-family="JetBrainsMono Nerd Font, DejaVu Sans Mono, monospace" font-size="11" letter-spacing="2.2">OPTICS 8×42 ED · OSTSEE REEDBANK</text>
+      <text id="c2-bearing" x="1862" y="64" text-anchor="end" fill="rgba(246,243,235,0.72)" font-family="JetBrainsMono Nerd Font, DejaVu Sans Mono, monospace" font-size="11" letter-spacing="2.0">HDG 064° ENE · 53.072°N</text>
+
+      <!-- Dynamic Target-Lock Brackets & Leader Line -->
+      <g id="c2-reticle">
+        <path id="c2-leader" d="" stroke="rgba(232,184,75,0.68)" stroke-width="1.2" />
+        <circle id="c2-leader-dot" cx="1114" cy="497" r="3" fill="#E8B84B" />
+        <g id="c2-brackets" stroke="#F6F3EB" stroke-width="1.8" stroke-linecap="square">
+          <path d="M -86 -52 L -86 -72 L -66 -72" />
+          <path d="M 66 -72 L 86 -72 L 86 -52" />
+          <path d="M -86 52 L -86 72 L -66 72" />
+          <path d="M 66 72 L 86 72 L 86 52" />
+        </g>
+        <g id="c2-cross" stroke="rgba(232,184,75,0.65)" stroke-width="1">
+          <line x1="-14" y1="0" x2="-5" y2="0" />
+          <line x1="5" y1="0" x2="14" y2="0" />
+          <line x1="0" y1="-14" x2="0" y2="-5" />
+          <line x1="0" y1="5" x2="0" y2="14" />
+        </g>
+      </g>
+    </svg>
+
+    <div id="c2-card" class="species-card glass-deep" style="left: 69%; top: 16%;">
+      <div class="species-tag">
+        <span class="tag-pill"><span style="width:6px;height:6px;border-radius:50%;background:var(--gold);display:inline-block;"></span> TARGET LOCK</span>
+        <span class="eyebrow">ID #03</span>
+      </div>
+      <div class="species-name">GRAUREIHER</div>
+      <div class="species-latin">Ardea cinerea · Grey Heron</div>
+      <div class="species-telemetry">
+        <div class="tel-cell">
+          <span class="tel-k">DIST</span>
+          <span id="c2-dist" class="tel-v">41.8 m</span>
+        </div>
+        <div class="tel-cell">
+          <span class="tel-k">ZOOM</span>
+          <span id="c2-zoom" class="tel-v">8.0×</span>
+        </div>
+        <div class="tel-cell">
+          <span class="tel-k">STATUS</span>
+          <span class="tel-v" style="color:var(--sage);">Foraging · Calm</span>
+        </div>
+      </div>
+      <div class="species-habitat">HABITAT: Galopprennbahn Ostsee Reedbank</div>
+    </div>
+
+    <div class="spectrogram-bar glass">
+      <div class="spec-head">
+        <span>48 kHz FIELD MIC · AMSEL + REED WIND</span>
+        <span class="live-rec">● LIVE</span>
+      </div>
+      <canvas id="spec-canvas" width="876" height="72"></canvas>
+    </div>
+
+    <div class="optics-keys glass">
+      <div class="keycap-row">
+        <span class="keycap-item"><span class="keycap">SCROLL</span> 8× Zoom</span>
+        <span class="keycap-item"><span class="keycap">C</span> Log Sighting (3/12)</span>
+        <span class="keycap-item"><span class="keycap">ESC</span> Lower Binoculars</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CLIP 03 ==================== -->
+  <section id="clip03_useful_plants" class="clip-layer">
+    <svg class="optics-svg" viewBox="0 0 1920 1080" fill="none">
+      <!-- Angled pointer line from botanical reticle (1008, 864) up-right into Plant Card (1152, 540) -->
+      <polyline points="1039,833 1112,540 1152,540" stroke="rgba(110,168,117,0.78)" stroke-width="1.4" />
+      <circle cx="1152" cy="540" r="3.5" fill="#6EA875" />
+      <!-- Botanical Reticle anchored at x:52.5% (1008), y:80% (864) -->
+      <g transform="translate(1008, 864)">
+        <g id="c3-ring-outer">
+          <circle r="44" stroke="rgba(246,243,235,0.45)" stroke-width="1.2" stroke-dasharray="18 8 4 8" />
+        </g>
+        <g id="c3-ring-inner">
+          <circle r="27" stroke="rgba(110,168,117,0.85)" stroke-width="1.4" stroke-dasharray="26 16" />
+        </g>
+        <circle r="4" fill="#F6F3EB" />
+        <line x1="-12" y1="0" x2="-6" y2="0" stroke="#F6F3EB" stroke-width="1.2" />
+        <line x1="6" y1="0" x2="12" y2="0" stroke="#F6F3EB" stroke-width="1.2" />
+        <line x1="0" y1="-12" x2="0" y2="-6" stroke="#F6F3EB" stroke-width="1.2" />
+        <line x1="0" y1="6" x2="0" y2="12" stroke="#F6F3EB" stroke-width="1.2" />
+      </g>
+    </svg>
+
+    <div id="c3-card" class="plant-card glass-deep">
+      <div class="plant-tag">
+        <span style="width:7px;height:7px;border-radius:50%;background:var(--sage);display:inline-block;"></span>
+        USEFUL WILD FLORA · BREMEN MEADOW
+      </div>
+      <div class="plant-title">SPITZWEGERICH</div>
+      <div class="plant-latin">Plantago lanceolata · Ribwort Plantain</div>
+
+      <div class="utility-list">
+        <div class="utility-row">
+          <div class="utility-icon">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M8 2.5V13.5M2.5 8H13.5" stroke="#6EA875" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div>
+            <div class="utility-label">FIRST AID</div>
+            <div class="utility-text">Crushed fresh leaf rapidly soothes stinging nettle (<em>Brennnessel</em>) burns, scrapes &amp; insect bites</div>
+          </div>
+        </div>
+        <div class="utility-row">
+          <div class="utility-icon">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M3.5 6.5H11V10.5C11 12.2 9.7 13.5 8 13.5H6.5C4.8 13.5 3.5 12.2 3.5 10.5V6.5Z" stroke="#6EA875" stroke-width="1.4" />
+              <path d="M11 7.5H12.5C13.3 7.5 13.8 8.1 13.8 8.8C13.8 9.6 13.3 10.2 12.5 10.2H11" stroke="#6EA875" stroke-width="1.3" />
+              <path d="M6 3C6 4 7 4 7 5M8.8 2.8C8.8 3.8 9.8 3.8 9.8 4.8" stroke="#E8B84B" stroke-width="1.2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div>
+            <div class="utility-label">INFUSION</div>
+            <div class="utility-text">Mucilage &amp; aucubin tea calms winter coughs</div>
+          </div>
+        </div>
+        <div class="utility-row">
+          <div class="utility-icon">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M8 13.5V7.5M8 7.5C8 4.8 10.2 3 13 3C13 5.8 11 7.5 8 7.5ZM8 9.2C8 6.8 6 5 3.2 5C3.2 7.5 5.2 9.2 8 9.2Z" stroke="#6EA875" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div>
+            <div class="utility-label">ECOLOGY</div>
+            <div class="utility-text">Thrives on compacted former racecourse turf</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="plant-footer">
+        <div class="plant-abundance">ABUNDANCE: Common along white track rails</div>
+        <div class="keycap-row">
+          <span class="keycap-item"><span class="keycap">E</span> Harvest Leaf</span>
+          <span class="keycap-item"><span class="keycap">J</span> Herbarium</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CLIP 04 ==================== -->
+  <section id="clip04_ea_sports_golf" class="clip-layer">
+    <canvas id="golf-tracer-canvas" width="1920" height="1080"></canvas>
+
+    <div class="golf-hole-plate glass-deep">
+      <div class="golf-hole-top">
+        <span class="golf-course">GALOPPRENNBAHN INFIELD GC</span>
+        <span class="golf-hole-badge">HOLE 04 · PAR 4 · 362 m</span>
+      </div>
+      <div class="golf-hole-bot">
+        <div>
+          <span id="c4-pin" class="golf-pin-dist">168 m</span>
+          <span class="golf-pin-sub">TO PIN</span>
+        </div>
+        <div class="golf-elev">ELEV +1.2 m</div>
+      </div>
+    </div>
+
+    <div class="golf-wind-card glass-deep">
+      <span class="eyebrow">WIND TELEMETRY</span>
+      <svg width="68" height="68" viewBox="0 0 68 68" fill="none">
+        <circle cx="34" cy="34" r="28" stroke="rgba(246,243,235,0.22)" stroke-width="1.2" />
+        <circle cx="34" cy="34" r="22" stroke="rgba(246,243,235,0.10)" stroke-width="1" stroke-dasharray="3 4" />
+        <text x="34" y="12" text-anchor="middle" fill="rgba(246,243,235,0.6)" font-family="JetBrainsMono Nerd Font, monospace" font-size="8">N</text>
+        <g id="c4-wind-arrow" transform="translate(34,34) rotate(135)">
+          <line x1="0" y1="14" x2="0" y2="-13" stroke="#3D7BF2" stroke-width="2.6" stroke-linecap="round" />
+          <polygon points="0,-17 -5,-8 5,-8" fill="#F6F3EB" />
+        </g>
+      </svg>
+      <div id="c4-wind-val" class="golf-wind-val">14 km/h NW</div>
+      <div class="golf-wind-sub">CROSS / HEAD</div>
+    </div>
+
+    <div class="golf-swing-card glass-deep">
+      <div class="eyebrow" style="margin-bottom:4px;">3-CLICK SWING TEMPO</div>
+      <svg width="268" height="108" viewBox="0 0 268 108" fill="none">
+        <!-- Base curved track -->
+        <path d="M 28 92 A 106 106 0 0 1 240 92" stroke="rgba(246,243,235,0.16)" stroke-width="12" stroke-linecap="round" />
+        <!-- Sweet spot zone (top-left/perfect impact around -20deg from top) -->
+        <path d="M 112 19 A 106 106 0 0 1 156 19" stroke="rgba(110,168,117,0.72)" stroke-width="12" stroke-linecap="round" />
+        <path d="M 127 17.5 A 106 106 0 0 1 141 17.5" stroke="#E8B84B" stroke-width="13" stroke-linecap="round" />
+        <!-- Tick marks -->
+        <line x1="134" y1="8" x2="134" y2="25" stroke="#F6F3EB" stroke-width="1.6" />
+        <!-- Sweeping needle -->
+        <g id="c4-needle" transform="translate(134, 122) rotate(0)">
+          <line x1="0" y1="-82" x2="0" y2="-112" stroke="#F6F3EB" stroke-width="3" stroke-linecap="round" />
+          <circle cx="0" cy="-106" r="5" fill="#E8B84B" />
+        </g>
+        <text x="26" y="105" fill="rgba(246,243,235,0.55)" font-family="JetBrainsMono Nerd Font, monospace" font-size="9">SLOW</text>
+        <text x="242" y="105" text-anchor="end" fill="rgba(246,243,235,0.55)" font-family="JetBrainsMono Nerd Font, monospace" font-size="9">FAST</text>
+      </svg>
+      <div id="c4-tempo-status" class="golf-tempo-readout">PERFECT · 100% TEMPO · +0.4° PATH</div>
+    </div>
+
+    <div class="golf-flight-card glass-deep">
+      <div class="golf-club-row">
+        <div>
+          <div class="eyebrow" style="margin-bottom:2px;">SHOTLINK TELEMETRY</div>
+          <div class="golf-club-name">7 IRON</div>
+        </div>
+        <span class="golf-shot-shape">DRAW</span>
+      </div>
+      <div class="golf-metrics">
+        <div>
+          <div class="golf-m-lbl">BALL SPD</div>
+          <div id="c4-spd" class="golf-m-val">186 <span style="font-size:10px;opacity:0.7;">km/h</span></div>
+        </div>
+        <div>
+          <div class="golf-m-lbl">CARRY</div>
+          <div id="c4-carry" class="golf-m-val">164 <span style="font-size:10px;opacity:0.7;">m</span></div>
+        </div>
+        <div>
+          <div class="golf-m-lbl">SPIN</div>
+          <div id="c4-spin" class="golf-m-val">6,420 <span style="font-size:10px;opacity:0.7;">rpm</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CLIP 05 ==================== -->
+  <section id="clip05_npc_dialogue" class="clip-layer">
+    <div id="c5-compass" class="compass-strip glass">
+      <span>N</span>
+      <span class="compass-tick"></span>
+      <span class="active-dir">NE</span>
+      <span class="compass-tick"></span>
+      <span>E</span>
+      <span class="compass-tick"></span>
+      <span>SE</span>
+    </div>
+
+    <div class="dialogue-choices">
+      <div class="choice-item glass-deep selected">
+        <span class="choice-num">[1]</span>
+        <span>Ask about the 1907 grandstand &amp; tower</span>
+        <span id="c5-pulse" class="choice-pulse"></span>
+      </div>
+      <div class="choice-item glass">
+        <span class="choice-num">[2]</span>
+        <span>Show her your Grey Heron field note</span>
+      </div>
+      <div class="choice-item glass">
+        <span class="choice-num">[3]</span>
+        <span>Challenge her to 9 holes on the infield</span>
+      </div>
+    </div>
+
+    <div class="subtitle-stack">
+      <div class="speaker-pill glass-deep">
+        <span class="speaker-name">MAREN</span>
+        <span style="opacity:0.35;">·</span>
+        <span class="speaker-role">GALOPPGARTEN VOLUNTEER</span>
+      </div>
+      <div class="subtitle-box glass-deep">
+        <div class="subtitle-de">„Moin! Seit hier keine Pferde mehr laufen, teilen sich Reiher, Golfer und der Spitzwegerich die dreißig Hektar.“</div>
+        <div class="subtitle-en">("Since the horses left, herons, golfers, and ribwort plantain share these thirty hectares.")</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== SHARED BREMEN DOP10 MINIMAP (Clips 1, 3, 5) ==================== -->
+  <aside id="minimap-wrap" class="glass-deep">
+    <canvas id="minimap-canvas" width="420" height="420"></canvas>
+    <div id="minimap-north" class="minimap-north">N</div>
+    <div class="minimap-meta">
+      <span>DOP10 BREMEN</span>
+      <span id="minimap-zone">53.072°N</span>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const DEFAULT_ORTHO = '../../assets/reference/site-orthophoto-2025.jpg';
+  let orthoImg = null;
+  let orthoLoaded = false;
+
+  // Georeferenced normalized [u, v] coords on site-orthophoto-2025.jpg (SITE_BOUNDS)
+  const PINS = [
+    { id: 'Rennplatz',    u: 0.409, v: 0.728, dx: 0,   dy: 13,  align: 'center', color: '#C41E3A' },
+    { id: 'Turm',         u: 0.335, v: 0.612, dx: -10, dy: -8,  align: 'right',  color: '#E8B84B' },
+    { id: 'Tribüne 1907', u: 0.361, v: 0.629, dx: 11,  dy: 9,   align: 'left',   color: '#F6F3EB' },
+    { id: 'GaloppGarten', u: 0.655, v: 0.402, dx: 0,   dy: -10, align: 'center', color: '#6EA875' },
+    { id: 'Ostsee',       u: 0.887, v: 0.568, dx: -9,  dy: 12,  align: 'right',  color: '#3D7BF2' },
+  ];
+
+  // Player path per minimap-enabled clip in orthophoto UV space
+  const PLAYER_PATHS = {
+    clip01_bus_rennplatz: {
+      start: [0.409, 0.728], // BSAG Rennplatz stop on Ludwig-Roselius-Allee
+      end:   [0.312, 0.678], // Stepping toward racecourse gate
+      northDeg: -8,
+      zone: 'RENNPLATZ',
+    },
+    clip03_useful_plants: {
+      start: [0.465, 0.610],
+      end:   [0.498, 0.602],
+      northDeg: 14,
+      zone: 'SÜD-BAHN',
+    },
+    clip05_npc_dialogue: {
+      start: [0.642, 0.415],
+      end:   [0.653, 0.405],
+      northDeg: -38,
+      zone: 'GALOPPGARTEN',
+    },
+  };
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function easeOutCubic(x) { return 1 - Math.pow(1 - clamp(x, 0, 1), 3); }
+  function easeInOutQuad(x) {
+    const t = clamp(x, 0, 1);
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
+
+  function loadOrthophoto(src) {
+    if (!src) return Promise.resolve();
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => { orthoImg = img; orthoLoaded = true; resolve(); };
+      img.onerror = () => { orthoLoaded = false; resolve(); };
+      img.src = src;
+    });
+  }
+
+  window.setOrthophotoUri = (uri) => loadOrthophoto(uri);
+  loadOrthophoto(window.__ORTHOPHOTO_URI__ || DEFAULT_ORTHO);
+
+  function renderMinimap(clipId, tSec, durationSec) {
+    const wrap = document.getElementById('minimap-wrap');
+    const cfg = PLAYER_PATHS[clipId];
+    if (!cfg) {
+      wrap.classList.remove('active');
+      return;
+    }
+    wrap.classList.add('active');
+    const canvas = document.getElementById('minimap-canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // Viewport crops [0.22..0.94] u x [0.25..0.85] v so all 5 Bremen pins are framed cleanly
+    const uMin = 0.22, uSpan = 0.73;
+    const vMin = 0.22, vSpan = 0.64;
+    const toPx = (u, v) => [((u - uMin) / uSpan) * W, ((v - vMin) / vSpan) * H];
+
+    // Stylized cartography base
+    ctx.fillStyle = '#151B22';
+    ctx.fillRect(0, 0, W, H);
+
+    if (orthoLoaded && orthoImg) {
+      const sx = uMin * orthoImg.width;
+      const sy = vMin * orthoImg.height;
+      const sw = uSpan * orthoImg.width;
+      const sh = vSpan * orthoImg.height;
+      ctx.save();
+      ctx.filter = 'grayscale(52%) contrast(108%) brightness(74%)';
+      ctx.drawImage(orthoImg, sx, sy, sw, sh, 0, 0, W, H);
+      ctx.restore();
+    }
+
+    // Subtle dark sage/slate cartographic wash + edge vignette
+    ctx.fillStyle = 'rgba(18, 25, 31, 0.34)';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle survey grid hairlines
+    ctx.strokeStyle = 'rgba(246, 243, 235, 0.08)';
+    ctx.lineWidth = 1;
+    for (let g = 1; g < 4; g++) {
+      const p = (W * g) / 4;
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, H); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(W, p); ctx.stroke();
+    }
+
+    // Racecourse oval contour cue
+    ctx.save();
+    const [cx, cy] = toPx(0.56, 0.49);
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.18);
+    ctx.strokeStyle = 'rgba(246, 243, 235, 0.26)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.roundRect(-132, -58, 264, 116, 58);
+    ctx.stroke();
+    ctx.restore();
+
+    // Walking breadcrumb path
+    const pStart = toPx(cfg.start[0], cfg.start[1]);
+    const pEnd = toPx(cfg.end[0], cfg.end[1]);
+    ctx.strokeStyle = 'rgba(61, 123, 242, 0.55)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pStart[0], pStart[1]);
+    ctx.lineTo(pEnd[0], pEnd[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Labeled Bremen pins
+    ctx.font = '600 17px "Inter", "DejaVu Sans", sans-serif';
+    ctx.textBaseline = 'middle';
+    for (const pin of PINS) {
+      const [px, py] = toPx(pin.u, pin.v);
+      ctx.fillStyle = 'rgba(16, 21, 27, 0.88)';
+      ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = pin.color;
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+
+      ctx.textAlign = pin.align;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(14, 18, 24, 0.92)';
+      ctx.strokeText(pin.id, px + pin.dx, py + pin.dy);
+      ctx.fillStyle = '#F6F3EB';
+      ctx.fillText(pin.id, px + pin.dx, py + pin.dy);
+    }
+
+    // Animated player chevron
+    const prog = easeInOutQuad(tSec / Math.max(durationSec, 0.1));
+    const pu = lerp(cfg.start[0], cfg.end[0], prog);
+    const pv = lerp(cfg.start[1], cfg.end[1], prog);
+    const [playerX, playerY] = toPx(pu, pv);
+    const heading = Math.atan2(pEnd[1] - pStart[1], pEnd[0] - pStart[0]);
+
+    // Radar pulse ring
+    const pulsePhase = (tSec * 0.85) % 1;
+    ctx.strokeStyle = `rgba(61, 123, 242, ${(1 - pulsePhase) * 0.72})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(playerX, playerY, 8 + pulsePhase * 18, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // FOV cone + chevron
+    ctx.save();
+    ctx.translate(playerX, playerY);
+    ctx.rotate(heading + Math.PI * 0.5);
+    const cone = ctx.createRadialGradient(0, 0, 2, 0, 0, 44);
+    cone.addColorStop(0, 'rgba(61, 123, 242, 0.36)');
+    cone.addColorStop(1, 'rgba(61, 123, 242, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 44, -Math.PI * 0.68, -Math.PI * 0.32);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#3D7BF2';
+    ctx.strokeStyle = '#F6F3EB';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -11);
+    ctx.lineTo(8.5, 8.5);
+    ctx.lineTo(0, 4.5);
+    ctx.lineTo(-8.5, 8.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // North tick rotation & zone label
+    const northDrift = cfg.northDeg + Math.sin(tSec * 0.45) * 4;
+    const northEl = document.getElementById('minimap-north');
+    northEl.style.transform = `translateX(-50%) rotate(${northDrift.toFixed(1)}deg)`;
+    document.getElementById('minimap-zone').textContent = cfg.zone;
+  }
+
+  function updateClip01(tSec) {
+    const pill = document.getElementById('c1-pill');
+    const obj = document.getElementById('c1-obj');
+    // Gentle slide-in starting at t=0.8s (duration ~0.65s)
+    const pillP = easeOutCubic((tSec - 0.8) / 0.65);
+    pill.style.opacity = pillP.toFixed(3);
+    pill.style.transform = `translate(-50%, ${((1 - pillP) * -22).toFixed(2)}px)`;
+
+    const objP = easeOutCubic((tSec - 0.35) / 0.55);
+    obj.style.opacity = objP.toFixed(3);
+    obj.style.transform = `translateY(${((1 - objP) * 14).toFixed(2)}px)`;
+
+    const statusEl = document.getElementById('c1-status');
+    statusEl.textContent = tSec < 2.6 ? 'DOORS OPEN' : 'ARRIVED';
+  }
+
+  function updateClip02(tSec) {
+    // Smooth organic micro-tracking around Grey Heron at x=68.5% (1315.2), y=64% (691.2)
+    const cx = 1315.2 + Math.sin(tSec * 1.15) * 6.5 + Math.cos(tSec * 0.55) * 3.5;
+    const cy = 691.2 + Math.cos(tSec * 0.92) * 4.5;
+    const br = document.getElementById('c2-brackets');
+    br.setAttribute('transform', `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`);
+    const cross = document.getElementById('c2-cross');
+    cross.setAttribute('transform', `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`);
+
+    const dot = document.getElementById('c2-leader-dot');
+    const bx = cx;
+    const by = cy - 78; // ~56% Y top of heron bracket
+    dot.setAttribute('cx', bx.toFixed(1));
+    dot.setAttribute('cy', by.toFixed(1));
+    document.getElementById('c2-leader').setAttribute(
+      'd',
+      `M ${bx.toFixed(1)} ${by.toFixed(1)} L ${bx.toFixed(1)} 428 L 1368 380`
+    );
+
+    const dist = 41.8 + Math.sin(tSec * 0.7) * 0.3;
+    document.getElementById('c2-dist').textContent = `${dist.toFixed(1)} m`;
+    const zoom = 8.0 + Math.sin(tSec * 0.4) * 0.05;
+    document.getElementById('c2-zoom').textContent = `${zoom.toFixed(1)}×`;
+
+    const hdg = Math.round(64 + Math.sin(tSec * 0.35) * 2);
+    document.getElementById('c2-bearing').textContent = `HDG 0${hdg}° ENE · 53.072°N`;
+
+    // Animated Canvas 48kHz Acoustic Spectrogram
+    const canvas = document.getElementById('spec-canvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // Baseline
+    ctx.strokeStyle = 'rgba(246, 243, 235, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, H - 4); ctx.lineTo(W, H - 4); ctx.stroke();
+
+    const bars = 56;
+    const step = W / bars;
+    for (let i = 0; i < bars; i++) {
+      const norm = i / (bars - 1);
+      // Blackbird (Amsel) melodic band peaks around mid-frequencies + reed wind rumble on left
+      const wind = Math.exp(-norm * 4.5) * (0.45 + 0.25 * Math.sin(tSec * 2.4 + i * 0.6));
+      const birdsong =
+        Math.exp(-Math.pow((norm - 0.46) / 0.16, 2)) *
+        (0.45 + 0.55 * Math.abs(Math.sin(tSec * 4.8 + i * 0.42)));
+      const harmonic =
+        Math.exp(-Math.pow((norm - 0.72) / 0.10, 2)) *
+        (0.32 + 0.48 * Math.abs(Math.cos(tSec * 6.2 - i * 0.55)));
+      const amp = clamp(wind * 0.55 + birdsong * 0.85 + harmonic * 0.65, 0.08, 0.96);
+      const bh = amp * (H - 10);
+      const x = i * step + 2;
+      const w = step - 4;
+      const grad = ctx.createLinearGradient(0, H - 4 - bh, 0, H - 4);
+      grad.addColorStop(0, norm > 0.35 && norm < 0.8 ? '#E8B84B' : '#6EA875');
+      grad.addColorStop(1, 'rgba(110, 168, 117, 0.25)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.roundRect(x, H - 4 - bh, w, bh, 2);
+      ctx.fill();
+    }
+  }
+
+  function updateClip03(tSec) {
+    const outer = document.getElementById('c3-ring-outer');
+    const inner = document.getElementById('c3-ring-inner');
+    outer.setAttribute('transform', `rotate(${(tSec * 14).toFixed(2)})`);
+    inner.setAttribute('transform', `rotate(${(-tSec * 22).toFixed(2)})`);
+
+    const card = document.getElementById('c3-card');
+    const p = easeOutCubic(tSec / 0.6);
+    card.style.opacity = p.toFixed(3);
+  }
+
+  function updateClip04(tSec) {
+    const impactT = 1.2;
+    const flightDur = 3.8;
+    const flightP = clamp((tSec - impactT) / flightDur, 0, 1);
+
+    // Wind arrow gentle gust sway around NW (135deg pointing SE in screen space = from NW)
+    const windSpd = 14 + Math.sin(tSec * 1.1) * 0.6;
+    const windRot = 135 + Math.sin(tSec * 0.85) * 4.5;
+    document.getElementById('c4-wind-arrow').setAttribute(
+      'transform',
+      `translate(34,34) rotate(${windRot.toFixed(1)})`
+    );
+    document.getElementById('c4-wind-val').textContent = `${Math.round(windSpd)} km/h NW`;
+
+    // 3-Click Swing Meter needle animation
+    // Backswing 0..0.75s -> downswing 0.75..1.2s -> locks cleanly on sweet spot (0 deg) at impact!
+    let needleDeg = 0;
+    let tempoText = 'PERFECT · 100% TEMPO · +0.4° PATH';
+    if (tSec < 0.75) {
+      needleDeg = lerp(-8, -56, easeInOutQuad(tSec / 0.75));
+      tempoText = 'BACKSWING · LOADING COIL';
+    } else if (tSec < impactT) {
+      needleDeg = lerp(-56, 0, easeInOutQuad((tSec - 0.75) / (impactT - 0.75)));
+      tempoText = 'DOWNSWING · SQUARE FACE';
+    } else {
+      needleDeg = 0.4;
+      tempoText = 'PERFECT · 100% TEMPO · +0.4° PATH';
+    }
+    document.getElementById('c4-needle').setAttribute(
+      'transform',
+      `translate(134, 122) rotate(${needleDeg.toFixed(2)})`
+    );
+    document.getElementById('c4-tempo-status').textContent = tempoText;
+
+    // Live ticking ShotLink counters (keep hole plate 168 m TO PIN readable alongside CARRY)
+    const ramp = tSec < impactT ? 0 : easeOutCubic(Math.min(1, (tSec - impactT) / 1.1));
+    const spd = Math.round(186 * (tSec < impactT ? 0 : 0.72 + 0.28 * ramp));
+    const carry = Math.round(164 * easeOutCubic(flightP));
+    const spin = Math.round(6420 * (tSec < impactT ? 0 : 0.8 + 0.2 * ramp));
+
+    document.getElementById('c4-spd').innerHTML = `${spd} <span style="font-size:10px;opacity:0.7;">km/h</span>`;
+    document.getElementById('c4-carry').innerHTML = `${carry} <span style="font-size:10px;opacity:0.7;">m</span>`;
+    document.getElementById('c4-spin').innerHTML = `${spin.toLocaleString('en-US')} <span style="font-size:10px;opacity:0.7;">rpm</span>`;
+    document.getElementById('c4-pin').textContent = '168 m';
+
+    // Full-screen 3D-perspective ShotLink Ball-Flight Tracer Arc
+    const canvas = document.getElementById('golf-tracer-canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 1920, 1080);
+
+    // Calibrated to hero frame: divot (43.0%, 87.5%) -> airborne ball (61.5%, 19.0%) -> flag (69.5%, 47.0%)
+    const p0 = { x: 1920 * 0.430, y: 1080 * 0.875 };
+    const p2 = { x: 1920 * 0.695, y: 1080 * 0.470 };
+    // Control point yields apex around (59.4% X, 17.2% Y) and passes through (61.5% X, 19.0% Y)
+    const p1 = { x: 1920 * 0.575, y: 1080 * -0.285 };
+    const uApex = (p0.y - p1.y) / (p0.y - 2 * p1.y + p2.y);
+
+    const bezier = (u) => {
+      const iu = 1 - u;
+      return {
+        x: iu * iu * p0.x + 2 * iu * u * p1.x + u * u * p2.x,
+        y: iu * iu * p0.y + 2 * iu * u * p1.y + u * u * p2.y,
+      };
+    };
+
+    // Subtle tee marker before/during shot
+    ctx.fillStyle = 'rgba(246, 243, 235, 0.75)';
+    ctx.beginPath(); ctx.arc(p0.x, p0.y, 4.5, 0, Math.PI * 2); ctx.fill();
+
+    // Subtle pin beacon ring at target flag
+    ctx.strokeStyle = 'rgba(232, 184, 75, 0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(p2.x, p2.y + 6, 16, 6, 0, 0, Math.PI * 2); ctx.stroke();
+
+    if (flightP <= 0) return;
+
+    // Ground shadow line beneath trajectory
+    const steps = 110;
+    const maxStep = Math.max(2, Math.floor(steps * flightP));
+    ctx.save();
+    ctx.strokeStyle = 'rgba(14, 18, 24, 0.34)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    for (let i = 0; i <= maxStep; i++) {
+      const u = (i / steps) * 1.0;
+      const gx = lerp(p0.x, p2.x, u) + Math.sin(u * Math.PI) * 32;
+      const gy = lerp(p0.y, p2.y, u);
+      if (i === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Perspective tapering luminous ribbon trail (warm gold -> cyan/cobalt)
+    for (let i = 1; i <= maxStep; i++) {
+      const u0 = (i - 1) / steps;
+      const u1 = i / steps;
+      const a = bezier(u0);
+      const b = bezier(u1);
+      const localAge = u1 / flightP;
+      const fade = 0.25 + 0.75 * Math.pow(localAge, 0.7);
+      const width = lerp(9.5, 2.8, u1) * (0.7 + 0.3 * localAge);
+
+      // Warm gold (#E8B84B) transitioning to luminous cyan-cobalt (#4CD4F6 / #3D7BF2)
+      const r = Math.round(lerp(232, 76, u1));
+      const g = Math.round(lerp(184, 212, u1));
+      const bl = Math.round(lerp(75, 246, u1));
+
+      // Outer glow pass
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${bl}, ${(fade * 0.28).toFixed(3)})`;
+      ctx.lineWidth = width * 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+      // Core ribbon
+      ctx.strokeStyle = `rgba(${r}, ${g}, ${bl}, ${(fade * 0.92).toFixed(3)})`;
+      ctx.lineWidth = width;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+
+      // Crisp white filament
+      ctx.strokeStyle = `rgba(255, 252, 244, ${(fade * 0.75).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, width * 0.34);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    // Glowing comet tip
+    const tip = bezier(flightP);
+    const tipRadius = lerp(9, 4.5, flightP);
+    const glow = ctx.createRadialGradient(tip.x, tip.y, 1, tip.x, tip.y, tipRadius * 3.4);
+    glow.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    glow.addColorStop(0.35, 'rgba(232, 184, 75, 0.85)');
+    glow.addColorStop(1, 'rgba(61, 123, 242, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, tipRadius * 3.4, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath(); ctx.arc(tip.x, tip.y, tipRadius * 0.65, 0, Math.PI * 2); ctx.fill();
+
+    // Apex height callout tick once flight reaches curve apex
+    if (flightP >= uApex - 0.02) {
+      const apex = bezier(uApex);
+      const apexAlpha = easeOutCubic((flightP - (uApex - 0.02)) / 0.16);
+      ctx.save();
+      ctx.globalAlpha = apexAlpha;
+      ctx.strokeStyle = 'rgba(246, 243, 235, 0.68)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(apex.x, apex.y - 6);
+      ctx.lineTo(apex.x, apex.y - 34);
+      ctx.lineTo(apex.x + 14, apex.y - 34);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(20, 25, 31, 0.82)';
+      ctx.strokeStyle = 'rgba(246, 243, 235, 0.28)';
+      ctx.beginPath();
+      ctx.roundRect(apex.x + 14, apex.y - 47, 108, 25, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#E8B84B';
+      ctx.font = '700 12px "JetBrainsMono Nerd Font", "DejaVu Sans Mono", monospace';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('APEX 29 m', apex.x + 24, apex.y - 34);
+      ctx.restore();
+    }
+  }
+
+  function updateClip05(tSec) {
+    const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
+    const pulseEl = document.getElementById('c5-pulse');
+    pulseEl.style.opacity = (0.45 + 0.55 * pulse).toFixed(2);
+    pulseEl.style.transform = `scale(${(0.88 + 0.24 * pulse).toFixed(2)})`;
+  }
+
+  window.setHudState = function setHudState(clipId, tSec = 4.5, durationSec = 10) {
+    document.querySelectorAll('.clip-layer').forEach((el) => {
+      el.classList.toggle('active', el.id === clipId);
+    });
+
+    if (clipId === 'clip01_bus_rennplatz') updateClip01(tSec);
+    else if (clipId === 'clip02_bird_watching') updateClip02(tSec);
+    else if (clipId === 'clip03_useful_plants') updateClip03(tSec);
+    else if (clipId === 'clip04_ea_sports_golf') updateClip04(tSec);
+    else if (clipId === 'clip05_npc_dialogue') updateClip05(tSec);
+
+    renderMinimap(clipId, tSec, durationSec);
+  };
+
+  // Optional query-param preview support when opened manually
+  const qs = new URLSearchParams(location.search);
+  const initialClip = qs.get('clip') || 'clip01_bus_rennplatz';
+  const initialT = parseFloat(qs.get('t') || '4.5');
+  window.setHudState(initialClip, Number.isFinite(initialT) ? initialT : 4.5, 10);
+})();
+</script>
+</body>
+</html>

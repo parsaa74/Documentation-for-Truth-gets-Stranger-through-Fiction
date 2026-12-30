@@ -10,6 +10,7 @@
     "preview": "vite preview --port 4173 --host",
     "audit:perf": "node scripts/perf_audit.mjs",
     "ledger": "node scripts/ledger.mjs",
+    "subagents": "node scripts/subagents.mjs",
     "check": "npm run build && npm run audit:perf",
     "data:bremen": "python3 scripts/fetch_bremen_world_data.py",
     "data:weather": "python3 scripts/fetch_weather_outlook.py"

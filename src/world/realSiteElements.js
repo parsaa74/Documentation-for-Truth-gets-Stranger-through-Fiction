@@ -2,11 +2,17 @@ import * as THREE from 'three/webgpu';
 import {
   Fn,
   positionLocal,
+  positionWorld,
+  normalWorld,
   uv,
   uniform,
   texture,
   clamp,
   sin,
+  cos,
+  mix,
+  smoothstep,
+  vec3,
   float,
   time,
 } from 'three/tsl';
@@ -428,6 +434,8 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
   // Live weather uniforms
   const uWindSpeed = uniform(0.45);
   const uWetness = uniform(0.22);
+  const uSnowCover = uniform(0.0);
+  const uFrost = uniform(0.0);
 
   const cosTw = Math.cos(TOWER_ROTATION);
   const sinTw = Math.sin(TOWER_ROTATION);
@@ -483,31 +491,93 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     return mesh;
   }
 
-  // Shared World-Space Triplanar 512px PBR Materials (crisp 1:1 physical wood, pavers, steel, canvas & slate on every prop!)
-  const whitePaintMat = createWorldPbrMaterial('wood_painted', 0xe2e0d7, { tileMeters: 1.1, roughness: 0.88, normalStrength: 1.2 });
-  const redPaintMat = createWorldPbrMaterial('wood_painted', 0xb8342d, { tileMeters: 1.1, roughness: 0.85, normalStrength: 1.2 });
-  const bluePaintMat = createWorldPbrMaterial('wood_painted', 0x31608a, { tileMeters: 1.1, roughness: 0.85, normalStrength: 1.2 });
-  const darkSlateMat = createWorldPbrMaterial('slate_roof', 0x434a4c, { tileMeters: 1.5, roughness: 0.88, metalness: 0.05, normalStrength: 1.35 });
-  const galvSteelMat = createWorldPbrMaterial('metal_weathered', 0x98a2a4, { tileMeters: 1.2, roughness: 0.66, metalness: 0.42, envMapIntensity: 0.26, normalStrength: 1.05 });
-  const darkSteelMat = createWorldPbrMaterial('metal_weathered', 0x374042, { tileMeters: 1.1, roughness: 0.70, metalness: 0.36, envMapIntensity: 0.24, normalStrength: 1.05 });
-  const larchWoodMat = createWorldPbrMaterial('wood_weathered', 0x987551, { tileMeters: 1.05, roughness: 0.92, normalStrength: 1.4 });
-  const weatheredOakMat = createWorldPbrMaterial('wood_weathered', 0x7a634c, { tileMeters: 1.1, roughness: 0.94, normalStrength: 1.4 });
-  const darkTimberMat = createWorldPbrMaterial('wood_weathered', 0x5c4a38, { tileMeters: 1.1, roughness: 0.94, normalStrength: 1.35 });
-  const concreteMat = createWorldPbrMaterial('concrete_paver', 0xb6b9b2, { tileMeters: 1.6, roughness: 0.94, normalStrength: 1.25, envMapIntensity: 0.18 });
-  const creamCanvasMat = createWorldPbrMaterial('fabric_woven', 0xe6dfd0, { tileMeters: 0.75, roughness: 0.93, metalness: 0.0, side: THREE.DoubleSide, normalStrength: 1.15 });
-  const brushHedgeMat = createWorldPbrMaterial('soil_turf', 0x424c2d, { tileMeters: 0.85, roughness: 0.97, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.14 });
-  const sportGreenMat = createWorldPbrMaterial('metal_weathered', 0x2b7550, { tileMeters: 1.2, roughness: 0.76, metalness: 0.18, envMapIntensity: 0.24, normalStrength: 1.0 });
-  const cobaltContainerMat = createWorldPbrMaterial('metal_weathered', 0x2d5e96, { tileMeters: 1.35, roughness: 0.74, metalness: 0.22, envMapIntensity: 0.24, normalStrength: 1.2 });
-  const limeCheekMat = createWorldPbrMaterial('wood_painted', 0x57ba46, { tileMeters: 1.0, roughness: 0.86, normalStrength: 1.25 });
-  const pastelBlueCheekMat = createWorldPbrMaterial('wood_painted', 0x99cbd6, { tileMeters: 1.0, roughness: 0.86, normalStrength: 1.25 });
-  const paverMat = createWorldPbrMaterial('paver_blocks', 0x969891, { tileMeters: 0.95, roughness: 0.94, normalStrength: 1.45, envMapIntensity: 0.16 });
-  const darkEarthMoundMat = createWorldPbrMaterial('soil_turf', 0x493b2c, { tileMeters: 0.75, roughness: 0.98, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.12 });
-  const charcoalWagonMat = createWorldPbrMaterial('wood_painted', 0x35393d, { tileMeters: 1.15, roughness: 0.88, normalStrength: 1.25 });
-  const wagonTealMat = createWorldPbrMaterial('wood_painted', 0x306a6d, { tileMeters: 1.1, roughness: 0.86, normalStrength: 1.2 });
-  const wagonOchreMat = createWorldPbrMaterial('wood_painted', 0xd19b41, { tileMeters: 1.1, roughness: 0.86, normalStrength: 1.2 });
-  const richSoilMat = createWorldPbrMaterial('soil_turf', 0x453526, { tileMeters: 0.8, roughness: 0.98, metalness: 0.0, normalStrength: 1.45, envMapIntensity: 0.12 });
-  const cropGreenMat = createWorldPbrMaterial('soil_turf', 0x447536, { tileMeters: 0.75, roughness: 0.95, metalness: 0.0, normalStrength: 1.35, envMapIntensity: 0.14 });
-  const sandFootingMat = createWorldPbrMaterial('soil_turf', 0xd6c6a0, { tileMeters: 0.9, roughness: 0.96, metalness: 0.0, normalStrength: 1.25, envMapIntensity: 0.14 });
+  // Shared World-Space Triplanar PBR Materials (physically calibrated roughness/IBL profiles via pbrTextures.js)
+  const whitePaintMat = createWorldPbrMaterial('wood_painted', 0xe2e0d7, { tileMeters: 1.1, normalStrength: 0.95 });
+  const redPaintMat = createWorldPbrMaterial('wood_painted', 0xb8342d, { tileMeters: 1.1, normalStrength: 0.95 });
+  const bluePaintMat = createWorldPbrMaterial('wood_painted', 0x31608a, { tileMeters: 1.1, normalStrength: 0.95 });
+  const darkSlateMat = createWorldPbrMaterial('slate_roof', 0x434a4c, { tileMeters: 1.5, metalness: 0.05, normalStrength: 1.0 });
+  const galvSteelMat = createWorldPbrMaterial('metal_weathered', 0x98a2a4, { tileMeters: 1.2, metalness: 0.54, normalStrength: 0.90 });
+  const darkSteelMat = createWorldPbrMaterial('metal_weathered', 0x374042, { tileMeters: 1.1, metalness: 0.46, normalStrength: 0.90 });
+  const larchWoodMat = createWorldPbrMaterial('wood_weathered', 0x987551, { tileMeters: 1.05, normalStrength: 1.0 });
+  const weatheredOakMat = createWorldPbrMaterial('wood_weathered', 0x7a634c, { tileMeters: 1.1, normalStrength: 1.0 });
+  const darkTimberMat = createWorldPbrMaterial('wood_weathered', 0x5c4a38, { tileMeters: 1.1, normalStrength: 1.0 });
+  const concreteMat = createWorldPbrMaterial('concrete_paver', 0xb6b9b2, { tileMeters: 1.6, normalStrength: 0.95 });
+  const creamCanvasMat = createWorldPbrMaterial('fabric_woven', 0xe6dfd0, { tileMeters: 0.75, metalness: 0.0, side: THREE.DoubleSide, normalStrength: 0.85 });
+  const brushHedgeMat = createWorldPbrMaterial('soil_turf', 0x424c2d, { tileMeters: 0.85, metalness: 0.0, normalStrength: 0.95 });
+  const sportGreenMat = createWorldPbrMaterial('metal_weathered', 0x2b7550, { tileMeters: 1.2, metalness: 0.24, normalStrength: 0.85 });
+  const cobaltContainerMat = createWorldPbrMaterial('metal_weathered', 0x2d5e96, { tileMeters: 1.35, metalness: 0.30, normalStrength: 0.95 });
+  const limeCheekMat = createWorldPbrMaterial('wood_painted', 0x57ba46, { tileMeters: 1.0, normalStrength: 0.95 });
+  const pastelBlueCheekMat = createWorldPbrMaterial('wood_painted', 0x99cbd6, { tileMeters: 1.0, normalStrength: 0.95 });
+  const paverMat = createWorldPbrMaterial('paver_blocks', 0x969891, { tileMeters: 0.95, normalStrength: 1.0 });
+  const darkEarthMoundMat = createWorldPbrMaterial('soil_turf', 0x493b2c, { tileMeters: 0.75, metalness: 0.0, normalStrength: 0.95 });
+  const charcoalWagonMat = createWorldPbrMaterial('wood_painted', 0x35393d, { tileMeters: 1.15, normalStrength: 0.95 });
+  const wagonTealMat = createWorldPbrMaterial('wood_painted', 0x306a6d, { tileMeters: 1.1, normalStrength: 0.95 });
+  const wagonOchreMat = createWorldPbrMaterial('wood_painted', 0xd19b41, { tileMeters: 1.1, normalStrength: 0.95 });
+  const richSoilMat = createWorldPbrMaterial('soil_turf', 0x453526, { tileMeters: 0.8, metalness: 0.0, normalStrength: 0.95 });
+  const cropGreenMat = createWorldPbrMaterial('soil_turf', 0x447536, { tileMeters: 0.75, metalness: 0.0, normalStrength: 0.90 });
+  const sandFootingMat = createWorldPbrMaterial('sand_gravel', 0xd6c6a0, { tileMeters: 1.35, metalness: 0.0, normalStrength: 0.90 });
+
+  // Compose live TSL rain dampening + upward-facing winter snow/frost onto shared world PBR materials (0 extra meshes/allocs)
+  const evalPorousDamp = Fn(() => {
+    const snowFree = float(1.0).sub(smoothstep(float(0.08), float(0.34), uSnowCover));
+    return smoothstep(float(0.28), float(0.76), uWetness).mul(snowFree);
+  });
+  const evalSnowDust = Fn(([snowScale]) => {
+    const upMask = smoothstep(float(0.26), float(0.78), normalWorld.y);
+    const drift = sin(positionWorld.x.mul(0.24).add(positionWorld.z.mul(0.19)))
+      .mul(0.18)
+      .add(cos(positionWorld.x.mul(0.61).sub(positionWorld.z.mul(0.53))).mul(0.12));
+    const patch = clamp(float(0.72).add(drift), 0.28, 1.0);
+    const snowMix = clamp(uSnowCover.mul(snowScale).mul(upMask).mul(patch), 0.0, 0.90);
+    const frostMix = clamp(uFrost.mul(0.24).mul(upMask), 0.0, 0.26);
+    return clamp(snowMix.add(frostMix), 0.0, 0.90);
+  });
+  const applyWeatherToWorldMat = (mat, { rainDarken = 0.24, wetRoughMin = 0.28, snowScale = 0.72 } = {}) => {
+    const baseColNode = mat.colorNode;
+    const baseRoughNode = mat.roughnessNode;
+    mat.colorNode = Fn(() => {
+      const damp = evalPorousDamp();
+      const wetCol = baseColNode.mul(float(1.0).sub(damp.mul(rainDarken)));
+      const snowMask = evalSnowDust(float(snowScale));
+      return mix(wetCol, vec3(0.78, 0.83, 0.89), snowMask);
+    })();
+    mat.roughnessNode = Fn(() => {
+      const damp = evalPorousDamp();
+      const wetRough = mix(baseRoughNode, float(wetRoughMin), damp.mul(0.85));
+      const snowMask = evalSnowDust(float(snowScale));
+      return mix(wetRough, float(0.72), snowMask);
+    })();
+    return mat;
+  };
+
+  for (const mat of [larchWoodMat, weatheredOakMat, darkTimberMat]) {
+    applyWeatherToWorldMat(mat, { rainDarken: 0.34, wetRoughMin: 0.30, snowScale: 0.78 });
+  }
+  for (const mat of [
+    whitePaintMat,
+    redPaintMat,
+    bluePaintMat,
+    limeCheekMat,
+    pastelBlueCheekMat,
+    charcoalWagonMat,
+    wagonTealMat,
+    wagonOchreMat,
+  ]) {
+    applyWeatherToWorldMat(mat, { rainDarken: 0.12, wetRoughMin: 0.22, snowScale: 0.68 });
+  }
+  for (const mat of [concreteMat, paverMat]) {
+    applyWeatherToWorldMat(mat, { rainDarken: 0.26, wetRoughMin: 0.24, snowScale: 0.74 });
+  }
+  applyWeatherToWorldMat(darkSlateMat, { rainDarken: 0.22, wetRoughMin: 0.20, snowScale: 0.86 });
+  for (const mat of [galvSteelMat, darkSteelMat, sportGreenMat, cobaltContainerMat]) {
+    applyWeatherToWorldMat(mat, { rainDarken: 0.08, wetRoughMin: 0.20, snowScale: 0.58 });
+  }
+  for (const mat of [richSoilMat, darkEarthMoundMat, brushHedgeMat, sandFootingMat]) {
+    applyWeatherToWorldMat(mat, { rainDarken: 0.32, wetRoughMin: 0.36, snowScale: 0.84 });
+  }
+  applyWeatherToWorldMat(cropGreenMat, { rainDarken: 0.20, wetRoughMin: 0.34, snowScale: 0.64 });
+  applyWeatherToWorldMat(creamCanvasMat, { rainDarken: 0.22, wetRoughMin: 0.46, snowScale: 0.78 });
+
   const mirrorMat = new THREE.MeshStandardNodeMaterial({ color: 0xdbe6e5, roughness: 0.08, metalness: 0.90, envMapIntensity: 0.65 });
   const polyTunnelMat = new THREE.MeshPhysicalNodeMaterial({
     color: 0xe4ece8,
@@ -538,9 +608,10 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     emissiveIntensity: 0.12,
     roughness: 0.2,
   });
+  const oddsScreenTex = makeOddsScreenTexture();
   const oddsScreenMat = new THREE.MeshStandardNodeMaterial({
-    map: makeOddsScreenTexture(),
-    emissiveMap: makeOddsScreenTexture(),
+    map: oddsScreenTex,
+    emissiveMap: oddsScreenTex,
     emissive: 0xffffff,
     emissiveIntensity: 0.42,
     roughness: 0.25,
@@ -576,7 +647,11 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       roughness: 0.74,
       metalness: 0.0,
     });
-    mat.colorNode = Fn(() => texture(tex, uv()).rgb)();
+    mat.colorNode = Fn(() => {
+      const baseTex = texture(tex, uv()).rgb;
+      return baseTex.mul(float(1.0).sub(evalPorousDamp().mul(0.18)));
+    })();
+    mat.roughnessNode = Fn(() => mix(float(0.74), float(0.38), evalPorousDamp().mul(0.85)))();
     mat.positionNode = Fn(() => {
       const pos = positionLocal.toVar();
       const t = clamp(uv().x, 0.0, 1.0);
@@ -793,15 +868,19 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       hornG.add(bell, driver);
       racingGroup.add(hornG);
 
-      // 4 Suspended race/odds display monitors inside the 1907 arched timber bays (grandstand.jpg)
+      // 4 Suspended race/odds display monitors anchored cleanly into the 1907 arched timber headers (grandstand.jpg)
       for (const bayIdx of [1, 4, 7, 10]) {
         const lx = 4.75 + (bayIdx + 0.5) * (57.85 / 12);
         const [mx, mz] = towerToWorld(lx, -2.22);
         const my = sampleTerrainHeight(mx, mz);
+        const mountY = my + 3.72;
+        const archHeaderY = TOWER_POSITION.y + 5.26;
+        const rodH = Math.max(0.55, archHeaderY - mountY - 0.18);
         const mg = new THREE.Group();
-        mg.position.set(mx, my + 3.72, mz);
+        mg.position.set(mx, mountY, mz);
         mg.rotation.y = TOWER_ROTATION;
-        addBox(mg, [0.04, 0.55, 0.04], [0, 0.45, 0], darkSteelMat, null, false);
+        addBox(mg, [0.04, rodH, 0.04], [0, 0.18 + rodH * 0.5, 0], darkSteelMat, null, false);
+        addBox(mg, [0.14, 0.04, 0.14], [0, 0.18 + rodH - 0.02, 0], darkSteelMat, null, false);
         addBox(mg, [0.84, 0.54, 0.08], [0, 0, 0], darkSteelMat, [0.14, 0, 0], false);
         const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.46), oddsScreenMat);
         screen.position.set(0, 0, 0.046);
@@ -1342,6 +1421,20 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       pctx.strokeRect(432, 92, 62, 136);
       const pitchTex = new THREE.CanvasTexture(pitchCanvas);
       pitchTex.colorSpace = THREE.SRGBColorSpace;
+      const pitchMat = new THREE.MeshStandardNodeMaterial({
+        map: pitchTex,
+        roughness: 0.86,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      pitchMat.colorNode = Fn(() => {
+        const wetCol = texture(pitchTex, uv()).rgb.mul(float(1.0).sub(evalPorousDamp().mul(0.24)));
+        return mix(wetCol, vec3(0.78, 0.83, 0.89), evalSnowDust(float(0.76)));
+      })();
+      pitchMat.roughnessNode = Fn(() => {
+        const wetRough = mix(float(0.86), float(0.34), evalPorousDamp().mul(0.85));
+        return mix(wetRough, float(0.74), evalSnowDust(float(0.76)));
+      })();
       const pitchMesh = createTerrainConformingRect(
         sx,
         sz,
@@ -1349,7 +1442,7 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
         9.0,
         yaw,
         0.09,
-        new THREE.MeshStandardNodeMaterial({ map: pitchTex, roughness: 0.86, polygonOffset: true, polygonOffsetFactor: -2 }),
+        pitchMat,
         6,
         4
       );
@@ -2437,15 +2530,9 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
     floodlightLedMat.emissiveIntensity = 0.08 + duskGlow * 2.6;
     oddsScreenMat.emissiveIntensity = 0.35 + duskGlow * 0.85;
 
-    // Rain darkening & winter frost/snow dusting on outdoor wood & sand riding arenas
-    const wet = state.wetness ?? 0;
-    const snow = state.snowCover ?? 0;
-    larchWoodMat.roughness = THREE.MathUtils.lerp(0.86, 0.52, wet * 0.7);
-    larchWoodMat.color.setHex(0x8b6743).lerp(new THREE.Color(0xcad5de), snow * 0.48);
-    weatheredOakMat.roughness = THREE.MathUtils.lerp(0.90, 0.54, wet * 0.7);
-    weatheredOakMat.color.setHex(0x6c5d4c).lerp(new THREE.Color(0xc5d0da), snow * 0.45);
-    sandFootingMat.roughness = THREE.MathUtils.lerp(0.94, 0.62, wet * 0.7);
-    sandFootingMat.color.setHex(0xd4c39c).lerp(new THREE.Color(0xd8e2ec), snow * 0.76);
+    // Rain darkening, wet sheen & winter frost/snow accumulation via TSL uniforms (0 heap allocations)
+    uSnowCover.value = state.snowCover ?? 0;
+    uFrost.value = state.frostAmount ?? 0;
   }
 
   // 9. Distant Bremen Lowland Wind Turbine (Windkraftanlage — visible above horizon treeline in Dec 19 track_rails.jpg!)

@@ -704,28 +704,56 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
   breathInst.visible = false;
   scene.add(breathInst);
 
-  const breathCos = Math.cos(yaw);
-  const breathSin = Math.sin(yaw);
-  const muzzleWorld = new THREE.Vector3(
-    worldAnchor.x + 1.04 * breathCos + -0.34 * breathSin,
-    groundY + 0.25,
-    worldAnchor.z - 1.04 * breathSin + -0.34 * breathCos
-  );
+  root.updateMatrixWorld(true);
+  const muzzleWorld = new THREE.Vector3(1.04, 0.25, -0.34).applyMatrix4(root.matrixWorld);
   const breathDummy = new THREE.Object3D();
-  const breathPuffs = [];
+  // Pre-allocated fixed-capacity ring buffer (zero per-frame allocations)
+  const breathPool = Array.from({ length: BREATH_COUNT }, () => ({
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    age: 0,
+    maxAge: 2.3,
+  }));
+  let breathCursor = 0;
   let prevBreathSec = 0;
   let breathSpawnAcc = 0;
 
-  // Organic deep-sleep animation state (slow peaceful breath, rare calm ear twitch, wind-draped tail)
+  // Organic deep-sleep animation state + subtle living sensory reflexes (ears & breath respond to visitors/sounds!)
   let nextEarTime = 6.5;
   let earStart = -10;
+  let sensoryAlert = 0;
 
-  function update(nowSec, weatherState = null, cameraPos = null) {
+  function update(nowSec, weatherState = null, cameraPos = null, ecosystem = null) {
     partedGrassRing.updateWeather(weatherState);
     const dt = prevBreathSec > 0 ? Math.min(0.1, Math.max(0.001, nowSec - prevBreathSec)) : 0.016;
     prevBreathSec = nowSec;
 
-    // Slow calm equine lateral-recumbency sleep breath (~7.4 s cycle: gentle inhale, soft pause, long exhale)
+    // Gentle living sensory awareness (stays peacefully resting, ears swivel & breath deepens subtly on nearby sounds)
+    let targetAlert = 0;
+    if (ecosystem) {
+      if (ecosystem.player.active) {
+        const dP = Math.hypot(ecosystem.player.x - worldAnchor.x, ecosystem.player.z - worldAnchor.z);
+        if (dP < 9.5) {
+          const paceBoost = ecosystem.player.sprinting ? 0.55 : 0.22;
+          targetAlert = Math.max(targetAlert, THREE.MathUtils.smoothstep(9.5, 2.5, dP) * paceBoost);
+        }
+      }
+      const stim = ecosystem.getStrongestStimulus(worldAnchor.x, worldAnchor.z, 65.0, ['bike_bell', 'car_horn', 'thunder', 'dog_woof', 'player_sprint']);
+      if (stim && stim.score > 0.16) {
+        targetAlert = Math.max(targetAlert, Math.min(0.95, stim.score * 0.95));
+        if (nowSec - earStart > 1.6) {
+          earStart = nowSec; // Immediate natural equine ear flick toward sudden sound!
+        }
+      }
+    }
+    sensoryAlert += (targetAlert - sensoryAlert) * (1 - Math.exp(-dt * (targetAlert > sensoryAlert ? 3.5 : 0.65)));
+
+    // Slow calm equine lateral-recumbency sleep breath (~7.4 s cycle, subtly deeper when alerted)
     const cycleT = (nowSec / 7.4) % 1.0;
 
     // Emit gentle warm breath vapor wisps during the exhale phase when Bremen air is frosty (< 5°C)
@@ -734,35 +762,40 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
       breathSpawnAcc += dt;
       if (breathSpawnAcc >= 0.34) {
         breathSpawnAcc = 0;
+        const exhaleU = (cycleT - 0.48) / 0.38;
+        const exhaleJet = 0.08 + 0.12 * Math.sin(exhaleU * Math.PI) + sensoryAlert * 0.06;
         const wVec = weatherState?.windVector;
         const wStr = weatherState?.windStrength ?? 0.35;
-        breathPuffs.push({
-          x: muzzleWorld.x + (Math.random() - 0.5) * 0.06,
-          y: muzzleWorld.y,
-          z: muzzleWorld.z + (Math.random() - 0.5) * 0.06,
-          vx: (wVec ? wVec.x * wStr * 0.35 : 0.12) + (Math.random() - 0.5) * 0.08,
-          vy: 0.18 + Math.random() * 0.09,
-          vz: (wVec ? wVec.y * wStr * 0.35 : 0.06) + (Math.random() - 0.5) * 0.08,
-          age: 0,
-          maxAge: 2.1 + Math.random() * 0.6,
-        });
-        if (breathPuffs.length > BREATH_COUNT) breathPuffs.shift();
+        const slot = breathPool[breathCursor];
+        breathCursor = (breathCursor + 1) % BREATH_COUNT;
+        slot.active = true;
+        slot.x = muzzleWorld.x + (Math.random() - 0.5) * 0.05;
+        slot.y = muzzleWorld.y;
+        slot.z = muzzleWorld.z + (Math.random() - 0.5) * 0.05;
+        slot.vx = (wVec ? wVec.x * wStr * 0.35 : 0.08) + fwdX * exhaleJet + (Math.random() - 0.5) * 0.05;
+        slot.vy = 0.16 + Math.random() * 0.08;
+        slot.vz = (wVec ? wVec.y * wStr * 0.35 : 0.04) + fwdZ * exhaleJet + (Math.random() - 0.5) * 0.05;
+        slot.age = 0;
+        slot.maxAge = 2.0 + Math.random() * 0.6;
       }
     }
     let aliveBreath = 0;
-    for (let i = breathPuffs.length - 1; i >= 0; i--) {
-      const p = breathPuffs[i];
+    for (let i = 0; i < BREATH_COUNT; i++) {
+      const p = breathPool[i];
+      if (!p.active) continue;
       p.age += dt;
-      if (p.age >= p.maxAge) {
-        breathPuffs.splice(i, 1);
+      if (p.age >= p.maxAge || coldBreath <= 0.12) {
+        p.active = false;
         continue;
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
+      p.vx *= Math.exp(-dt * 0.9);
+      p.vz *= Math.exp(-dt * 0.9);
       p.vy *= Math.exp(-dt * 0.65);
       const u = p.age / p.maxAge;
-      const sc = (0.35 + u * 1.45) * Math.sin(u * Math.PI);
+      const sc = (0.32 + u * 1.45) * Math.sin(u * Math.PI);
       breathDummy.position.set(p.x, p.y, p.z);
       if (cameraPos) breathDummy.lookAt(cameraPos);
       else breathDummy.rotation.set(0, yaw, 0);
@@ -789,18 +822,18 @@ export function createSleepingHorseSystem(scene, terrainSystem, renderer = null)
     } else {
       breath = 0.0;
     }
-    const breathDepth = 0.84 + 0.16 * Math.sin(nowSec * 0.11);
-    const breathVal = breath * breathDepth;
+    const breathDepth = Math.min(1.08, 0.84 + 0.16 * Math.sin(nowSec * 0.11) + sensoryAlert * 0.16);
+    const breathVal = Math.min(1.0, breath * breathDepth);
 
-    // Rare calm sleeping ear micro-twitch every ~10-15 seconds
+    // Calm sleeping ear micro-twitch + responsive ear swivel when visitors or sounds pass nearby
     if (nowSec >= nextEarTime) {
       earStart = nowSec;
       nextEarTime = nowSec + 10.5 + ((Math.sin(nowSec * 1.73) * 0.5 + 0.5) * 5.5);
     }
-    let earVal = 0;
+    let earVal = sensoryAlert * 0.42;
     const earAge = nowSec - earStart;
     if (earAge >= 0 && earAge < 0.65) {
-      earVal = Math.sin((earAge / 0.65) * Math.PI) ** 1.6 * 0.72;
+      earVal = Math.min(1.0, Math.max(earVal, Math.sin((earAge / 0.65) * Math.PI) ** 1.6 * (0.72 + sensoryAlert * 0.25)));
     }
 
     // Gentle wind-synchronized tail & mane whisper

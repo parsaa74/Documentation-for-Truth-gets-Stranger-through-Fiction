@@ -6,18 +6,21 @@ import {
   output,
   normalView,
   screenUV,
+  screenCoordinate,
   vec2,
   vec3,
+  vec4,
   float,
   dot,
+  pow,
   mix,
   smoothstep,
-  sin,
   fract,
   length,
   time,
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 
@@ -40,12 +43,12 @@ export const QUALITY_TIERS = {
   high: {
     label: 'High',
     pixelRatioCap: 1.5,
-    shadowMapSize: 1536,
+    shadowMapSize: 2048,
     csmCascades: 2,
-    csmMaxFar: 140,
-    useGTAO: false,
+    csmMaxFar: 145,
+    useGTAO: true,
     useBloom: true,
-    grassScale: 0.88,
+    grassScale: 0.92,
     npcCullDist: 155,
     vehicleCullDist: 210,
     shadowNpcDist: 55,
@@ -152,37 +155,221 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
   moonFill.position.set(-180, 140, 220);
   scene.add(moonFill);
 
-  const hemiLight = new THREE.HemisphereLight(0xaec8d6, 0x3b4938, 0.9);
+  const hemiLight = new THREE.HemisphereLight(0xaec8d6, 0x3b4938, 0.56);
   scene.add(hemiLight);
 
-  // Build TSL post-processing RenderPipeline (GTAO + restrained physical Bloom)
+  // Build TSL post-processing RenderPipeline (GTAO + HDR-clamped dusk halation Bloom + 35mm film grade)
   let renderPipeline = null;
   let currentTier = resolvedInitialTier;
   let bloomNode = null;
   let pipelineFailed = false;
+  let lastShadowAltDeg = Number.NaN;
+  let lastShadowTier = null;
+  let lastShadowCascadeCount = -1;
 
-  function updateSunShadowMapSize(targetSize) {
-    const curW = sunLight.shadow.mapSize.x;
-    const curH = sunLight.shadow.mapSize.y;
-    if (curW === targetSize && curH === targetSize) return;
-    sunLight.shadow.mapSize.set(targetSize, targetSize);
-    if (sunLight.shadow.map) {
-      try {
-        sunLight.shadow.map.dispose?.();
-      } catch {
-        // ignore dispose errors across WebGPU/WebGL2 backends
+  // Persistent bloom handle so atmosphere.js keeps driving dusk bloom across runtime setTier() switches
+  const persistentBloomStrength = {
+    _v: 0.0,
+    get value() {
+      return this._v;
+    },
+    set value(v) {
+      this._v = v;
+      if (bloomNode && bloomNode.strength) {
+        bloomNode.strength.value = v;
       }
-      sunLight.shadow.map = null;
+    },
+  };
+  const bloomHandle = {
+    strength: persistentBloomStrength,
+    get activeNode() {
+      return bloomNode;
+    },
+    get radius() {
+      return bloomNode ? bloomNode.radius : null;
+    },
+    get threshold() {
+      return bloomNode ? bloomNode.threshold : null;
+    },
+  };
+
+  // Sine-free 2D->1D hash (Dave Hoskins) for artifact-free native-pixel silver-halide film grain
+  const grainHash = Fn(([p]) => {
+    const p3 = fract(vec3(p.x, p.y, p.x).mul(0.1031));
+    const d = dot(p3, vec3(p3.y, p3.z, p3.x).add(vec3(33.33)));
+    const q = p3.add(vec3(d));
+    return fract(q.x.add(q.y).mul(q.z));
+  });
+
+  // 35mm Documentary Filmic Color Grading Pass:
+  //  - True photographic dynamic range: deep grounded blacks in crevices (no milky grey shadow veil!)
+  //  - Gentle linear S-curve contrast pivot around 18% middle grey so ACES Filmic preserves crisp highlights
+  //  - Natural earthy North-German vibrance + subtle cool shadow / warm sunlit split-tone
+  //  - Subtle 35mm cinema lens vignette + triangular-PDF native-pixel silver-halide grain
+  const applyFilmGrade = Fn(([inputNode]) => {
+    const rgb = inputNode.rgb.max(vec3(0.0));
+    const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722)).max(0.0001);
+
+    // Filmic luminance contrast curve pivoted at 0.18 middle grey (deepens shadow blacks, lifts sunlit punch)
+    const targetLuma = pow(luma.div(0.18), float(1.13)).mul(0.18);
+    let col = rgb.mul(targetLuma.div(luma).min(1.45));
+
+    // Natural earthy documentary vibrance (rich greens, Klinker terracotta & timber without neon clip)
+    const colLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(colLuma), col, float(1.10));
+
+    // Subtle split-tone without adding grey offset to blacks (pure multiplicative shadow/highlight harmony)
+    const shadW = float(1.0).sub(smoothstep(0.015, 0.28, colLuma));
+    const warmW = smoothstep(0.18, 0.95, colLuma);
+    const shadowTint = mix(vec3(1.0), vec3(0.94, 0.985, 1.045), shadW.mul(0.36));
+    const warmTint = mix(vec3(1.0), vec3(1.038, 1.010, 0.958), warmW.mul(0.38));
+    col = col.mul(shadowTint).mul(warmTint);
+
+    // Soft optical 35mm cinema lens vignette framing the composition
+    const centered = screenUV.sub(vec2(0.5, 0.5)).mul(vec2(1.26, 1.0));
+    const vig = mix(float(1.0), float(0.84), smoothstep(0.44, 0.96, length(centered)));
+    col = col.mul(vig);
+
+    // Triangular-PDF luminance-weighted 35mm grain (zero diagonal banding, clean skies & title)
+    const t1 = fract(time.mul(1.73)).mul(137.31);
+    const t2 = fract(time.mul(2.31)).mul(91.17);
+    const n1 = grainHash(screenCoordinate.add(vec2(t1, t2)));
+    const n2 = grainHash(screenCoordinate.add(vec2(t2.mul(1.37).add(19.19), t1.mul(0.73).add(47.11))));
+    const tpdfGrain = n1.sub(n2);
+    const grainWeight = float(1.0).sub(smoothstep(0.24, 1.20, colLuma)).mul(0.62).add(0.20);
+    return col.add(tpdfGrain.mul(0.0055).mul(grainWeight)).max(vec3(0.0));
+  });
+
+  function createClampedBloom(inputNode) {
+    // Clamp ultra-high HDR sky spikes before bloom so sunlight never washes out the viewport
+    const clamped = vec4(inputNode.rgb.min(vec3(3.0)), float(1.0));
+    const node = bloom(clamped, persistentBloomStrength.value, 0.28, 2.4);
+    node.smoothWidth.value = 0.16;
+    // Restrained multi-radius 35mm emulsion halation (dusk/night only; daytime strength stays 0.0)
+    node.bloomTintColors[0].set(1.0, 1.0, 0.99);
+    node.bloomTintColors[1].set(1.02, 0.98, 0.94);
+    node.bloomTintColors[2].set(1.05, 0.92, 0.83);
+    node.bloomTintColors[3].set(1.09, 0.84, 0.70);
+    node.bloomTintColors[4].set(1.12, 0.74, 0.58);
+    return node;
+  }
+
+  function applyCascadeShadowParams(baseBias, baseNormalBias, shadowRadius, shadowFar) {
+    sunLight.shadow.bias = baseBias;
+    sunLight.shadow.normalBias = baseNormalBias;
+    if (shadowRadius !== undefined) {
+      sunLight.shadow.radius = shadowRadius;
     }
-    if (sunLight.shadow.mapPass) {
+    if (shadowFar !== undefined && sunLight.shadow.camera.far !== shadowFar) {
+      sunLight.shadow.camera.far = shadowFar;
+      sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    if (!csmNode || !csmNode.lights) return;
+    for (let i = 0; i < csmNode.lights.length; i++) {
+      const lShadow = csmNode.lights[i].shadow;
+      if (!lShadow) continue;
+      // Scale bias & normalBias smoothly with cascade index to match coarser world-space texel widths
+      lShadow.bias = baseBias * (1 + i * 0.45);
+      lShadow.normalBias = Math.min(0.085, baseNormalBias * (1 + i * 0.85));
+      if (shadowRadius !== undefined) {
+        lShadow.radius = shadowRadius;
+      }
+      if (shadowFar !== undefined && lShadow.camera && lShadow.camera.far !== shadowFar) {
+        lShadow.camera.far = shadowFar;
+        lShadow.camera.updateProjectionMatrix();
+      }
+    }
+  }
+
+  function updateShadowBias(solarAltitudeDeg) {
+    if (!Number.isFinite(solarAltitudeDeg)) return;
+    const cascadeCount = csmNode && csmNode.lights ? csmNode.lights.length : 0;
+    const clampedAlt = THREE.MathUtils.clamp(solarAltitudeDeg, -10, 90);
+    if (
+      lastShadowTier === currentTier &&
+      lastShadowCascadeCount === cascadeCount &&
+      Math.abs(clampedAlt - lastShadowAltDeg) < 0.25
+    ) {
+      return;
+    }
+    lastShadowTier = currentTier;
+    lastShadowAltDeg = clampedAlt;
+    lastShadowCascadeCount = cascadeCount;
+
+    const cfg = QUALITY_TIERS[currentTier] || QUALITY_TIERS.high;
+    const texelRatio = 1536 / cfg.shadowMapSize;
+    // Lower sun angles amplify self-shadow striping on flat facades; high noon needs tighter contact grounding
+    const grazing = 1 - THREE.MathUtils.smoothstep(clampedAlt, 4.0, 22.0);
+    const baseBias = THREE.MathUtils.clamp(-(0.00023 + grazing * 0.00017) * texelRatio, -0.00045, -0.00018);
+    const baseNormalBias = THREE.MathUtils.clamp(
+      (0.018 + grazing * 0.013) * Math.sqrt(texelRatio),
+      0.016,
+      0.032
+    );
+    applyCascadeShadowParams(baseBias, baseNormalBias);
+  }
+
+  function resizeShadowTarget(shadowObj, targetSize) {
+    const curW = shadowObj.mapSize.x;
+    const curH = shadowObj.mapSize.y;
+    const mapMatches =
+      !shadowObj.map ||
+      shadowObj.map.width === undefined ||
+      (shadowObj.map.width === targetSize && shadowObj.map.height === targetSize);
+    if (curW === targetSize && curH === targetSize && mapMatches) return;
+
+    shadowObj.mapSize.set(targetSize, targetSize);
+    if (shadowObj.map) {
       try {
-        sunLight.shadow.mapPass.dispose?.();
+        if (typeof shadowObj.map.setSize === 'function') {
+          shadowObj.map.setSize(targetSize, targetSize, shadowObj.map.depth || 1);
+        } else {
+          shadowObj.map.dispose?.();
+          shadowObj.map = null;
+        }
+      } catch {
+        // ignore dispose/resize errors across WebGPU/WebGL2 backends
+      }
+    }
+    if (shadowObj.mapPass) {
+      try {
+        shadowObj.mapPass.dispose?.();
       } catch {
         // ignore dispose errors
       }
-      sunLight.shadow.mapPass = null;
+      shadowObj.mapPass = null;
     }
-    sunLight.shadow.needsUpdate = true;
+    shadowObj.needsUpdate = true;
+  }
+
+  function configureSunShadows(cfg) {
+    const targetSize = cfg.shadowMapSize;
+    const maxFar = cfg.csmMaxFar || 140;
+    const lightMargin = Math.round(maxFar * 0.58);
+    const shadowFar = Math.max(320, Math.ceil(maxFar + lightMargin + 80));
+    const shadowRadius = targetSize >= 2048 ? 1.35 : targetSize >= 1536 ? 1.15 : 1.0;
+
+    resizeShadowTarget(sunLight.shadow, targetSize);
+
+    if (csmNode) {
+      csmNode.maxFar = maxFar;
+      csmNode.lightMargin = lightMargin;
+      if (csmNode.camera && typeof csmNode.updateFrustums === 'function') {
+        csmNode.updateFrustums();
+      }
+      if (csmNode.lights) {
+        for (let i = 0; i < csmNode.lights.length; i++) {
+          const lShadow = csmNode.lights[i].shadow;
+          if (lShadow) resizeShadowTarget(lShadow, targetSize);
+        }
+      }
+    }
+
+    const seedAlt = Number.isFinite(lastShadowAltDeg) ? lastShadowAltDeg : 22;
+    lastShadowTier = null;
+    updateShadowBias(seedAlt);
+    applyCascadeShadowParams(sunLight.shadow.bias, sunLight.shadow.normalBias, shadowRadius, shadowFar);
   }
 
   function setTier(tierKey) {
@@ -197,7 +384,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       false
     );
 
-    updateSunShadowMapSize(cfg.shadowMapSize);
+    configureSunShadows(cfg);
 
     if (renderPipeline) {
       try {
@@ -215,37 +402,6 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       return cfg;
     }
 
-    // 35mm Kodak Portra / North-German Exhibition Film Color Grading Pass:
-    //  - Lifts crushed shadows with North-Sea slate-teal depth (Grandstand colonnade & tree cores)
-    //  - Warms sunlit midtones into cohesive honey-ochre documentary harmony
-    //  - Applies gentle 35mm cinema lens vignette + ultra-fine analog silver-halide film grain
-    const applyFilmGrade = Fn(([inputNode]) => {
-      const rgb = inputNode.rgb.max(vec3(0.0));
-      const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-
-      // Natural earthy film vibrance (richer moss greens, terracotta Klinker & golden timber without neon clip)
-      let col = mix(vec3(luma), rgb, float(1.13));
-
-      // Split-tone: cool slate-teal shadow lift + warm golden sunlit midtone-highlights
-      const shadW = smoothstep(0.30, 0.01, luma);
-      const warmW = smoothstep(0.14, 0.90, luma);
-      const shadowTint = mix(vec3(1.0), vec3(0.95, 0.99, 1.05), shadW.mul(0.42));
-      const warmTint = mix(vec3(1.0), vec3(1.045, 1.012, 0.952), warmW.mul(0.46));
-      col = col.mul(shadowTint).mul(warmTint).add(vec3(0.007, 0.011, 0.015).mul(shadW));
-
-      // Soft optical 35mm cinema lens vignette framing the composition
-      const centered = screenUV.sub(vec2(0.5, 0.5)).mul(vec2(1.26, 1.0));
-      const vig = mix(float(1.0), float(0.84), smoothstep(0.40, 0.94, length(centered)));
-      col = col.mul(vig);
-
-      // Subtle living analog 35mm grain (luminance-weighted so bright skies stay clean)
-      const grainSeed = screenUV.mul(vec2(1280.0, 720.0)).add(vec2(fract(time.mul(1.73)).mul(137.0), fract(time.mul(2.31)).mul(91.0)));
-      const grain = fract(sin(dot(grainSeed, vec2(12.9898, 78.233))).mul(43758.5453)).sub(0.5);
-      const grainWeight = float(1.0).sub(smoothstep(0.28, 1.25, luma)).mul(0.72).add(0.28);
-      col = col.add(grain.mul(0.010).mul(grainWeight)).max(vec3(0.0));
-      return col;
-    });
-
     try {
       const pipeline = new THREE.RenderPipeline(renderer);
       const scenePass = pass(scene, camera);
@@ -258,14 +414,24 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
         const sceneDepth = scenePass.getTextureNode('depth');
         const aoPass = ao(sceneDepth, sceneNormal, camera);
         aoPass.resolutionScale = 0.5;
-        aoPass.radius.value = 0.65;
-        aoPass.scale.value = 1.05;
-        aoPass.distanceExponent.value = 1.4;
-        const aoTex = aoPass.getTextureNode();
-        const litWithAo = sceneColorBase.mul(aoTex.sample(screenUV).r.mix(1.0, 0.55));
+        aoPass.radius.value = 0.92;
+        aoPass.distanceExponent.value = 1.45;
+        aoPass.thickness.value = 1.0;
+        aoPass.scale.value = 1.18;
+        // Edge-preserving bilateral Poisson-Gaussian denoise eliminates stochastic AO speckling on skin & smooth walls
+        const denoisePass = denoise(aoPass.getTextureNode(), sceneDepth, sceneNormal, camera);
+        denoisePass.radius.value = 5;
+        denoisePass.lumaPhi.value = 5;
+        denoisePass.depthPhi.value = 5;
+        denoisePass.normalPhi.value = 5;
+        const aoFactor = denoisePass.r;
+        const baseLuma = dot(sceneColorBase.rgb, vec3(0.2126, 0.7152, 0.0722));
+        // Strong architectural contact/crevice occlusion grounding walls, arches, vehicles & curbs
+        const aoStrength = mix(float(0.68), float(0.26), smoothstep(0.38, 1.80, baseLuma));
+        const aoMix = float(1.0).sub(float(1.0).sub(aoFactor).mul(aoStrength));
+        const litWithAo = vec4(sceneColorBase.rgb.mul(aoMix), sceneColorBase.a);
         if (cfg.useBloom) {
-          // Clamp ultra-high HDR sky spikes before bloom so sunlight never washes out the viewport
-          bloomNode = bloom(litWithAo.min(vec3(3.0)), 0.0, 0.28, 2.4);
+          bloomNode = createClampedBloom(litWithAo);
           pipeline.outputNode = applyFilmGrade(litWithAo.add(bloomNode));
         } else {
           bloomNode = null;
@@ -274,8 +440,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       } else {
         const sceneColor = scenePass.getTextureNode('output');
         if (cfg.useBloom) {
-          // Clamped HDR dusk-only bloom: zero daytime whiteout, soft halo on night projections & lamps
-          bloomNode = bloom(sceneColor.min(vec3(3.0)), 0.0, 0.28, 2.4);
+          bloomNode = createClampedBloom(sceneColor);
           pipeline.outputNode = applyFilmGrade(sceneColor.add(bloomNode));
         } else {
           bloomNode = null;
@@ -306,6 +471,15 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
   }
 
   function render() {
+    if (sunLight.visible && sunLight.intensity > 0.01) {
+      const dx = sunLight.position.x - sunLight.target.position.x;
+      const dy = sunLight.position.y - sunLight.target.position.y;
+      const dz = sunLight.position.z - sunLight.target.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > 1e-3) {
+        updateShadowBias(Math.asin(THREE.MathUtils.clamp(dy / dist, -1, 1)) * (180 / Math.PI));
+      }
+    }
     if (renderPipeline && !pipelineFailed) {
       try {
         renderPipeline.render();
@@ -328,7 +502,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
     hemiLight,
     csmNode,
     get bloomNode() {
-      return bloomNode;
+      return bloomHandle;
     },
     get tier() {
       return currentTier;
@@ -338,6 +512,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
     },
     setTier,
     applyQualityTier: setTier,
+    updateShadowBias,
     resize,
     render,
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { GOLF_BUNKERS } from '../golf/courseData.js';
 import {
   GROUND_DEPTH,
   GROUND_WIDTH,
@@ -27,6 +28,9 @@ const COYOTE_TIME = 0.09;
 const JUMP_BUFFER_TIME = 0.10;
 const LANDING_RECOVERY_TIME = 0.24;
 const DOWNHILL_ADHESION = 0.18;
+const MAX_DOWNHILL_ADHESION_EXTRA = 0.16;
+const MAX_DYNAMIC_SEPARATION = 0.45;
+const CONTROLLER_OFFSET = 0.03;
 const BIKE_CRUISE_SPEED = 7.4;
 const BIKE_BOOST_SPEED = 10.4;
 const BIKE_ACCEL = 7.5;
@@ -46,8 +50,76 @@ const SURFACE_TRACTION = {
   wet_turf: 0.68,
 };
 
+const BIKE_SURFACE_PROFILE = {
+  asphalt: { speedMul: 1.0, brakeMul: 1.0, coastMul: 1.0, leanMul: 1.0 },
+  concrete_interior: { speedMul: 0.95, brakeMul: 0.96, coastMul: 1.0, leanMul: 0.9 },
+  wood: { speedMul: 0.94, brakeMul: 0.86, coastMul: 1.08, leanMul: 0.85 },
+  metal_stair: { speedMul: 0.8, brakeMul: 0.78, coastMul: 1.15, leanMul: 0.75 },
+  turf: { speedMul: 0.88, brakeMul: 0.82, coastMul: 1.32, leanMul: 0.84 },
+  wet_turf: { speedMul: 0.81, brakeMul: 0.66, coastMul: 1.48, leanMul: 0.72 },
+  gravel: { speedMul: 0.82, brakeMul: 0.72, coastMul: 1.42, leanMul: 0.76 },
+  sand: { speedMul: 0.68, brakeMul: 0.76, coastMul: 1.85, leanMul: 0.66 },
+  snow: { speedMul: 0.65, brakeMul: 0.56, coastMul: 1.65, leanMul: 0.62 },
+};
+
+function computeEffectiveTraction(surfaceType, wetness = 0, snowCover = 0, iceStrength = 0) {
+  const base = SURFACE_TRACTION[surfaceType] ?? 0.86;
+  if (surfaceType === 'concrete_interior') return base;
+  const wetDrop = surfaceType === 'asphalt' || surfaceType === 'wood' ? wetness * 0.12 : wetness * 0.08;
+  const iceDrop = iceStrength * 0.22 + (surfaceType !== 'snow' ? snowCover * 0.08 : 0);
+  return THREE.MathUtils.clamp(base - wetDrop - iceDrop, 0.44, 1.0);
+}
+
+// Precomputed zero-allocation sand-zone descriptors (12 golf bunkers + playground sandpit)
+const SAND_BUNKERS = GOLF_BUNKERS.map((b) => ({
+  x: b.x,
+  z: b.z,
+  cos: Math.cos(-b.rot),
+  sin: Math.sin(-b.rot),
+  invRx2: 1 / (b.rx * b.rx),
+  invRz2: 1 / (b.rz * b.rz),
+}));
+const PLAYGROUND_SAND_COS = Math.cos(-0.18);
+const PLAYGROUND_SAND_SIN = Math.sin(-0.18);
+
+function isInSandZone(wx, wz) {
+  // West-side equestrian sand dressage & show-jumping arena (30 m x 62 m at -376, -180)
+  if (Math.abs(wx + 376.0) <= 15.0 && Math.abs(wz + 180.0) <= 31.0) return true;
+  // 3 west-side square sand paddocks / lunging rings (18.5 m x 22 m at z = -125)
+  if (
+    Math.abs(wz + 125.0) <= 11.0 &&
+    (Math.abs(wx + 382.0) <= 9.25 || Math.abs(wx + 358.0) <= 9.25 || Math.abs(wx + 335.0) <= 9.25)
+  ) {
+    return true;
+  }
+  // ATLANTIC Hotel playground sandpit (10.8 m x 7.2 m at -255, 162, yaw 0.18 rad)
+  const pdx = wx + 255.0;
+  const pdz = wz - 162.0;
+  if (Math.abs(pdx) <= 6.2 && Math.abs(pdz) <= 4.6) {
+    const plx = pdx * PLAYGROUND_SAND_COS + pdz * PLAYGROUND_SAND_SIN;
+    const plz = -pdx * PLAYGROUND_SAND_SIN + pdz * PLAYGROUND_SAND_COS;
+    if (Math.abs(plx) <= 5.4 && Math.abs(plz) <= 3.6) return true;
+  }
+  // 12 contoured golf course white-sand bunkers
+  for (let i = 0; i < SAND_BUNKERS.length; i++) {
+    const b = SAND_BUNKERS[i];
+    const dx = wx - b.x;
+    const dz = wz - b.z;
+    if (Math.abs(dx) > 9.5 || Math.abs(dz) > 9.5) continue;
+    const lx = dx * b.cos + dz * b.sin;
+    const lz = -dx * b.sin + dz * b.cos;
+    if (lx * lx * b.invRx2 + lz * lz * b.invRz2 <= 1.0) return true;
+  }
+  return false;
+}
+
 export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors, options = {}) {
   const { deferRapier = false, extraColliders = [] } = options;
+
+  const sampleGroundH = (wx, wz) =>
+    terrainSystem.sampleVisualGroundHeight
+      ? terrainSystem.sampleVisualGroundHeight(wx, wz)
+      : terrainSystem.sampleTerrainHeight(wx, wz);
 
   let rapierReady = false;
   let rapierInitPromise = null;
@@ -473,7 +545,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
           RAPIER.ColliderDesc.capsule(CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS),
           playerBody
         );
-        controller = world.createCharacterController(0.03);
+        controller = world.createCharacterController(CONTROLLER_OFFSET);
         controller.enableAutostep(0.45, 0.08, true);
         controller.enableSnapToGround(0.55);
         controller.setMaxSlopeClimbAngle(THREE.MathUtils.degToRad(58));
@@ -503,6 +575,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
   const desiredVel = new THREE.Vector2();
   const localTmp = new THREE.Vector3();
   const nextPosTmp = new THREE.Vector3();
+  let lastWetness = 0;
+  let lastSnowCover = 0;
+  let lastIceStrength = 0;
 
   function teleportEye(worldEyePosition, lookTarget) {
     hasTeleported = true;
@@ -512,6 +587,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       playerBody.setNextKinematicTranslation({ x: state.worldPos.x, y: state.worldPos.y, z: state.worldPos.z });
       world.step();
     }
+    state.surfaceType = detectSurface(state.worldPos, lastWetness, lastSnowCover);
+    state.traction = computeEffectiveTraction(state.surfaceType, lastWetness, lastSnowCover, lastIceStrength);
     state.velocityXZ.set(0, 0);
     state.verticalVelocity = 0;
     state.grounded = true;
@@ -686,6 +763,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     const footY = pos.y - FOOT_OFFSET;
     let best = null;
     let bestScore = Infinity;
+    let dynListFetched = false;
+    let dynList = null;
 
     for (let i = 0; i < vaultableFences.length; i++) {
       const f = vaultableFences[i];
@@ -789,9 +868,45 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         }
       }
 
-      const endGroundY = terrainSystem.sampleTerrainHeight(endX, endZ);
+      const endGroundY = sampleGroundH(endX, endZ);
       if (Math.abs(endGroundY - footY) > 1.35) continue;
+      if (terrainSystem.isInPond?.(endX, endZ, 0.25)) continue;
       if (isInsideTowerOrStairs(nextPosTmp.set(endX, endGroundY + FOOT_OFFSET, endZ))) continue;
+
+      // Reject vault if a live vehicle/bus occupies the far-side landing footprint (exact rotated OBB test)
+      if (!dynListFetched) {
+        dynListFetched = true;
+        dynList = dynamicObstaclesProvider ? dynamicObstaclesProvider() : null;
+      }
+      let blockedByDynamic = false;
+      if (dynList && dynList.length > 0) {
+        const vRad = CAPSULE_RADIUS + 0.35;
+        const vHeadY = endGroundY + 1.80;
+        for (let d = 0; d < dynList.length; d++) {
+          const obs = dynList[d];
+          if (!obs || !obs.hx || !obs.hz) continue;
+          const yMin = obs.yMin ?? -999;
+          const yMax = obs.yMax ?? 999;
+          if (vHeadY < yMin || endGroundY > yMax) continue;
+          const ddx = endX - obs.x;
+          const ddz = endZ - obs.z;
+          const maxR = obs.hx + obs.hz + vRad;
+          if (Math.abs(ddx) > maxR || Math.abs(ddz) > maxR) continue;
+          const cy = Math.cos(-(obs.yaw || 0));
+          const sy = Math.sin(-(obs.yaw || 0));
+          const olx = ddx * cy + ddz * sy;
+          const olz = -ddx * sy + ddz * cy;
+          const clx = THREE.MathUtils.clamp(olx, -obs.hx, obs.hx);
+          const clz = THREE.MathUtils.clamp(olz, -obs.hz, obs.hz);
+          const ox = olx - clx;
+          const oz = olz - clz;
+          if (ox * ox + oz * oz < vRad * vRad) {
+            blockedByDynamic = true;
+            break;
+          }
+        }
+      }
+      if (blockedByDynamic) continue;
 
       const vaultYaw = Math.atan2(endX - pos.x, endZ - pos.z);
       // Unit vector along the fence top rail aligned with character's right side (-cos(yaw), sin(yaw))
@@ -878,7 +993,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
   }
 
   function setLocomotionMode(mode, headingYaw = null) {
-    const nextMode = mode === 'bike' ? 'bike' : 'foot';
+    const nextMode = mode === 'bike' ? 'bike' : mode === 'bus' ? 'bus' : 'foot';
     if (nextMode === 'bike') {
       state.locomotionMode = 'bike';
       state.bikeHeading =
@@ -889,6 +1004,23 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.bikeLean = 0;
       state.bikeSpeed = 0;
       state.velocityXZ.set(0, 0);
+      state.jumpBufferTimer = 0;
+      state.coyoteTimer = 0;
+      state.pendingJustJumped = false;
+      state.landingRecoveryTimer = 0;
+      state.landingImpact = 0;
+      state.isSlowWalk = false;
+    } else if (nextMode === 'bus') {
+      state.locomotionMode = 'bus';
+      state.vaulting = false;
+      state.vaultProgress = 0;
+      state.velocityXZ.set(0, 0);
+      state.verticalVelocity = 0;
+      state.grounded = true;
+      state.speed = 0;
+      state.bikeSteer = 0;
+      state.bikeLean = 0;
+      state.bikeSpeed = 0;
       state.jumpBufferTimer = 0;
       state.coyoteTimer = 0;
       state.pendingJustJumped = false;
@@ -953,7 +1085,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
   }
 
   function jump() {
-    if (state.locomotionMode === 'bike' || state.vaulting) return;
+    if (state.locomotionMode === 'bike' || state.locomotionMode === 'bus' || state.vaulting) return;
     // Check if facing/approaching any jumpable fence/rail/hurdle -> trigger clean athletic fence vault!
     if (state.vaultCooldown <= 0) {
       const candidate = findVaultableFence(state.worldPos, null, null, 1.75);
@@ -999,6 +1131,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       return 'wood';
     }
 
+    // Führring parade ring: crushed mineral gravel walk (towerLocal ellipse)
+    const fhrEllR = Math.hypot((localTmp.x - 48) / 18.5, (localTmp.z - 46) / 11.2);
+    if (fhrEllR >= 0.78 && fhrEllR <= 1.22) {
+      return snowCover > 0.36 ? 'snow' : 'gravel';
+    }
+
     const terrainKind = terrainSystem.sampleSurfaceKind
       ? terrainSystem.sampleSurfaceKind(worldPos.x, worldPos.z)
       : 'turf';
@@ -1009,12 +1147,78 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     if (terrainKind === 'sand' || terrainKind === 'gravel') {
       return terrainKind;
     }
+    if (isInSandZone(worldPos.x, worldPos.z)) {
+      return 'sand';
+    }
     if (wetness > 0.55) return 'wet_turf';
     return 'turf';
   }
 
-  function step(delta, keys, camera, weatherState, reduceMotion, onFootstep, analogMove = null) {
+  function step(delta, keys, camera, weatherState, reduceMotion, onFootstep, analogMove = null, busPose = null) {
     syncDoorColliders();
+
+    // Dedicated BSAG Bus Passenger Mode: zero capsule/gravity interference, crisp free-look & seat sync!
+    if (state.locomotionMode === 'bus') {
+      const lookBlendB = 1 - Math.exp(-delta * 28);
+      state.viewYaw += (state.yaw - state.viewYaw) * lookBlendB;
+      state.viewPitch += (state.pitch - state.viewPitch) * lookBlendB;
+      state.grounded = true;
+      state.verticalVelocity = 0;
+      state.velocityXZ.set(0, 0);
+      state.landingImpact = 0;
+      state.isSlowWalk = false;
+      state.surfaceType = 'asphalt';
+      const busSpd = busPose?.speedMs ?? 0;
+      state.speed = busSpd;
+
+      if (busPose?.seatWorldPos) {
+        const seatP = busPose.seatWorldPos;
+        state.worldPos.set(seatP.x, seatP.y + 0.34, seatP.z);
+        if (rapierReady && playerBody) {
+          playerBody.setNextKinematicTranslation({ x: state.worldPos.x, y: state.worldPos.y, z: state.worldPos.z });
+          world.step();
+        }
+      }
+      if (busPose?.eyeWorldPos) {
+        state.eyePos.copy(busPose.eyeWorldPos);
+      } else {
+        state.eyePos.set(state.worldPos.x, state.worldPos.y + (EYE_HEIGHT - FOOT_OFFSET), state.worldPos.z);
+      }
+      camera.position.copy(state.eyePos);
+      camera.rotation.set(state.viewPitch, state.viewYaw, 0, 'YXZ');
+
+      return {
+        speed: busSpd,
+        runMix: 0,
+        grounded: true,
+        surfaceType: 'asphalt',
+        landingImpact: 0,
+        slopeGrade: 0,
+        traction: 1.0,
+        isSlowWalk: false,
+        stridePhase: 0,
+        reduceMotion: Boolean(reduceMotion),
+        locomotionMode: 'bus',
+        ridingBus: true,
+        bikeHeading: 0,
+        bikeSteer: 0,
+        bikeLean: 0,
+        bikeSpeed: 0,
+        bikeThrottle: 0,
+        bikeBraking: false,
+        bikeBoost: false,
+        worldPos: state.worldPos,
+        eyePos: state.eyePos,
+        vaulting: false,
+        vaultProgress: 0,
+        vaultYaw: 0,
+        vaultHeight: 0,
+        exactStairY: null,
+        onStairFlight: false,
+        onTowerSurface: false,
+        movementState: busPose?.stopped ? 'BSAG Bus 25 (Stopped)' : 'BSAG Bus 25',
+      };
+    }
 
     const wasdHeld = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD');
     const kbForward =
@@ -1044,8 +1248,12 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     const isBike = state.locomotionMode === 'bike';
     const wetness = weatherState?.wetness ?? 0;
     const snowCover = weatherState?.snowCover ?? 0;
+    const iceStrength = weatherState?.iceStrength ?? 0;
+    lastWetness = wetness;
+    lastSnowCover = snowCover;
+    lastIceStrength = iceStrength;
     state.surfaceType = detectSurface(state.worldPos, wetness, snowCover);
-    state.traction = SURFACE_TRACTION[state.surfaceType] ?? 0.86;
+    state.traction = computeEffectiveTraction(state.surfaceType, lastWetness, lastSnowCover, lastIceStrength);
 
     let justJumped = state.pendingJustJumped;
     state.pendingJustJumped = false;
@@ -1105,6 +1313,9 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         const exitSpd = hasInput ? state.vaultExitSpeed : Math.min(0.9, state.vaultExitSpeed * 0.45);
         state.velocityXZ.set(Math.sin(state.vaultYaw) * exitSpd, Math.cos(state.vaultYaw) * exitSpd);
         state.speed = exitSpd;
+        state.surfaceType = detectSurface(state.worldPos, wetness, snowCover);
+        state.traction = computeEffectiveTraction(state.surfaceType, lastWetness, lastSnowCover, lastIceStrength);
+        state.lastStepHalf = Math.floor(state.stride * 2);
         if (onFootstep) onFootstep(state.surfaceType, 0.72);
       }
 
@@ -1172,8 +1383,30 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     }
 
     if (isBike) {
-      state.slopeGrade *= Math.exp(-delta * 8);
       state.isSlowWalk = false;
+      // Multi-surface tire rolling resistance, weather grip & longitudinal DGM1 slope response
+      const bikeProf = BIKE_SURFACE_PROFILE[state.surfaceType] ?? BIKE_SURFACE_PROFILE.turf;
+      const isIndoorSurface = state.surfaceType === 'concrete_interior';
+      const iceSlip = isIndoorSurface
+        ? 1.0
+        : THREE.MathUtils.clamp(1.0 - iceStrength * 0.35 - wetness * 0.14, 0.55, 1.0);
+
+      let rawBikeSlope = 0;
+      if (!isInsideTowerOrStairs(state.worldPos)) {
+        const bSin = Math.sin(state.bikeHeading);
+        const bCos = Math.cos(state.bikeHeading);
+        const bhAhead = sampleGroundH(
+          state.worldPos.x + bSin * 0.65,
+          state.worldPos.z + bCos * 0.65
+        );
+        const bhBehind = sampleGroundH(
+          state.worldPos.x - bSin * 0.65,
+          state.worldPos.z - bCos * 0.65
+        );
+        rawBikeSlope = THREE.MathUtils.clamp((bhAhead - bhBehind) / 1.3, -0.45, 0.45);
+      }
+      state.slopeGrade += (rawBikeSlope - state.slopeGrade) * (1 - Math.exp(-delta * 8));
+
       // Bicycle steering, momentum, coasting, boost & braking physics
       const targetSteer = THREE.MathUtils.clamp(strafeInput, -1, 1);
       state.bikeSteer += (targetSteer - state.bikeSteer) * (1 - Math.exp(-delta * 10));
@@ -1181,34 +1414,43 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       const throttle = Math.max(0, forwardInput);
       const wantsBrake = keys.has('Space') || forwardInput < -0.15 || analogBrake;
       const wantsBoost = keys.has('ShiftLeft') || keys.has('ShiftRight') || analogSprint;
-      const maxForwardSpeed = wantsBoost ? BIKE_BOOST_SPEED : BIKE_CRUISE_SPEED;
+      const maxForwardSpeed =
+        (wantsBoost ? BIKE_BOOST_SPEED : BIKE_CRUISE_SPEED) *
+        bikeProf.speedMul *
+        THREE.MathUtils.clamp(1.0 - state.slopeGrade * 0.65, 0.72, 1.12);
+      const effBrakeDecel = BIKE_BRAKE_DECEL * bikeProf.brakeMul * iceSlip;
+      const effCoastDecel = BIKE_COAST_DECEL * bikeProf.coastMul;
+      const effAccel = BIKE_ACCEL * Math.max(0.68, state.traction);
+      const slopeGravAcc = -state.slopeGrade * 3.2;
       state.bikeThrottle = throttle;
       state.bikeBraking = Boolean(wantsBrake);
       state.bikeBoost = Boolean(wantsBoost);
 
       if (wantsBrake && state.bikeSpeed > 0.04) {
-        state.bikeSpeed = Math.max(0, state.bikeSpeed - BIKE_BRAKE_DECEL * delta);
+        state.bikeSpeed = Math.max(0, state.bikeSpeed - effBrakeDecel * delta);
       } else if (throttle > 0.02) {
         const targetBikeSpeed = maxForwardSpeed * Math.min(1, throttle);
         if (state.bikeSpeed < targetBikeSpeed) {
-          state.bikeSpeed = Math.min(targetBikeSpeed, state.bikeSpeed + BIKE_ACCEL * delta);
+          state.bikeSpeed = Math.min(targetBikeSpeed, state.bikeSpeed + effAccel * delta);
         } else {
-          state.bikeSpeed = Math.max(targetBikeSpeed, state.bikeSpeed - BIKE_COAST_DECEL * delta);
+          state.bikeSpeed = Math.max(targetBikeSpeed, state.bikeSpeed - effCoastDecel * delta);
         }
       } else if (forwardInput < -0.15 && !keys.has('Space') && !analogBrake && state.bikeSpeed <= 0.04) {
         // Gentle reverse walk-back from standstill so rider never gets wedged against obstacles
         const targetRev = -1.55 * Math.min(1, Math.abs(forwardInput));
         state.bikeSpeed = Math.max(targetRev, state.bikeSpeed - BIKE_ACCEL * 0.55 * delta);
       } else if (state.bikeSpeed > 0) {
-        state.bikeSpeed = Math.max(0, state.bikeSpeed - BIKE_COAST_DECEL * delta);
+        state.bikeSpeed = Math.max(0, state.bikeSpeed - Math.max(1.2, effCoastDecel - slopeGravAcc) * delta);
       } else if (state.bikeSpeed < 0) {
-        state.bikeSpeed = Math.min(0, state.bikeSpeed + BIKE_COAST_DECEL * delta);
+        state.bikeSpeed = Math.min(0, state.bikeSpeed + effCoastDecel * delta);
       }
 
       const absSpeed = Math.abs(state.bikeSpeed);
       const speedAuthority = THREE.MathUtils.clamp(absSpeed / 1.4, 0, 1);
       const steerAuthority = Math.max(speedAuthority, throttle > 0.1 ? 0.32 : 0);
-      const turnRate = THREE.MathUtils.lerp(2.15, 1.28, THREE.MathUtils.smoothstep(absSpeed, 1.0, BIKE_BOOST_SPEED));
+      const turnGrip = THREE.MathUtils.lerp(0.82, 1.0, bikeProf.leanMul * iceSlip);
+      const turnRate =
+        THREE.MathUtils.lerp(2.15, 1.28, THREE.MathUtils.smoothstep(absSpeed, 1.0, BIKE_BOOST_SPEED)) * turnGrip;
       const dirSign = state.bikeSpeed >= -0.04 ? 1 : -1;
       const dHeading = -state.bikeSteer * turnRate * steerAuthority * dirSign * delta;
       state.bikeHeading += dHeading;
@@ -1216,7 +1458,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       state.yaw += dHeading;
 
       const leanSpeedMix = THREE.MathUtils.smoothstep(absSpeed, 0.5, BIKE_BOOST_SPEED);
-      const targetLean = state.bikeSteer * (0.07 + 0.31 * leanSpeedMix) * dirSign;
+      const targetLean = state.bikeSteer * (0.07 + 0.31 * leanSpeedMix) * bikeProf.leanMul * iceSlip * dirSign;
       state.bikeLean += (targetLean - state.bikeLean) * (1 - Math.exp(-delta * 8.5));
 
       state.velocityXZ.set(
@@ -1276,8 +1518,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       // Sample terrain slope gradient over 0.9 m along movement direction
       let rawSlope = 0;
       if (!inStructure && (hasInput || curSpeed > 0.08)) {
-        const hAhead = terrainSystem.sampleTerrainHeight(state.worldPos.x + dirX * 0.45, state.worldPos.z + dirZ * 0.45);
-        const hBehind = terrainSystem.sampleTerrainHeight(state.worldPos.x - dirX * 0.45, state.worldPos.z - dirZ * 0.45);
+        const hAhead = sampleGroundH(state.worldPos.x + dirX * 0.45, state.worldPos.z + dirZ * 0.45);
+        const hBehind = sampleGroundH(state.worldPos.x - dirX * 0.45, state.worldPos.z - dirZ * 0.45);
         rawSlope = THREE.MathUtils.clamp((hAhead - hBehind) / 0.9, -0.65, 0.65);
       }
       state.slopeGrade += (rawSlope - state.slopeGrade) * (1 - Math.exp(-delta * 10));
@@ -1292,6 +1534,17 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         slopeSpeedMult = 1.0 + downAssist - steepBrace;
       }
       targetSpeed *= slopeSpeedMult;
+
+      // Surface biomechanical energy-cost drag on deep sand, winter snow, wet turf & gravel
+      if (state.surfaceType === 'sand') {
+        targetSpeed *= wantsRun ? 0.90 : 0.95;
+      } else if (state.surfaceType === 'snow') {
+        targetSpeed *= wantsRun ? 0.87 : 0.93;
+      } else if (state.surfaceType === 'wet_turf' && wantsRun) {
+        targetSpeed *= 0.95;
+      } else if (state.surfaceType === 'gravel' && wantsRun) {
+        targetSpeed *= 0.97;
+      }
 
       // Landing knee-absorption recovery (~0.24 s dip down to 0.62x)
       if (state.landingRecoveryTimer > 0) {
@@ -1385,10 +1638,32 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
       let ny = curT.y + corrected.y;
       let nz = THREE.MathUtils.clamp(curT.z + corrected.z, -GROUND_DEPTH * 0.5 + 4, GROUND_DEPTH * 0.5 - 4);
 
-      // Safety floor against surveyed DGM1 terrain + smooth downhill ground adhesion + jitter-free stair grounding
-      const minCenterY = terrainSystem.sampleTerrainHeight(nx, nz) + FOOT_OFFSET;
+      // Safety floor against surveyed DGM1 terrain + raised paved roads/plazas + jitter-free stair grounding
+      const minCenterY = sampleGroundH(nx, nz) + FOOT_OFFSET;
       const nextInStructure = isInsideTowerOrStairs(nextPosTmp.set(nx, ny, nz));
       const nextTowerSurf = nextInStructure ? sampleTowerSurface(nextPosTmp) : null;
+      let effAdhesion = DOWNHILL_ADHESION;
+      if (
+        wasGrounded &&
+        !justJumped &&
+        state.verticalVelocity <= 0 &&
+        !nextInStructure &&
+        ny > minCenterY &&
+        ny <= minCenterY + DOWNHILL_ADHESION + MAX_DOWNHILL_ADHESION_EXTRA
+      ) {
+        const prevGroundY = sampleGroundH(curT.x, curT.z);
+        const nextGroundY = minCenterY - FOOT_OFFSET;
+        const stepHorizDist = Math.hypot(nx - curT.x, nz - curT.z);
+        const stepDownGrade = stepHorizDist > 1e-4 ? (prevGroundY - nextGroundY) / stepHorizDist : 0;
+        const effDownGrade = Math.max(
+          state.slopeGrade < -0.02 ? -state.slopeGrade : 0,
+          stepDownGrade > 0.02 && stepDownGrade < 0.85 ? stepDownGrade : 0
+        );
+        if (effDownGrade > 0) {
+          const horizSpeedNow = state.velocityXZ.length();
+          effAdhesion += Math.min(MAX_DOWNHILL_ADHESION_EXTRA, effDownGrade * horizSpeedNow * delta * 1.65);
+        }
+      }
       if (ny < minCenterY) {
         ny = minCenterY;
         state.verticalVelocity = 0;
@@ -1399,6 +1674,20 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         state.verticalVelocity <= 0.25 &&
         Math.abs(ny - FOOT_OFFSET - nextTowerSurf.rampTopY) < 0.44
       ) {
+        // Converge downward stair/landing traversal onto exact non-penetrating capsule tangent height
+        let tangentOffset = CONTROLLER_OFFSET;
+        if (nextTowerSurf.onFlight && nextTowerSurf.flight) {
+          const fl = nextTowerSurf.flight;
+          const runAbs = Math.abs(fl.axis === 'z' ? fl.z1 - fl.z0 : fl.x1 - fl.x0);
+          const rise = Math.abs(fl.y1 - fl.y0);
+          const cosPitch = runAbs / Math.max(1e-4, Math.hypot(runAbs, rise));
+          tangentOffset = (CAPSULE_RADIUS + CONTROLLER_OFFSET) / Math.max(0.5, cosPitch) - CAPSULE_RADIUS;
+        }
+        const targetCenterY = nextTowerSurf.rampTopY + FOOT_OFFSET + tangentOffset;
+        const heightAboveSurf = ny - targetCenterY;
+        if (wasGrounded && heightAboveSurf > 0.015 && heightAboveSurf < 0.24) {
+          ny = THREE.MathUtils.lerp(ny, targetCenterY, 1 - Math.exp(-delta * 26));
+        }
         // Keep stairs & flush landings 100% continuously grounded (eliminates Rapier ramp micro-airborne lag!)
         state.grounded = true;
         if (state.verticalVelocity < 0) state.verticalVelocity = 0;
@@ -1407,7 +1696,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         !justJumped &&
         state.verticalVelocity <= 0 &&
         !nextInStructure &&
-        ny <= minCenterY + DOWNHILL_ADHESION
+        ny <= minCenterY + effAdhesion
       ) {
         ny = minCenterY;
         state.verticalVelocity = 0;
@@ -1426,6 +1715,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         const headYDyn = footYDyn + 1.80;
         const pRad = isBike ? 0.48 : CAPSULE_RADIUS;
         if (dynList && dynList.length > 0) {
+          const preSepX = nx;
+          const preSepZ = nz;
           for (let i = 0; i < dynList.length; i++) {
             const obs = dynList[i];
             if (!obs) continue;
@@ -1484,6 +1775,22 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
               }
             }
           }
+          const sepDx = nx - preSepX;
+          const sepDz = nz - preSepZ;
+          const sepLen = Math.hypot(sepDx, sepDz);
+          if (sepLen > MAX_DYNAMIC_SEPARATION) {
+            const s = MAX_DYNAMIC_SEPARATION / sepLen;
+            nx = preSepX + sepDx * s;
+            nz = preSepZ + sepDz * s;
+          }
+          if (sepLen > 1e-4) {
+            nx = THREE.MathUtils.clamp(nx, -GROUND_WIDTH * 0.5 + 4, GROUND_WIDTH * 0.5 - 4);
+            nz = THREE.MathUtils.clamp(nz, -GROUND_DEPTH * 0.5 + 4, GROUND_DEPTH * 0.5 - 4);
+            if (!nextInStructure && state.grounded) {
+              const postSepMinY = sampleGroundH(nx, nz) + FOOT_OFFSET;
+              if (ny < postSepMinY) ny = postSepMinY;
+            }
+          }
         }
       }
 
@@ -1504,6 +1811,8 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         }
       }
     } else {
+      const prevX = state.worldPos.x;
+      const prevZ = state.worldPos.z;
       state.worldPos.x = THREE.MathUtils.clamp(
         state.worldPos.x + desiredMove.x,
         -GROUND_WIDTH * 0.5 + 4,
@@ -1514,9 +1823,31 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         -GROUND_DEPTH * 0.5 + 4,
         GROUND_DEPTH * 0.5 - 4
       );
-      const minCenterY = terrainSystem.sampleTerrainHeight(state.worldPos.x, state.worldPos.z) + FOOT_OFFSET;
+      const minCenterY = sampleGroundH(state.worldPos.x, state.worldPos.z) + FOOT_OFFSET;
       const nextInStructure = isInsideTowerOrStairs(state.worldPos);
       state.worldPos.y += desiredMove.y;
+      let effAdhesion = DOWNHILL_ADHESION;
+      if (
+        wasGrounded &&
+        !justJumped &&
+        state.verticalVelocity <= 0 &&
+        !nextInStructure &&
+        state.worldPos.y > minCenterY &&
+        state.worldPos.y <= minCenterY + DOWNHILL_ADHESION + MAX_DOWNHILL_ADHESION_EXTRA
+      ) {
+        const prevGroundY = sampleGroundH(prevX, prevZ);
+        const nextGroundY = minCenterY - FOOT_OFFSET;
+        const stepHorizDist = Math.hypot(state.worldPos.x - prevX, state.worldPos.z - prevZ);
+        const stepDownGrade = stepHorizDist > 1e-4 ? (prevGroundY - nextGroundY) / stepHorizDist : 0;
+        const effDownGrade = Math.max(
+          state.slopeGrade < -0.02 ? -state.slopeGrade : 0,
+          stepDownGrade > 0.02 && stepDownGrade < 0.85 ? stepDownGrade : 0
+        );
+        if (effDownGrade > 0) {
+          const horizSpeedNow = state.velocityXZ.length();
+          effAdhesion += Math.min(MAX_DOWNHILL_ADHESION_EXTRA, effDownGrade * horizSpeedNow * delta * 1.65);
+        }
+      }
       if (state.worldPos.y <= minCenterY) {
         state.worldPos.y = minCenterY;
         state.verticalVelocity = 0;
@@ -1526,7 +1857,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         !justJumped &&
         state.verticalVelocity <= 0 &&
         !nextInStructure &&
-        state.worldPos.y <= minCenterY + DOWNHILL_ADHESION
+        state.worldPos.y <= minCenterY + effAdhesion
       ) {
         state.worldPos.y = minCenterY;
         state.verticalVelocity = 0;
@@ -1537,7 +1868,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     }
 
     state.surfaceType = detectSurface(state.worldPos, wetness, snowCover);
-    state.traction = SURFACE_TRACTION[state.surfaceType] ?? 0.86;
+    state.traction = computeEffectiveTraction(state.surfaceType, lastWetness, lastSnowCover, lastIceStrength);
 
     // Airborne time, fall-speed tracking & real touchdown landing impact + recovery
     if (!state.grounded) {
@@ -1553,7 +1884,7 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
         state.landingRecoveryTimer = LANDING_RECOVERY_TIME;
         state.landingRecoveryIntensity = impact;
         state.velocityXZ.multiplyScalar(THREE.MathUtils.lerp(0.92, 0.72, impact));
-        if (onFootstep) onFootstep(state.surfaceType, 0.85);
+        if (onFootstep) onFootstep(state.surfaceType, THREE.MathUtils.lerp(0.68, 1.0, impact));
       }
       state.airborneTime = 0;
       state.fallSpeed = 0;
@@ -1578,9 +1909,16 @@ export async function createPhysicsWorld(terrainSystem, natureSystem, rearDoors,
     }
 
     const stepHalf = Math.floor(state.stride * 2);
-    if (!isBike && stepHalf !== state.lastStepHalf && state.grounded && actualSpeed > 0.22 && state.landingImpact === 0) {
+    if (state.landingImpact > 0) {
+      // Sync stride half on touchdown so a crossing on the landing frame never double-fires next frame
       state.lastStepHalf = stepHalf;
-      if (onFootstep) onFootstep(state.surfaceType, state.isSlowWalk ? 0 : runMix);
+    } else if (!isBike && stepHalf !== state.lastStepHalf && state.grounded && actualSpeed > 0.22) {
+      state.lastStepHalf = stepHalf;
+      if (onFootstep) {
+        const walkEnergy = THREE.MathUtils.clamp(actualSpeed / WALK_SPEED, 0, 1) * 0.38;
+        const stepIntensity = state.isSlowWalk ? 0 : THREE.MathUtils.lerp(walkEnergy, 1.0, runMix);
+        onFootstep(state.surfaceType, stepIntensity);
+      }
     }
 
     const stepPhase = state.stride * Math.PI * 2;

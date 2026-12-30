@@ -46,6 +46,10 @@ export function createLanguageBinder({
     }
 
     // Title / Pause Menu & Exit Screen
+    setAttr('#scene', 'aria-label', t('scene.aria'));
+    setText('#loadingText', t('loading.site'));
+    setAttr('#titleMenu', 'aria-label', t('menu.aria'));
+    setAttr('#titleMenu .lang-switch', 'aria-label', t('menu.langAria'));
     setText(dom.btnStart, getAppState() === 'paused' ? t('menu.resume') : t('menu.start'));
     setText(dom.btnOptions, t('menu.options'));
     setText(dom.btnExit, t('menu.exit'));
@@ -152,6 +156,7 @@ export function createLanguageBinder({
       'controls.mapGolf',
       'controls.bicycle',
       'controls.bikeBell',
+      'controls.bus25',
       'controls.projectorDesk',
       'controls.menu',
     ];
@@ -161,6 +166,9 @@ export function createLanguageBinder({
       if (i === 2) {
         const dd = row.querySelector('dd');
         if (dd) dd.textContent = t('controls.lookValue');
+      } else if (ctrlKeys[i] === 'controls.bus25') {
+        const dd = row.querySelector('dd');
+        if (dd) dd.textContent = t('controls.bus25Value');
       }
     });
 
@@ -193,6 +201,8 @@ export function createLanguageBinder({
     const projLabels = document.querySelectorAll('#projectorPanel .proj-label');
     if (projLabels[0]) projLabels[0].textContent = t('projector.activeFloors');
     if (projLabels[1]) projLabels[1].textContent = t('projector.playbackMode');
+    setAttr('#projectorPanel .proj-floors', 'aria-label', t('projector.floorsAria'));
+    setAttr('#projectorPanel .proj-modes', 'aria-label', t('projector.modesAria'));
     setText('#projFloor0 span:last-child', t('projector.f1'));
     setText('#projFloor1 span:last-child', t('projector.f2'));
     setText('#projFloor2 span:last-child', t('projector.f3'));
@@ -221,11 +231,57 @@ export function createLanguageBinder({
     setAttr(dom.btnClosePlacard, 'aria-label', t('placard.closeAria'));
     const dialogueHint = document.querySelector('#dialogueBox .dialogue-hint');
     if (dialogueHint) {
-      dialogueHint.innerHTML = `<kbd>E</kbd> ${escapeHtml(t('dialogue.hint'))}`;
+      dialogueHint.innerHTML = `<kbd>E</kbd> ${escapeHtml(t('dialogue.continue'))} <span class="hint-sep">·</span> <kbd>Esc</kbd> ${escapeHtml(t('common.close'))}`;
     }
     setText('#bikeHud .bike-hud-hint', t('bike.hudHint'));
+
+    // BSAG Line 25 Bus HUD static labels
+    setAttr(dom.busHud, 'aria-label', t('bus.aria'));
+    setText(dom.busNextStopLabel, t('bus.nextStop'));
+    setText(dom.btnBusStopLabel, t('bus.btnStop'));
+    setText(dom.btnBusTicketLabel, t('bus.btnTicket'));
+    setText(dom.btnBusExitLabel, t('bus.btnAlight'));
+
     setText(dom.nightHint, t('night.hint'));
+    setAttr('#minimapDock', 'aria-label', t('minimap.aria'));
     setAttr(dom.minimapBtn, 'title', t('minimap.title'));
+
+    // Golf HUD static chrome, labels, controls & scorecard
+    setAttr(dom.golfHud, 'aria-label', t('golf.aria'));
+    setAttr(dom.golfPrevHole, 'title', t('golf.prevHoleTitle'));
+    setAttr(dom.golfNextHole, 'title', t('golf.nextHoleTitle'));
+    setText('#golfHud .golf-score-pill > span', t('golf.round'));
+    setText(dom.golfModeCourse, t('golf.nineHole'));
+    setText(dom.golfModeRange, t('golf.range'));
+    setText(dom.golfScoutBtn, t('golf.scout'));
+    setText(dom.golfCardBtn, t('golf.card'));
+    setText(dom.golfExitBtn, t('golf.explore'));
+    setText('#golfHud .golf-pin-row > div:nth-child(1) > span', t('golf.toPin'));
+    setText('#golfHud .golf-pin-row > div:nth-child(2) > span', t('golf.lie'));
+    setText('#golfHud .golf-wind-box span', t('golf.wind'));
+    const trackmanKeys = ['golf.carry', 'golf.total', 'golf.apex', 'golf.speed', 'golf.spin'];
+    document.querySelectorAll('#golfTrackman > div > span').forEach((span, i) => {
+      if (trackmanKeys[i]) span.textContent = t(trackmanKeys[i]);
+    });
+    setAttr('#golfSwingTrack .golf-sweet-zone', 'title', t('golf.sweetSpotTitle'));
+    setAttr(dom.golfTargetTick, 'title', t('golf.targetPowerTitle'));
+    setText(dom.golfSwingBtn, t('golf.swing'));
+    setText('#golfHud .golf-keys-hint', t('golf.keysHint'));
+    setAttr(dom.golfClubPrev, 'title', t('golf.clubPrevTitle'));
+    setAttr(dom.golfClubNext, 'title', t('golf.clubNextTitle'));
+    const golfPillGroups = document.querySelectorAll('#golfHud .golf-shape-row .golf-pill-group');
+    if (golfPillGroups[0]) golfPillGroups[0].setAttribute('aria-label', t('golf.shapeAria'));
+    if (golfPillGroups[1]) golfPillGroups[1].setAttribute('aria-label', t('golf.loftAria'));
+    setText('#golfHud [data-shape="0"]', t('golf.shapeStraight'));
+    setText('#golfHud [data-loft="-1"]', t('golf.loftLow'));
+    setText('#golfHud [data-loft="0"]', t('golf.loftStd'));
+    setText('#golfHud [data-loft="1"]', t('golf.loftHigh'));
+    setText('#golfScorecard .golf-sc-head > strong', t('golf.cardTitle'));
+    setText(dom.golfResetRound, t('common.reset'));
+    const scoreCols = [null, 'golf.hole', 'golf.par', 'golf.dist', 'golf.score'];
+    document.querySelectorAll('#golfScorecard thead th').forEach((th, i) => {
+      if (scoreCols[i]) th.textContent = t(scoreCols[i]);
+    });
 
     // Refresh dynamic gameplay, journal, and open placard content
     resetPromptCache?.();

@@ -210,6 +210,7 @@
             <div><dt>Map zoom / Golf</dt><dd>M / G</dd></div>
             <div><dt>Bicycle</dt><dd>B</dd></div>
             <div><dt>Bike bell</dt><dd>K</dd></div>
+            <div><dt>BSAG Bus 25</dt><dd>E board/exit · Space STOP · X ticket · Q seat</dd></div>
             <div><dt>Projector desk</dt><dd>P</dd></div>
             <div><dt>Menu</dt><dd>Esc</dd></div>
           </dl>
@@ -379,6 +380,37 @@
 
     <!-- Bicycle Speed Pill -->
     <div id="bikeHud" class="bike-hud" hidden><span id="bikeSpeedVal">0.0</span><span class="bike-hud-unit">km/h</span><span class="bike-hud-hint">Shift boost · K bell · B dismount</span></div>
+
+    <!-- BSAG Bremen Line 25 Onboard Passenger HUD (strictly visible ONLY while riding the bus!) -->
+    <aside id="busHud" class="bus-hud" hidden aria-label="BSAG Line 25 Passenger Display" aria-hidden="true">
+      <div class="bus-hud-top">
+        <span class="bus-line-badge">25</span>
+        <div class="bus-route-head">
+          <strong id="busDestVal">Weidedamm-Süd</strong>
+          <span id="busViaVal">Hauptbahnhof · Domsheide</span>
+        </div>
+        <span id="busStopReqBadge" class="bus-stop-req-badge" hidden>WAGEN HÄLT</span>
+        <div class="bus-speed-pill">
+          <span id="busSpeedVal">0</span><small>km/h</small>
+        </div>
+      </div>
+      <div class="bus-hud-mid">
+        <div class="bus-next-stop">
+          <span id="busNextStopLabel" class="bus-next-kicker">Nächster Halt</span>
+          <strong id="busNextStopVal">Rennplatz</strong>
+        </div>
+        <div class="bus-meta-pills">
+          <span id="busTicketBadge" class="bus-ticket-badge">VBN Preisstufe 1</span>
+          <span id="busEveningBadge" class="bus-evening-badge" hidden>Ab 21 Uhr: Vordereinstieg</span>
+        </div>
+      </div>
+      <div class="bus-hud-actions">
+        <button id="btnBusStop" class="bus-act-btn bus-act-stop" type="button"><kbd>Space</kbd><span id="btnBusStopLabel">STOP · Haltewunsch</span></button>
+        <button id="btnBusTicket" class="bus-act-btn" type="button"><kbd>X</kbd><span id="btnBusTicketLabel">Ticket · BOB</span></button>
+        <button id="btnBusSeat" class="bus-act-btn" type="button"><kbd>Q</kbd><span id="btnBusSeatLabel">Seat: Window</span></button>
+        <button id="btnBusExit" class="bus-act-btn bus-act-exit" type="button"><kbd>E</kbd><span id="btnBusExitLabel">Alight</span></button>
+      </div>
+    </aside>
 
     <!-- Lower-Right Live Georeferenced Minimap (ONLY persistent gameplay HUD element!) -->
     <aside class="minimap-dock" id="minimapDock" aria-label="Site location map">
