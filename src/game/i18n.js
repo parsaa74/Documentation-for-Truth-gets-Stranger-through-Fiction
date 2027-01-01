@@ -161,6 +161,10 @@ export const UI_STRINGS = {
     'options.quality.balanced': 'Balanced',
     'options.quality.high': 'High',
     'options.quality.ultra': 'Ultra',
+    'options.rayTracing': 'Ray tracing (WebGPU)',
+    'options.rayTracing.off': 'Off',
+    'options.rayTracing.low': 'Low (Reflections & Shadows)',
+    'options.rayTracing.high': 'High (Full RT + Bounce GI)',
     'options.grid': 'Tower projection grid',
 
     // Controls Legend
@@ -456,6 +460,10 @@ export const UI_STRINGS = {
     'options.quality.balanced': 'Ausgewogen',
     'options.quality.high': 'Hoch',
     'options.quality.ultra': 'Ultra',
+    'options.rayTracing': 'Raytracing (WebGPU)',
+    'options.rayTracing.off': 'Aus',
+    'options.rayTracing.low': 'Niedrig (Reflexionen & Schatten)',
+    'options.rayTracing.high': 'Hoch (Voll-RT + GI)',
     'options.grid': 'Turm-Kalibrierraster',
 
     // Controls Legend

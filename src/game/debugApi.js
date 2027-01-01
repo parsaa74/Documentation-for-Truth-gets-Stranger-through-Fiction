@@ -98,6 +98,7 @@ export function createDebugApi(ctx) {
       if (dom.weatherPreset) dom.weatherPreset.value = p;
       weatherCtrl.setWeatherPreset(p);
     },
+    setClimateOverride: (patch) => weatherCtrl.setClimateOverride(patch),
     cycleWeather: () => weatherCtrl.cycleWeatherPreset(),
     setDynamicWeather: (enabled) => weatherCtrl.setDynamicWeather(enabled),
     triggerLightning: (opts) => atmosphere.triggerLightning(opts),
@@ -117,6 +118,15 @@ export function createDebugApi(ctx) {
     closePlacard: actions.closePlacard,
     ensureGolfLoaded: actions.ensureGolfLoaded,
     applyQualityTier: actions.applyQualityTier,
+    setRayTracing: actions.applyRayTracingMode,
+    setCinemaCamera: actions.setCinemaCamera,
+    clearCinemaCamera: actions.clearCinemaCamera,
+    setNpcsVisible: (visible) => {
+      npcs?.setVisible?.(visible);
+      if (proCyclists?.root) proCyclists.root.visible = Boolean(visible);
+    },
+    sampleGroundY: (wx, wz) => terrain.sampleVisualGroundHeight(wx, wz),
+    sampleTerrainY: (wx, wz) => terrain.sampleTerrainHeight(wx, wz),
     getLang,
     setLang,
     touchControls,
@@ -227,6 +237,7 @@ export function createDebugApi(ctx) {
           };
         })(),
         qualityTier: engine.tier,
+        rayTracingMode: engine.rayTracingMode,
         performance: frameStats.getStats(),
         loadMs,
         lazyModules: {

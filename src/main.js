@@ -9,7 +9,7 @@ import {
 } from './config/site.js';
 import { WeatherController } from './data/weather.js';
 import { createWorldRenderer, detectDefaultQualityTier } from './engine/renderer.js';
-import { setWorldPbrWeather } from './engine/pbrTextures.js';
+import { setWorldPbrWeather, setWorldPbrRayTracing } from './engine/pbrTextures.js';
 import { createCameraRig } from './engine/cameraRig.js';
 import { createAtmosphere } from './world/atmosphere.js';
 import { createTerrainSystem } from './world/terrain.js';
@@ -92,6 +92,8 @@ async function bootstrap() {
     moonFill: engine.moonFill,
     hemiLight: engine.hemiLight,
     bloomNode: engine.bloomNode,
+    updateRayTracingContext: engine.updateRayTracingContext,
+    isRayTracingActive: () => engine.rayTracingMode !== 'off',
   });
 
   // 3. Surveyed Bremen DGM1 Terrain + Weather Puddles + Real OSM Ponds
@@ -199,14 +201,36 @@ async function bootstrap() {
   const minimap = createMinimap(dom.minimapCanvas, dom.minimapLocation, terrain.natureData);
   dom.minimapBtn?.addEventListener('click', () => minimap.toggleZoom());
 
-  // Centralized Render Quality Tier Controller
-  function applyQualityTier(tier) {
+  // Centralized Render Quality Tier & WebGPU Ray Tracing Controller
+  let weatherState = null;
+
+  function syncRayTracingSystems(mode) {
+    const rtLevel = mode === 'high' ? 1.0 : mode === 'low' ? 0.55 : 0.0;
+    setWorldPbrRayTracing(rtLevel);
+    terrain.setRayTracingLevel?.(rtLevel);
+    roadsAndPlaces.setRayTracingLevel?.(rtLevel);
+    if (dom.rayTracingMode) {
+      dom.rayTracingMode.value = mode;
+      dom.rayTracingMode.disabled = !engine.isWebGPU;
+    }
+  }
+
+  function applyRayTracingMode(mode) {
+    const activeMode = engine.setRayTracingMode(mode);
+    syncRayTracingSystems(activeMode);
+    if (weatherState) atmosphere.updateFromWeather(weatherState);
+    return activeMode;
+  }
+
+  function applyQualityTier(tier, opts = {}) {
     const resolved = ['balanced', 'high', 'ultra'].includes(tier) ? tier : 'high';
-    engine.setTier(resolved);
+    engine.setTier(resolved, opts);
     const activeTier = engine.tier;
     if (dom.qualityTier && dom.qualityTier.value !== activeTier) {
       dom.qualityTier.value = activeTier;
     }
+    syncRayTracingSystems(engine.rayTracingMode);
+    if (weatherState) atmosphere.updateFromWeather(weatherState);
     nature.setQualityTier(activeTier);
     npcs.setQualityTier(activeTier);
     proCyclists.setQualityTier(activeTier);
@@ -214,7 +238,7 @@ async function bootstrap() {
     character.setQualityTier(activeTier);
     return activeTier;
   }
-  applyQualityTier(initialTier);
+  applyQualityTier(initialTier, { preserveRayTracing: true });
 
   // -------------------------------------------------------------------------
   // Deferred Hydration & Lazy Modules (Golf & 3DGS Splats)
@@ -875,7 +899,7 @@ async function bootstrap() {
   // Dual-Mode Weather, Seasons & Bremen Solar Ephemeris
   // -------------------------------------------------------------------------
   const weatherCtrl = new WeatherController();
-  let weatherState = weatherCtrl.getState();
+  weatherState = weatherCtrl.getState();
 
   function syncSeasonAndWeatherUi(state) {
     syncSeasonAndWeatherView(dom, state);
@@ -1362,6 +1386,9 @@ async function bootstrap() {
   });
   dom.qualityTier?.addEventListener('change', () => {
     applyQualityTier(dom.qualityTier.value);
+  });
+  dom.rayTracingMode?.addEventListener('change', () => {
+    applyRayTracingMode(dom.rayTracingMode.value);
   });
   dom.gridToggle?.addEventListener('change', () => {
     setCalibrationGridState(dom.gridToggle.checked);
@@ -2093,6 +2120,67 @@ async function bootstrap() {
     onAutoDowngrade: (nextTier) => applyQualityTier(nextTier),
   });
 
+  let cinemaCameraOverride = null;
+  const cinemaGrassAnchor = new THREE.Vector3();
+  const grassCamFwd = new THREE.Vector3();
+  const grassLeadAnchor = new THREE.Vector3();
+  const grassActorMotion = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    speed: 0,
+    grounded: true,
+    ridingBike: false,
+    drifting: false,
+    sprinting: false,
+  };
+  function applyCinemaCameraPose() {
+    if (!cinemaCameraOverride) return;
+    camera.position.set(
+      cinemaCameraOverride.pos[0],
+      cinemaCameraOverride.pos[1],
+      cinemaCameraOverride.pos[2]
+    );
+    camera.up.set(0, 1, 0);
+    camera.lookAt(
+      cinemaCameraOverride.lookAt[0],
+      cinemaCameraOverride.lookAt[1],
+      cinemaCameraOverride.lookAt[2]
+    );
+    if (cinemaCameraOverride.roll) {
+      camera.rotateZ(cinemaCameraOverride.roll);
+    }
+    if (cinemaCameraOverride.fov != null && Math.abs(camera.fov - cinemaCameraOverride.fov) > 0.01) {
+      camera.fov = cinemaCameraOverride.fov;
+      camera.updateProjectionMatrix();
+    }
+    if (cinemaCameraOverride.hideCharacter) {
+      character.root.visible = false;
+    }
+  }
+  function setCinemaCamera(opts) {
+    if (!opts) {
+      cinemaCameraOverride = null;
+      character.root.visible = appState !== 'title' && appState !== 'exited';
+      return;
+    }
+    const pos = opts.pos || [camera.position.x, camera.position.y, camera.position.z];
+    const look = opts.lookAt || opts.target || [0, 0, 0];
+    cinemaCameraOverride = {
+      pos: [Number(pos[0]), Number(pos[1]), Number(pos[2])],
+      lookAt: [Number(look[0]), Number(look[1]), Number(look[2])],
+      fov: opts.fov != null ? Number(opts.fov) : null,
+      roll: opts.roll != null ? Number(opts.roll) : 0,
+      hideCharacter: Boolean(opts.hideCharacter),
+      grassLead: opts.grassLead != null ? Number(opts.grassLead) : 14.0,
+    };
+    applyCinemaCameraPose();
+  }
+  function clearCinemaCamera() {
+    setCinemaCamera(null);
+  }
+
   // Debug & Automation Handle
   window.__galoppWorld = createDebugApi({
     dom,
@@ -2155,6 +2243,9 @@ async function bootstrap() {
       closePlacard,
       ensureGolfLoaded,
       applyQualityTier,
+      applyRayTracingMode,
+      setCinemaCamera,
+      clearCinemaCamera,
     },
   });
 
@@ -2473,6 +2564,10 @@ async function bootstrap() {
         playerLive ? physics.state.worldPos : null
       );
     }
+    if (cinemaCameraOverride) {
+      applyCinemaCameraPose();
+    }
+
     npcs.update(
       delta,
       nowSec,
@@ -2498,15 +2593,73 @@ async function bootstrap() {
     }
     gameplay.update(nowSec, appState === 'playing' ? physics.state.worldPos : null);
     atmosphere.update(delta, weatherState);
+    let grassAnchorPos = null;
+    if (cinemaCameraOverride) {
+      const dx = cinemaCameraOverride.lookAt[0] - cinemaCameraOverride.pos[0];
+      const dz = cinemaCameraOverride.lookAt[2] - cinemaCameraOverride.pos[2];
+      const len = Math.hypot(dx, dz) || 1;
+      const lead = Math.min(cinemaCameraOverride.grassLead ?? 14.0, len * 0.45);
+      cinemaGrassAnchor.set(
+        cinemaCameraOverride.pos[0] + (dx / len) * lead,
+        cinemaCameraOverride.pos[1],
+        cinemaCameraOverride.pos[2] + (dz / len) * lead
+      );
+      grassAnchorPos = cinemaGrassAnchor;
+    } else if (playerPos) {
+      // Lead streaming hero grass ring forward along camera sightline so 20+ m ahead stays unbroken without popping
+      camera.getWorldDirection(grassCamFwd);
+      const hLen = Math.hypot(grassCamFwd.x, grassCamFwd.z) || 1;
+      const isFirstPerson = character.getCameraMode() === 'first';
+      const speedBoost = Math.min(1.8, Math.abs(physicsStep?.speed || 0) * 0.28);
+      const leadDist = (isFirstPerson ? 7.6 : 5.2) + speedBoost;
+      grassLeadAnchor.set(
+        playerPos.x + (grassCamFwd.x / hLen) * leadDist,
+        playerPos.y,
+        playerPos.z + (grassCamFwd.z / hLen) * leadDist
+      );
+      grassAnchorPos = grassLeadAnchor;
+    } else if (camera.position.y < 36) {
+      camera.getWorldDirection(grassCamFwd);
+      const hLen = Math.hypot(grassCamFwd.x, grassCamFwd.z) || 1;
+      grassLeadAnchor.set(
+        camera.position.x + (grassCamFwd.x / hLen) * 8.0,
+        camera.position.y,
+        camera.position.z + (grassCamFwd.z / hLen) * 8.0
+      );
+      grassAnchorPos = grassLeadAnchor;
+    }
+
+    const actorVisibleAndLive = Boolean(
+      playerPos &&
+      appState === 'playing' &&
+      currentView === 'pov' &&
+      !(cinemaCameraOverride && cinemaCameraOverride.hideCharacter) &&
+      !bremen2026.busSystem?.isRiding()
+    );
+    grassActorMotion.active = actorVisibleAndLive;
+    if (actorVisibleAndLive) {
+      grassActorMotion.x = playerPos.x;
+      grassActorMotion.y = playerPos.y - 0.90;
+      grassActorMotion.z = playerPos.z;
+      grassActorMotion.speed = bicycle.isRiding()
+        ? Math.abs(physicsStep?.bikeSpeed || 0)
+        : Math.abs(physicsStep?.speed || 0);
+      grassActorMotion.grounded = Boolean(physics.state.grounded) && !physics.state.vaulting;
+      grassActorMotion.ridingBike = bicycle.isRiding();
+      grassActorMotion.drifting = Boolean(physics.state.bikeDrifting);
+      grassActorMotion.sprinting = Boolean(physicsStep?.sprinting || grassActorMotion.speed > 3.2);
+    }
+
     nature.update(
       delta,
       nowSec,
       weatherState,
       camera.position,
-      playerPos,
+      grassAnchorPos,
       golf ? golf.getBallPhysicsState() : null,
       ecosystem,
-      soundscape
+      soundscape,
+      grassActorMotion
     );
 
     const projRes = projection.update(delta, now, isInsideTower);
@@ -2545,6 +2698,10 @@ async function bootstrap() {
       minimap.update(mapX, mapZ, mapYaw, gameplay.getMapMarkers(), {
         playerMode: busSystem?.isRiding() ? 'bus' : bicycle.isRiding() ? 'bike' : 'foot',
       });
+    }
+
+    if (cinemaCameraOverride) {
+      applyCinemaCameraPose();
     }
 
     engine.render();

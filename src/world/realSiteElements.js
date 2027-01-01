@@ -818,9 +818,9 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       }
     }
 
-    // 1D2. Real Dark-Steel Overhead Track Service / Timing Gantry Frame (Dec 19 track_rails.jpg & P1188329)
+    // 1D2. Real Dark-Steel Overhead Track Service / Timing Gantry Frame (east chute — keeps C0068 Grandstand vista unobstructed)
     {
-      const [gx, gz] = trackToWorld(126.0, -36.0);
+      const [gx, gz] = trackToWorld(235.0, -36.0);
       const gy = sampleTerrainHeight(gx, gz);
       const gantryG = new THREE.Group();
       gantryG.name = 'Track Overhead Steel Gantry';
@@ -1027,6 +1027,12 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
         const side = flagIdx % 2 === 0 ? 1 : -1;
         const px = x0 + (x1 - x0) * u + nx * (2.65 * side);
         const pz = z0 + (z1 - z0) * u + nz * (2.65 * side);
+        // Keep the iconic C0068 curved Flatterweg sightline toward the 1907 Grandstand open (matches Dec 2025 site)
+        if (px > 2.0 && px < 58.0 && pz > 8.0 && pz < 58.0) {
+          flagIdx++;
+          d += 22.0;
+          continue;
+        }
         const py = sampleTerrainHeight(px, pz);
 
         const pole = new THREE.Mesh(poleGeo, larchWoodMat);
@@ -1160,15 +1166,16 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
       registerCollider(lg.x, ly + 0.55, lg.z, 1.6, 1.1, 1.35, lg.yaw);
     }
 
-    // 2D. Authentic Bremen Meadow Molehills (Maulwurfshügel — Dec 19 green_lounger.jpg & galoppgarten.jpg!)
-    //     Single lightweight InstancedMesh (~92 lumpy dark-earth mounds clustered organically across meadow turf)
+    // 2D. Authentic Bremen Meadow Molehills (Maulwurfshügel — Dec 19 green_lounger.jpg, galoppgarten.jpg & C0068!)
+    //     Single lightweight InstancedMesh (faceted clod geo saves ~5k tris while adding authentic C0068 path-verge mounds)
     {
-      const moleGeo = new THREE.DodecahedronGeometry(0.24, 1);
-      moleGeo.scale(1.15, 0.56, 1.05);
+      const moleGeo = new THREE.DodecahedronGeometry(0.24, 0);
+      moleGeo.scale(1.18, 0.52, 1.08);
       const molePos = [];
       const clusterCenters = [
         [20, -16], [42, 20], [88, -38], [156, -98], [176, -86],
         [-12, -46], [56, -68], [122, -74], [210, -45], [312, 52],
+        [26, 35], [37, 29], [46, 20], [19, 27],
       ];
       for (let c = 0; c < clusterCenters.length; c++) {
         const [cx, cz] = clusterCenters[c];
@@ -1200,6 +1207,77 @@ export function createRealSiteElementsSystem(scene, terrainSystem, options = {})
         moleInst.instanceMatrix.needsUpdate = true;
         flatterGroup.add(moleInst);
       }
+    }
+
+    // 2E. Documentary C0068 Flatterweg Curve & C0058 Ostsee Architectural/Ground Details (field-to-world)
+    //     Tilted dark-grey Bremen park trash bin at (25.6, 32.8), galvanized Bremen park path lamp at (22.8, 25.4),
+    //     low rustic timber paddock posts, and delicate dried winter weed stalks.
+    //     (Hero Scots Pine, Ostsee conifers, winter birches & olive oak are placed as real botanical GLBs in nature.js!)
+    {
+      const docGroup = new THREE.Group();
+      docGroup.name = 'Documentary C0068 Flatterweg & C0058 Ostsee Props';
+      flatterGroup.add(docGroup);
+
+      const dryWeedMat = createWorldPbrMaterial('wood_weathered', 0x5c5142, { tileMeters: 0.8, normalStrength: 0.85 });
+      applyWeatherToWorldMat(dryWeedMat, { rainDarken: 0.24, wetRoughMin: 0.36, snowScale: 0.55 });
+
+      // A. Tilted Dark-Grey Bremen Pole-Mounted Park Trash Bin (Mülleimer) on the inner grass curve of P225 (C0068!)
+      {
+        const bx = 22.8;
+        const bz = 34.4;
+        const by = sampleTerrainHeight(bx, bz);
+        const bg = new THREE.Group();
+        bg.position.set(bx, by - 0.04, bz);
+        bg.rotation.set(0.03, 0.45, 0.165); // Distinctive real ~9.5 deg lean toward the grass!
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 1.12, 6), darkSteelMat);
+        post.position.set(0, 0.56, 0);
+        post.castShadow = true;
+        addBox(bg, [0.36, 0.62, 0.28], [0, 0.86, 0.12], charcoalWagonMat);
+        addBox(bg, [0.39, 0.06, 0.31], [0, 1.24, 0.11], charcoalWagonMat, [-0.14, 0, 0]);
+        addBox(bg, [0.32, 0.10, 0.04], [0, 1.18, 0.24], darkSteelMat);
+        bg.add(post);
+        docGroup.add(bg);
+        registerCollider(bx, by + 0.6, bz, 0.45, 1.2, 0.45, 0);
+      }
+
+      // B. Slender Galvanized Bremen Park Path Lamp on the right grass verge of the P225 bend (C0068!)
+      {
+        const lx = 26.2;
+        const lz = 25.0;
+        const ly = sampleTerrainHeight(lx, lz);
+        const lg = new THREE.Group();
+        lg.position.set(lx, ly - 0.04, lz);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.062, 4.35, 8), galvSteelMat);
+        mast.position.y = 2.18;
+        mast.castShadow = true;
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.052, 0.18, 8), galvSteelMat);
+        collar.position.y = 4.28;
+        const saucer = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.10, 10), darkSlateMat);
+        saucer.position.y = 4.44;
+        const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.09, 0.08, 8), floodlightLedMat);
+        glow.position.y = 4.36;
+        lg.add(mast, collar, saucer, glow);
+        docGroup.add(lg);
+        registerCollider(lx, ly + 2.0, lz, 0.25, 4.0, 0.25, 0);
+      }
+
+      // C. Low Rustic Timber Paddock Fence Posts behind the P225 curve (organic height/lean variation, no cloned poles!)
+      const paddockPostCoords = [
+        [3.0, 44.0], [7.5, 40.5], [12.0, 38.0], [16.5, 36.2], [20.5, 35.4],
+        [4.5, 52.5], [9.5, 49.5], [15.5, 47.0], [22.0, 45.2], [28.5, 44.0],
+      ];
+      paddockPostCoords.forEach(([fx, fz], pi) => {
+        const fy = sampleTerrainHeight(fx, fz);
+        const postH = 0.74 + seededRandom(pi, 641) * 0.22;
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.060, postH, 6), weatheredOakMat);
+        p.position.set(fx, fy + postH * 0.44, fz);
+        p.rotation.set((seededRandom(pi, 642) - 0.5) * 0.08, seededRandom(pi, 643) * Math.PI, (seededRandom(pi, 644) - 0.5) * 0.08);
+        p.castShadow = false;
+        docGroup.add(p);
+      });
+
+      // Solid trunk collider for Hero Scots Pine placed as real botanical GLB in nature.js at (26.2, 42.8)
+      registerCollider(26.2, sampleTerrainHeight(26.2, 42.8) + 2.5, 42.8, 0.95, 5.0, 0.95, 0);
     }
 
     // Real OSM Infield Perimeter Timber/Wire Fences (hedges[0] & hedges[9] in site-nature.json!)

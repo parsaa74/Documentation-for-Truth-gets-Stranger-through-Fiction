@@ -426,7 +426,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     const mat = new THREE.MeshStandardNodeMaterial({
       metalness: 0.0,
       roughness: 0.94,
-      envMapIntensity: 0.34,
+      envMapIntensity: 0.18,
     });
 
     const worldSiteUv = Fn(() =>
@@ -486,8 +486,11 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     mat.colorNode = Fn(() => {
       const orthoColor = texture(baseOrthoTex, uv()).rgb;
       const mask = texture(surfaceMaskTex, worldSiteUv());
-      const turfMask = mask.g;
-      const hardMask = mask.b;
+      const rawTurfMask = mask.g;
+      const rawHardMask = mask.b;
+      // Treat open park verges where March orthophoto dry grass had G=0, B~0.45 as authentic micro-detailed meadow turf
+      const turfMask = clamp(max(rawTurfMask, smoothstep(float(0.68), float(0.28), rawHardMask).mul(0.88)), float(0.0), float(1.0));
+      const hardMask = smoothstep(float(0.58), float(0.84), rawHardMask);
       const bankWet = attribute('aBank', 'float');
       const micro = microDetail();
       // Golden-angle rotated 2-octave anti-tiled turf albedo sampling
@@ -519,6 +522,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       // Rich micro-textured turf blended tightly with real DOP10 hue + crisp close-up 512px meadow earth/thatch detail
       let turfBlendTint = vec3(0.84, 0.98, 0.62);
       turfBlendTint = mix(turfBlendTint, vec3(0.80, 1.06, 0.56), uSpringMix);
+      turfBlendTint = mix(turfBlendTint, vec3(0.76, 1.06, 0.52), uSummerMix);
       turfBlendTint = mix(turfBlendTint, vec3(1.14, 0.88, 0.46), uAutumnMix);
       turfBlendTint = mix(turfBlendTint, vec3(0.78, 0.82, 0.72), uWinterMix);
       const naturalTurf = col.mul(mix(turfBlendTint, grassTile.mul(1.62), 0.48));
@@ -526,19 +530,22 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
 
       // Crisp near-field 1024px photogrammetry meadow turf & clover (< 46 m), anti-tiled over blurry DOP10
       const nearDetail = smoothstep(46.0, 3.0, dist);
-      const crispMeadow = sampleAntiTiled(closeTurfSet.map, float(0.38), float(0.95)).mul(1.08);
-      let nearSeasonTint = vec3(1.00, 1.04, 0.90);
-      nearSeasonTint = mix(nearSeasonTint, vec3(0.94, 1.16, 0.84), uSpringMix);
-      nearSeasonTint = mix(nearSeasonTint, vec3(1.22, 0.98, 0.74), uAutumnMix);
-      nearSeasonTint = mix(nearSeasonTint, vec3(0.86, 0.90, 0.94), uWinterMix);
+      const crispMeadow = sampleAntiTiled(closeTurfSet.map, float(0.38), float(0.95)).mul(0.88);
+      let nearSeasonTint = vec3(0.92, 1.04, 0.76);
+      nearSeasonTint = mix(nearSeasonTint, vec3(0.86, 1.14, 0.70), uSpringMix);
+      nearSeasonTint = mix(nearSeasonTint, vec3(0.78, 1.08, 0.56), uSummerMix);
+      nearSeasonTint = mix(nearSeasonTint, vec3(1.16, 0.92, 0.62), uAutumnMix);
+      nearSeasonTint = mix(nearSeasonTint, vec3(0.84, 0.88, 0.90), uWinterMix);
       // Modulate photographic turf by local orthophoto macro luminance so site markings/variation stay faithful
-      const orthoMacroLuma = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)).mul(4.5), 0.62, 1.32);
+      const orthoMacroLuma = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)).mul(4.5), 0.55, 1.05);
       const turfNearCol = mix(
         col,
         crispMeadow.mul(nearSeasonTint).mul(orthoMacroLuma),
-        nearDetail.mul(0.80).mul(turfMask).mul(float(1.0).sub(hardMask))
+        nearDetail.mul(0.82).mul(turfMask).mul(float(1.0).sub(hardMask))
       );
-      col = turfNearCol;
+      // Clamp cool blue-grey March DOP10 leak on meadow turf so bare soil gaps stay mossy green, never pale grey
+      const turfSafeB = turfNearCol.b.min(turfNearCol.g.mul(mix(float(0.58), float(0.82), uWinterMix)));
+      col = mix(turfNearCol, vec3(turfNearCol.r, turfNearCol.g, turfSafeB), turfMask.mul(float(1.0).sub(hardMask)));
 
       // Subtle spring daisy/clover wildflower flecks & autumn fallen-leaf litter dappling on turf
       const speckNoise = vnoise(positionWorld.xz.mul(2.85));
@@ -670,7 +677,7 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       const sandN = texture(sandNormalTex, positionWorld.xz.mul(0.55)).rgb;
       const hardN = texture(asphaltNormalTex, positionWorld.xz.mul(0.75)).rgb;
 
-      let blended = mix(combinedTurfN, hardN, mask.b);
+      let blended = mix(combinedTurfN, hardN, smoothstep(float(0.58), float(0.84), mask.b));
       blended = mix(blended, sandN, onSandLane);
       const puddle = puddleAmount();
       const snowAmt = evalSnowAmount();
@@ -1049,12 +1056,15 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   const waterMat = new THREE.MeshPhysicalNodeMaterial({
     color: 0x162621,
     roughness: 0.055,
-    metalness: 0.08,
-    clearcoat: 1.0,
+    metalness: 0.0,
+    clearcoat: 0.0,
     clearcoatRoughness: 0.045,
+    envMapIntensity: 0.22,
     transparent: true,
-    depthWrite: false,
+    alphaTest: 0.02,
+    depthWrite: true,
   });
+  const uWaterRtLevel = uniform(0.0);
 
   // Shared winter pond-ice masks: vec3(iceMacro, stressCracks, snowDriftMask) keep color, roughness & clearcoat in sync
   const evalPondIceMasks = Fn(([depthVal]) => {
@@ -1166,11 +1176,14 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
       .mul(smoothstep(float(0.56), float(0.86), shoreFoamNoise))
       .mul(float(0.12).add(uWindSpeed.mul(0.18)).add(uRainStrength.mul(0.16)))
       .mul(float(1.0).sub(uIceStrength));
-    const bodyCol = mix(bodyRaw, vec3(0.34, 0.36, 0.32), shoreFoam).mul(mix(0.44, 1.05, uDaylight));
-    const skyBase = mix(vec3(0.30, 0.39, 0.44), vec3(0.21, 0.25, 0.28), uRainStrength.mul(0.55));
-    const skyReflect = skyBase.mul(mix(0.26, 1.04, uDaylight));
-    const liquidCol = mix(bodyCol, skyReflect, clamp(fresnel.mul(0.82).add(0.07), float(0.0), float(0.90)))
-      .add(rip.z.mul(0.028).mul(mix(0.35, 1.0, uDaylight)));
+    const bodyCol = mix(bodyRaw, vec3(0.30, 0.32, 0.27), shoreFoam).mul(mix(0.44, 0.96, uDaylight));
+    // Overcast/damp skies shift pond sky bounce from cerulean to authentic Bremen silver-olive
+    const skyBase = mix(vec3(0.14, 0.22, 0.30), vec3(0.34, 0.36, 0.35), clamp(uWetness.mul(0.85).add(uRainStrength.mul(0.45)), float(0.0), float(0.95)));
+    const skyReflect = skyBase.mul(mix(0.26, 0.92, uDaylight));
+    // Dial back static baked sky tint when real-time WebGPU ray-traced pond reflections take over
+    const staticSkyGain = mix(float(0.55), float(0.12), uWaterRtLevel);
+    const liquidCol = mix(bodyCol, skyReflect, clamp(fresnel.mul(staticSkyGain).add(0.03), float(0.0), float(0.86)))
+      .add(rip.z.mul(0.024).mul(mix(0.35, 1.0, uDaylight)));
 
     // Layered frozen winter pond ice: depth-cued parallax frost, dual-scale stress cracks & matte wind-blown snow shelves
     const iceData = evalPondIceMasks(depthVal);
@@ -1226,7 +1239,8 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
   waterMat.clearcoatNode = Fn(() => {
     const depthVal = attribute('aDepth', 'float');
     const snowDriftMask = evalPondIceMasks(depthVal).z;
-    return mix(float(1.0), float(0.55).mul(float(1.0).sub(snowDriftMask)), uIceStrength);
+    // Liquid water is single-lobe dielectric (clearcoat=0); only frozen ice adds a specular glaze coat
+    return mix(float(0.0), float(0.55).mul(float(1.0).sub(snowDriftMask)), uIceStrength);
   })();
 
   for (const pb of pondBounds) {
@@ -1303,5 +1317,8 @@ export async function createTerrainSystem(scene, renderer, onOrthophotoLoaded) {
     sampleHardMaskCpu,
     sampleSurfaceKind,
     updateFromWeather,
+    setRayTracingLevel: (level = 0.0) => {
+      uWaterRtLevel.value = THREE.MathUtils.clamp(level, 0, 1);
+    },
   };
 }

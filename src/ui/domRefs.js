@@ -64,6 +64,7 @@ export function queryDomRefs(doc = document) {
     dynamicWeatherToggle: $('#dynamicWeatherToggle'),
     weatherSummary: $('#weatherSummary'),
     qualityTier: $('#qualityTier'),
+    rayTracingMode: $('#rayTracingMode'),
     gridToggle: $('#gridToggle'),
     splatFileInput: $('#splatFileInput'),
     splatStatus: $('#splatStatus'),

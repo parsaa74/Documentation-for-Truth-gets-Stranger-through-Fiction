@@ -475,6 +475,7 @@ export function getPbrTextureSet(kind, repeatX = 1, repeatY = 1, maxAniso = 8) {
 
 const uWorldPbrWetness = uniform(0.0);
 const uWorldPbrSnow = uniform(0.0);
+const uWorldPbrRtLevel = uniform(0.0);
 
 /**
  * Update shared world-space architectural weather patina uniforms (wet darkening + snow ledge dusting).
@@ -482,6 +483,13 @@ const uWorldPbrSnow = uniform(0.0);
 export function setWorldPbrWeather(wetness = 0.0, snowCover = 0.0) {
   uWorldPbrWetness.value = THREE.MathUtils.clamp(wetness, 0, 1);
   uWorldPbrSnow.value = THREE.MathUtils.clamp(snowCover, 0, 1);
+}
+
+/**
+ * Inform world PBR materials whether real-time WebGPU ray tracing is active (0 = off, 0.5 = low, 1 = high).
+ */
+export function setWorldPbrRayTracing(rtLevel = 0.0) {
+  uWorldPbrRtLevel.value = THREE.MathUtils.clamp(rtLevel, 0, 1);
 }
 
 const triHash2 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
@@ -840,9 +848,10 @@ export function createWorldPbrMaterial(kind, colorHex, opts = {}) {
 
     // Rain wetness lowers surface roughness for realistic wet sheen; winter snow restores matte snow roughness
     const rainGate = smoothstep(0.28, 0.88, uWorldPbrWetness).mul(float(1.0).sub(uWorldPbrSnow));
-    const wetRough = mix(dryRough, dryRough.mul(profile.wetRough).max(0.16), rainGate.mul(0.82));
+    const wetFloor = mix(float(0.16), float(0.11), uWorldPbrRtLevel);
+    const wetRough = mix(dryRough, dryRough.mul(profile.wetRough).max(wetFloor), rainGate.mul(0.84));
     const snowLedge = smoothstep(0.58, 0.90, b.n.y).mul(smoothstep(0.10, 0.76, uWorldPbrSnow));
-    return clamp(mix(wetRough, float(0.76), snowLedge.mul(0.82)), 0.12, 0.98);
+    return clamp(mix(wetRough, float(0.76), snowLedge.mul(0.82)), 0.10, 0.98);
   })();
 
   return mat;

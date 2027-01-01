@@ -559,15 +559,15 @@ export function createAtmosphere(scene, renderer, lights) {
   const _colEnvNightSnow = new THREE.Color(0x324252);
   const _colNightTopTwilight = new THREE.Color(0x1b2d42);
   const _colNightTopChappuis = new THREE.Color(0x152b4f);
-  const _colNightTopOvercast = new THREE.Color(0x6d777a);
+  const _colNightTopOvercast = new THREE.Color(0x9ea8af);
   const _colNightTopStorm = new THREE.Color(0x212936);
   const _colNightTopSnow = new THREE.Color(0x9aa8b8);
   const _colNightHorTwilight = new THREE.Color(0x3a4d60);
   const _colNightHorGolden = new THREE.Color(0xb67754);
-  const _colNightHorOvercast = new THREE.Color(0x98a0a0);
+  const _colNightHorOvercast = new THREE.Color(0xd2d8dc);
   const _colNightHorStorm = new THREE.Color(0x35404d);
   const _colNightHorSnow = new THREE.Color(0xc5d1de);
-  const _colOvercastDay = new THREE.Color(0x8c9394);
+  const _colOvercastDay = new THREE.Color(0xc2c8cc);
   const _colOvercastStorm = new THREE.Color(0x2a3340);
   const _colOvercastSnow = new THREE.Color(0xb8c5d3);
   const _colSunAutumnWarm = new THREE.Color(0xff984f);
@@ -577,26 +577,34 @@ export function createAtmosphere(scene, renderer, lights) {
   const _colMoonFull = new THREE.Color(0xa6bdd8);
   const _colMoonDayFill = new THREE.Color(0xb4c8d4);
   const _colMoonSnow = new THREE.Color(0xaec6e2);
-  const _colHemiDay = new THREE.Color(0xcbd6dc);
+  const _colHemiDay = new THREE.Color(0x9bc0de);
   const _colHemiSpring = new THREE.Color(0xd2e0f0);
   const _colHemiChappuis = new THREE.Color(0x5274a8);
   const _colHemiOvercast = new THREE.Color(0x949c9e);
   const _colHemiStorm = new THREE.Color(0x4b5868);
   const _colHemiSnow = new THREE.Color(0xd8e4f0);
-  const _colHemiGroundDay = new THREE.Color(0x4b583e);
+  const _colHemiGroundDay = new THREE.Color(0x4d5c36);
   const _colHemiGroundSpring = new THREE.Color(0x586b40);
   const _colHemiGroundAut = new THREE.Color(0x635032);
   const _colHemiGroundSnow = new THREE.Color(0x9cb2c8);
   const _colHemiGroundNight = new THREE.Color(0x233126);
   const _colHemiGroundNightSnow = new THREE.Color(0x36485c);
   const _colHemiGroundWet = new THREE.Color(0x2c3829);
-  const _colFogDay = new THREE.Color(0xc2ccd0);
+  const _colFogDay = new THREE.Color(0xa8becf);
   const _colFogGolden = new THREE.Color(0xdcc09b);
   const _colFogTwilightBlue = new THREE.Color(0x2c4268);
-  const _colFogOvercast = new THREE.Color(0x7c868a);
+  const _colFogOvercast = new THREE.Color(0xb8c0c4);
   const _colFogStorm = new THREE.Color(0x343e4c);
   const _colFogSnowNight = new THREE.Color(0x223042);
   const _colFogSnowDay = new THREE.Color(0xd2dde8);
+  const _rtLightDir = new THREE.Vector3(0.45, 0.55, -0.70);
+  const _rtSunColor = new THREE.Color(0xfff1d6);
+  const _rtSkyZenith = new THREE.Color(0x3a6494);
+  const _rtSkyHorizon = new THREE.Color(0xa6bec9);
+  const _rtGroundBounce = new THREE.Color(0x3c4a35);
+  const _colRtZenithDay = new THREE.Color(0x3c6da1);
+  const _colRtZenithNight = new THREE.Color(0x0b1524);
+  const _colRtZenithOvercast = new THREE.Color(0xa2abb0);
 
   let envRT = null;
   let hasEnv = false;
@@ -629,12 +637,14 @@ export function createAtmosphere(scene, renderer, lights) {
     // glass, metal, PVC & wet puddles without blue-washing dry horizontal asphalt or turf
     const stormDim = 1 - stormVal * 0.34;
     const snowLift = 1 + snowCov * 0.14 * weatherState.daylight;
+    const rtActiveScale = lights?.isRayTracingActive?.() ? 0.90 : 1.0;
     const targetEnvIntensity = Math.min(
       0.48,
       THREE.MathUtils.lerp(0.22, 0.44, weatherState.daylight) *
         (1 - cloudVal * 0.14) *
         stormDim *
-        snowLift
+        snowLift *
+        rtActiveScale
     );
 
     if (!needsRebuild || envUpdating) {
@@ -709,34 +719,34 @@ export function createAtmosphere(scene, renderer, lights) {
     // Physical Preetham sky + sculpted North-German coastal cumulus clouds (Caspar David Friedrich lowland sky!)
     sky.sunPosition.value.copy(sunDirection).multiplyScalar(450000);
     sky.turbidity.value = THREE.MathUtils.lerp(
-      1.95,
+      2.2,
       8.2,
       THREE.MathUtils.clamp(cloud * 0.58 + humidity * 0.28 + hazeStrength * 0.45 + snowStrength * 0.28, 0, 1)
     );
     const springSkyBoost = 1 + foliageSpring * 0.08;
-    // Attenuate Preetham Rayleigh radiance smoothly at high Spring/Summer solar elevations (>16 deg)
-    // so mid-afternoon North-Sea skies stay rich cerulean blue with visible cumulus instead of clipping white
+    // Attenuate Preetham Rayleigh radiance smoothly at high Spring/Summer solar elevations (>10 deg)
+    // so mid-afternoon North-Sea skies stay rich cerulean blue with crisp cumulus instead of clipping pure white
     const highSunRayleighAtten = THREE.MathUtils.lerp(
       1.0,
-      0.46,
-      THREE.MathUtils.smoothstep(solar.altitude, 14, 48)
+      0.26,
+      THREE.MathUtils.smoothstep(solar.altitude, 10, 44)
     );
     sky.rayleigh.value =
-      THREE.MathUtils.lerp(2.75 * springSkyBoost, 1.0, cloud * 0.62) *
+      THREE.MathUtils.lerp(1.55 * springSkyBoost, 0.62, cloud * 0.62) *
       highSunRayleighAtten *
       THREE.MathUtils.lerp(0.38, 1.0, daylight) *
       (1 - snowCover * 0.14);
     const lowSunAirMassFactor = THREE.MathUtils.smoothstep(airMass, 2.5, 16.0);
     sky.mieCoefficient.value = THREE.MathUtils.lerp(
-      0.0018,
-      0.0044,
+      0.0022,
+      0.0046,
       THREE.MathUtils.clamp(
         humidity * 0.36 + goldenHour * 0.36 + lowSunAirMassFactor * 0.18 + hazeStrength * 0.55,
         0,
         1
       )
     );
-    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.76, 0.66, Math.max(cloud, hazeStrength * 0.6));
+    sky.mieDirectionalG.value = THREE.MathUtils.lerp(0.80, 0.68, Math.max(cloud, hazeStrength * 0.6));
 
     const lowCloud = THREE.MathUtils.clamp((weather.cloud_cover_low ?? weather.cloud_cover) / 100, 0, 1);
     const midCloud = THREE.MathUtils.clamp((weather.cloud_cover_mid ?? weather.cloud_cover * 0.65) / 100, 0, 1);
@@ -755,16 +765,16 @@ export function createAtmosphere(scene, renderer, lights) {
     }
     uStormStrength.value = stormStrength;
 
-    // Preserve puffy coastal cumulus floor on clear Bremen afternoons, densify smoothly across strata
+    // Keep crisp cerulean sky breathing between fluffy coastal cumulus on clear afternoons
     sky.cloudScale.value = THREE.MathUtils.lerp(0.00032, 0.00022, lowCloud * 0.7 + stormStrength * 0.3);
     sky.cloudCoverage.value = THREE.MathUtils.clamp(
-      0.34 + lowCloud * 0.46 + midCloud * 0.18 + stormStrength * 0.10,
-      0.34,
+      0.14 + lowCloud * 0.54 + midCloud * 0.22 + stormStrength * 0.12,
+      0.14,
       0.98
     );
     sky.cloudDensity.value = THREE.MathUtils.clamp(
-      0.44 + lowCloud * 0.44 + rainStrength * 0.16 + stormStrength * 0.22 + snowStrength * 0.14,
-      0.42,
+      0.30 + lowCloud * 0.48 + rainStrength * 0.16 + stormStrength * 0.22 + snowStrength * 0.14,
+      0.28,
       0.98
     );
     sky.cloudElevation.value = THREE.MathUtils.lerp(
@@ -786,11 +796,11 @@ export function createAtmosphere(scene, renderer, lights) {
 
     const nightFade = 1 - THREE.MathUtils.smoothstep(geomAlt, -5.5, 4.5);
     const heavyOvercastDay =
-      THREE.MathUtils.smoothstep(cloud, 0.65, 0.98) *
+      THREE.MathUtils.smoothstep(cloud, 0.62, 0.94) *
       daylight *
-      (0.46 + stormStrength * 0.40 + snowStrength * 0.28);
+      (0.92 + stormStrength * 0.08);
     uNightOpacity.value = THREE.MathUtils.clamp(Math.max(nightFade * 0.96, heavyOvercastDay), 0, 0.97);
-    uOvercastMix.value = THREE.MathUtils.clamp(cloud * 0.82 + stormStrength * 0.15, 0, 0.94);
+    uOvercastMix.value = THREE.MathUtils.clamp(cloud * 0.88 + stormStrength * 0.12, 0, 0.96);
 
     uNightTop.value
       .setHex(0x07101c)
@@ -840,14 +850,14 @@ export function createAtmosphere(scene, renderer, lights) {
     const sunDirectIntensity =
       directSun *
       airMassTransmittance *
-      2.85 *
+      3.15 *
       (1 - cloud * 0.68) *
       (1 - stormStrength * 0.78) *
       (1 - snowStrength * 0.55);
     lights.sunLight.intensity = sunDirectIntensity;
 
     const effectiveAirMass = airMass * (1 + hazeStrength * 0.65);
-    const solarKelvin = 2150 + 3800 * Math.exp(-0.105 * Math.max(0, effectiveAirMass - 1));
+    const solarKelvin = 1980 + 3550 * Math.exp(-0.155 * Math.max(0, effectiveAirMass - 1));
     kelvinToLinearColor(solarKelvin, lights.sunLight.color);
     const lowSunWarm = (1 - THREE.MathUtils.smoothstep(solar.altitude, -0.5, 11)) * (1 - cloud * 0.55);
     lights.sunLight.color
@@ -881,10 +891,11 @@ export function createAtmosphere(scene, renderer, lights) {
       .lerp(_colMoonDayFill, daylight)
       .lerp(_colMoonSnow, snowCover * 0.45);
 
-    // Balanced diffuse hemisphere fill paired with PMREM IBL for grounded shadows & natural skies
+    // Balanced diffuse hemisphere fill paired with PMREM IBL for airy architectural shadows & natural skies
     lights.hemiLight.intensity =
-      THREE.MathUtils.lerp(0.54, 0.76, daylight) *
-      (1 - rainStrength * 0.12) *
+      THREE.MathUtils.lerp(0.56, 0.96, daylight) *
+      (1 + THREE.MathUtils.smoothstep(cloud, 0.65, 0.95) * 0.24 * daylight) *
+      (1 - rainStrength * 0.10) *
       (1 - stormStrength * 0.26) *
       (1 + snowCover * 0.20 * daylight);
     lights.hemiLight.color
@@ -910,7 +921,7 @@ export function createAtmosphere(scene, renderer, lights) {
     // Painterly North-German atmospheric aerial perspective (softens distant Vahr blocks into misty depth!)
     const visFactor = 1 - THREE.MathUtils.smoothstep(weather.visibility_m ?? 18000, 1400, 26000);
     scene.fog.density =
-      0.00052 +
+      0.00068 +
       humidity * 0.00018 +
       rainStrength * 0.00062 +
       stormStrength * 0.00072 +
@@ -927,7 +938,7 @@ export function createAtmosphere(scene, renderer, lights) {
         Math.min(1, daylight * 0.26 + goldenHour * (1 - cloud * 0.45) * 0.56 + hazeStrength * daylight * 0.46)
       )
       .lerp(_colFogTwilightBlue, twilight * (1 - daylight) * (1 - cloud * 0.65) * (1 - stormStrength) * 0.36)
-      .lerp(_colFogOvercast, cloud * 0.48 + rainStrength * 0.22)
+      .lerp(_colFogOvercast, THREE.MathUtils.smoothstep(cloud, 0.55, 0.96) * 0.78 + rainStrength * 0.16)
       .lerp(_colFogStorm, stormStrength * 0.65)
       .lerp(
         _tmpColorA.copy(_colFogSnowNight).lerp(_colFogSnowDay, daylight),
@@ -937,7 +948,7 @@ export function createAtmosphere(scene, renderer, lights) {
     // Natural bright-yet-matte documentary ACES exposure (textures pop cleanly; bloom & sun glare stay OFF in daylight)
     const highSun = THREE.MathUtils.smoothstep(solar.altitude, 6, 26);
     baseExposure =
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.02, 0.72, daylight), 0.66, highSun) *
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.02, 0.68, daylight), 0.59, highSun) *
       (1 + cloud * 0.12 * daylight) *
       (1 - snowCover * 0.16 * daylight) *
       (1 - stormStrength * 0.12 * daylight);
@@ -956,6 +967,39 @@ export function createAtmosphere(scene, renderer, lights) {
       // Strictly dusk/night bloom only (0.0 throughout daylight so sky & bright facades never glare)
       const duskBloom = (1 - THREE.MathUtils.smoothstep(daylight, 0.10, 0.40)) * 0.14;
       lights.bloomNode.strength.value = duskBloom;
+    }
+
+    // Sync live solar/lunar vector & Bremen sky radiance into the WebGPU TSL ray-tracing pass
+    if (lights?.updateRayTracingContext) {
+      const useSunRay = sunDirectIntensity > 0.14 && sunDirection.y > 0.025;
+      if (useSunRay) {
+        _rtLightDir.copy(sunDirection).normalize();
+        _rtSunColor.copy(lights.sunLight.color);
+      } else {
+        _rtLightDir.copy(lights.moonFill.position).sub(TOWER_POSITION).normalize();
+        _rtSunColor.copy(lights.moonFill.color).multiplyScalar(0.55);
+      }
+      const directRayFactor = useSunRay
+        ? THREE.MathUtils.clamp((sunDirectIntensity / 2.6) * (1 - cloud * 0.55) * (1 - mistStrength * 0.65), 0, 1)
+        : THREE.MathUtils.clamp(lights.moonFill.intensity * 0.42 * (1 - cloud * 0.72), 0, 0.42);
+      _rtSkyZenith
+        .copy(_colRtZenithNight)
+        .lerp(_colRtZenithDay, daylight)
+        .lerp(_colRtZenithOvercast, Math.min(1, cloud * 0.72 + stormStrength * 0.45))
+        .lerp(_colHemiSnow, snowCover * 0.25 * daylight);
+      _rtSkyHorizon.copy(scene.fog.color);
+      _rtGroundBounce.copy(lights.hemiLight.groundColor).multiplyScalar(0.58 + daylight * 0.42);
+      lights.updateRayTracingContext({
+        sunDirWorld: _rtLightDir,
+        sunColor: _rtSunColor,
+        skyZenith: _rtSkyZenith,
+        skyHorizon: _rtSkyHorizon,
+        groundBounce: _rtGroundBounce,
+        directLightFactor: directRayFactor,
+        daylight,
+        overcast: Math.min(1, cloud * 0.85 + stormStrength * 0.35),
+        wetness: state.wetness ?? 0,
+      });
     }
 
     refreshEnvironment(state);

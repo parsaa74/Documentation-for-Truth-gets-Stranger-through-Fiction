@@ -447,13 +447,13 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   interior.name = 'Integrated 3-floor commentator control rooms';
   const roomWall = makeMat(0x3a3f3a, { roughness: 0.92 });
   const roomFloor = makeMat(0x262d2a, { roughness: 0.82, metalness: 0.04 });
-  const roomFurniture = makeMat(0x1b211f, { roughness: 0.62, metalness: 0.18 });
+  const roomFurniture = makeMat(0x272c2b, { roughness: 0.56, metalness: 0.14 });
   const monitorGlass = new THREE.MeshStandardNodeMaterial({
-    color: 0x182a26,
-    emissive: 0x6ba993,
-    emissiveIntensity: 0.7,
-    roughness: 0.22,
-    metalness: 0.1,
+    color: 0x0b1212,
+    emissive: 0x1e3c36,
+    emissiveIntensity: 0.24,
+    roughness: 0.14,
+    metalness: 0.12,
   });
   const ceilingStripMat = new THREE.MeshStandardNodeMaterial({
     color: 0xefe9d9,
@@ -484,8 +484,11 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const monitorCount = floor === 2 ? 2 : 4;
     for (let i = 0; i < monitorCount; i++) {
       const mx = deskX - deskW * 0.5 + deskW * ((i + 0.5) / monitorCount);
-      addBox(interior, [0.38, 0.28, 0.04], [mx, floorY + 1.12, -0.23], monitorGlass);
-      addBox(interior, [0.035, 0.2, 0.035], [mx, floorY + 0.91, -0.17], roomFurniture);
+      // Thin matte anodized dark-aluminum studio monitor chassis + front-only recessed dark OLED display
+      addBox(interior, [0.40, 0.25, 0.018], [mx, floorY + 1.11, -0.23], consoleChassisMat);
+      addBox(interior, [0.37, 0.22, 0.004], [mx, floorY + 1.11, -0.241], monitorGlass);
+      addBox(interior, [0.026, 0.19, 0.026], [mx, floorY + 0.90, -0.20], consoleBevelMat);
+      addBox(interior, [0.16, 0.014, 0.12], [mx, floorY + 0.79, -0.20], consoleBevelMat);
     }
     addBox(interior, [Math.min(intW * 0.38, deskW), 0.07, 0.5], [deskX * 0.35, floorY + 0.71, 0.64], roomFurniture);
     addBox(interior, [Math.min(2.8, deskW * 0.75), 0.035, 0.13], [deskX, ceilY - 0.06, -0.35], ceilingStripMat);
@@ -1159,7 +1162,7 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
   })();
 
   const grandstandWoodMat = createWorldPbrMaterial('wood_painted', 0xdfdcd0, { tileMeters: 1.35, normalStrength: 0.95, patinaStrength: 1.35, maxAniso });
-  const grandstandInteriorMat = createWorldPbrMaterial('wood_weathered', 0x3b403c, { tileMeters: 1.3, normalStrength: 0.95, envMapIntensity: 0.42, maxAniso });
+  const grandstandInteriorMat = createWorldPbrMaterial('wood_weathered', 0x5c625b, { tileMeters: 1.3, normalStrength: 0.95, envMapIntensity: 0.48, maxAniso });
   const grandstandBenchMat = createWorldPbrMaterial('wood_weathered', 0x8f7456, { tileMeters: 1.1, normalStrength: 1.0, maxAniso });
   const grandstandSlateMat = createWorldPbrMaterial('slate_roof', 0x4e565c, { tileMeters: 1.8, metalness: 0.04, normalStrength: 1.05, maxAniso });
   const hedgeMat = createWorldPbrMaterial('soil_turf', 0x2a4523, { tileMeters: 0.85, metalness: 0.0, normalStrength: 0.95, maxAniso });
@@ -1281,10 +1284,10 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
     const glassPane = innerGlass.mul(mullionV);
     const winId = floor(u.x.mul(float(gsBayCount * 4)));
     const winRand = fract(sin(winId.mul(127.1).add(311.7)).mul(43758.5453));
-    // Deep roof overhang soffit darkening at upper gallery ceiling + lower bench recess shadow
+    // Gentle roof overhang soffit darkening at upper gallery ceiling (preserves readable timber grain in shade)
     const soffitAo = float(1.0)
-      .sub(smoothstep(0.72, 0.98, u.y).mul(0.42))
-      .mul(float(0.76).add(smoothstep(0.02, 0.24, u.y).mul(0.24)));
+      .sub(smoothstep(0.72, 0.98, u.y).mul(0.24))
+      .mul(float(0.84).add(smoothstep(0.02, 0.24, u.y).mul(0.16)));
     return { outerOpening, glassPane, winRand, soffitAo, cellV };
   };
   grandstandInteriorMat.colorNode = Fn(() => {
@@ -1985,20 +1988,80 @@ export function createArchitectureSystem(scene, renderer, terrainSystem) {
       const northGeos = []; // Neue Vahr pale modernist slab apartments
       const southGeos = []; // Vahr warm brick/terracotta residential neighborhood
       const otherGeos = [];
+      const buildPitchedRoofGeo = (ring, wallTopY, ridgeRise) => {
+        // Compute oriented bounding box along longest footprint edge for clean North-German red-tile gable roofs
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (const [x, z] of ring) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+        const cxR = (minX + maxX) * 0.5;
+        const czR = (minZ + maxZ) * 0.5;
+        const w = Math.max(4.5, maxX - minX);
+        const d = Math.max(4.5, maxZ - minZ);
+        const ridgeAlongX = w >= d;
+        const hx = w * 0.5 + 0.25;
+        const hz = d * 0.5 + 0.25;
+        const y0 = wallTopY;
+        const y1 = wallTopY + ridgeRise;
+        const p = [];
+        const addTri = (a, b, c) => { p.push(...a, ...b, ...c); };
+        const sw = [cxR - hx, y0, czR + hz];
+        const se = [cxR + hx, y0, czR + hz];
+        const ne = [cxR + hx, y0, czR - hz];
+        const nw = [cxR - hx, y0, czR - hz];
+        if (ridgeAlongX) {
+          const rw = [cxR - hx, y1, czR];
+          const re = [cxR + hx, y1, czR];
+          // Outward & upward (+Y) North/South roof slopes + West/East triangular gables
+          addTri(nw, re, ne); addTri(nw, rw, re);
+          addTri(se, rw, sw); addTri(se, re, rw);
+          addTri(sw, rw, nw);
+          addTri(ne, re, se);
+        } else {
+          const rn = [cxR, y1, czR - hz];
+          const rs = [cxR, y1, czR + hz];
+          addTri(sw, rn, nw); addTri(sw, rs, rn);
+          addTri(ne, rs, se); addTri(ne, rn, rs);
+          addTri(nw, rn, ne);
+          addTri(se, rs, sw);
+        }
+        const rg = new THREE.BufferGeometry();
+        rg.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+        rg.computeVertexNormals();
+        const uvs = new Float32Array((p.length / 3) * 2);
+        rg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        return rg;
+      };
+
       for (const feat of data.features) {
         const cx = feat.ring.reduce((s, p) => s + p[0], 0) / feat.ring.length;
         const cz = feat.ring.reduce((s, p) => s + p[1], 0) / feat.ring.length;
         if (Math.hypot(cx - TOWER_POSITION.x, cz - TOWER_POSITION.z) <= OFFICIAL_CONTEXT_RADIUS) continue;
+        const isSouthVahrHouse = cz > 195 && feat.height < 11;
+        // Real Bremen Vahr houses along Ludwig-Roselius-Allee behind Ostsee (C0058!) are 2-story brick homes with steep red-tile pitched gables!
+        const wallH = isSouthVahrHouse ? Math.max(feat.height, 6.2) : feat.height;
         const shape = new THREE.Shape();
         feat.ring.forEach(([x, z], i) => (i ? shape.lineTo(x, -z) : shape.moveTo(x, -z)));
         shape.closePath();
-        const g = new THREE.ExtrudeGeometry(shape, { depth: feat.height, bevelEnabled: false, curveSegments: 1 });
+        const g = new THREE.ExtrudeGeometry(shape, { depth: wallH, bevelEnabled: false, curveSegments: 1 });
         g.rotateX(-Math.PI / 2);
         const baseElev = terrainSystem.sampleTerrainHeight(cx, cz);
         g.translate(0, baseElev - 0.15, 0);
-        if (cz < -130) northGeos.push(g);
-        else if (cz > 195 && feat.height < 11) southGeos.push(g);
-        else otherGeos.push(g);
+        if (cz < -130) {
+          northGeos.push(g);
+        } else if (isSouthVahrHouse) {
+          southGeos.push(g);
+          // Add steep pitched terracotta roof prism on residential houses behind Ostsee & Ludwig-Roselius-Allee (12 tris/house!)
+          if (cx > 260 && cx < 560 && cz < 290) {
+            const ridgeH = 3.8 + (Math.abs(Math.sin(cx * 0.13 + cz * 0.07)) * 1.4);
+            southGeos.push(buildPitchedRoofGeo(feat.ring, baseElev - 0.15 + wallH, ridgeH));
+          }
+        } else {
+          otherGeos.push(g);
+        }
       }
       // Fill 6 real commercial halls south of Ludwig-Roselius-Allee absent from both LoD2 (250 m radius) & OSM
       // so no massive flat aerial warehouse roofs sit exposed on the terrain!

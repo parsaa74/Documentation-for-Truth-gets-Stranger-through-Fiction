@@ -140,6 +140,10 @@ export function createLanguageBinder({
     setText('#qualityTier option[value="balanced"]', t('options.quality.balanced'));
     setText('#qualityTier option[value="high"]', t('options.quality.high'));
     setText('#qualityTier option[value="ultra"]', t('options.quality.ultra'));
+    setText('label[for="rayTracingMode"]', t('options.rayTracing'));
+    setText('#rayTracingMode option[value="off"]', t('options.rayTracing.off'));
+    setText('#rayTracingMode option[value="low"]', t('options.rayTracing.low'));
+    setText('#rayTracingMode option[value="high"]', t('options.rayTracing.high'));
     setText('label[for="gridToggle"]', t('options.grid'));
 
     const ctrlKeys = [

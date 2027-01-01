@@ -509,19 +509,19 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
   ballShadowMesh.rotation.x = -Math.PI / 2;
   gameplayGroup.add(ballShadowMesh);
 
-  // Volumetric Luminous Broadcast Shot Tracer (PGA Tour TV glowing comet stream!)
+  // Sleek Broadcast Shot Tracer (subtle thin comet stream that stays clean in close follow-cam)
   const maxTracerDots = 140;
-  const tracerDotGeo = new THREE.SphereGeometry(0.11, 8, 6);
-  const tracerDotMat = new THREE.MeshBasicMaterial({ color: 0xffe599, transparent: true, opacity: 0.9 });
+  const tracerDotGeo = new THREE.SphereGeometry(0.042, 8, 6);
+  const tracerDotMat = new THREE.MeshBasicMaterial({ color: 0xffe599, transparent: true, opacity: 0.48 });
   const tracerInst = new THREE.InstancedMesh(tracerDotGeo, tracerDotMat, maxTracerDots);
   tracerInst.count = 0;
   tracerInst.frustumCulled = false;
   gameplayGroup.add(tracerInst);
 
-  // Volumetric 3D Predictive Aim Arc (44 glowing tapered arc beads + ground landing reticle!)
+  // Refined 3D Predictive Aim Arc (clean small beads + subtle ground landing reticle)
   const maxAimDots = 44;
-  const aimDotGeo = new THREE.SphereGeometry(0.14, 8, 6);
-  const aimDotMat = new THREE.MeshBasicMaterial({ color: 0xf7e3a1, transparent: true, opacity: 0.85 });
+  const aimDotGeo = new THREE.SphereGeometry(0.055, 8, 6);
+  const aimDotMat = new THREE.MeshBasicMaterial({ color: 0xf7e3a1, transparent: true, opacity: 0.72 });
   const aimInst = new THREE.InstancedMesh(aimDotGeo, aimDotMat, maxAimDots);
   aimInst.count = 0;
   aimInst.frustumCulled = false;
@@ -529,8 +529,8 @@ export function createGolfCourseVisuals(scene, terrainSystem, options = {}) {
 
   const reticleGroup = new THREE.Group();
   const retOuter = new THREE.Mesh(
-    new THREE.RingGeometry(0.65, 0.85, 32),
-    new THREE.MeshBasicMaterial({ color: 0xe9d59c, side: THREE.DoubleSide, transparent: true, opacity: 0.82, depthWrite: false })
+    new THREE.RingGeometry(0.45, 0.56, 32),
+    new THREE.MeshBasicMaterial({ color: 0xe9d59c, side: THREE.DoubleSide, transparent: true, opacity: 0.78, depthWrite: false })
   );
   retOuter.rotation.x = -Math.PI / 2;
   const retInner = new THREE.Mesh(

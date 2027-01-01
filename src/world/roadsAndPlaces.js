@@ -311,6 +311,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
   const uLampGlow = uniform(0.25);
   const uSnowCover = uniform(0.0);
   const uIceStrength = uniform(0.0);
+  const uRtLevel = uniform(0.0);
 
   const hash2 = Fn(([p]) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453)));
   const vnoise = Fn(([p]) => {
@@ -336,8 +337,10 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     const macro = vnoise(worldXZ.mul(0.11));
     const detail = vnoise(worldXZ.mul(0.37).add(vec2(17.3, 9.1)));
     const basinRaw = macro.mul(0.68).add(detail.mul(0.32)).add(rutBias.mul(0.26)).mul(wetGate.mul(0.58).add(0.48));
-    const puddle = smoothstep(float(0.56), float(0.78), basinRaw).mul(wetGate);
-    const capillary = smoothstep(float(0.45), float(0.58), basinRaw).mul(float(1.0).sub(puddle)).mul(wetGate);
+    const puddleLo = mix(float(0.56), float(0.46), uRtLevel);
+    const puddleHi = mix(float(0.78), float(0.70), uRtLevel);
+    const puddle = smoothstep(puddleLo, puddleHi, basinRaw).mul(wetGate);
+    const capillary = smoothstep(puddleLo.sub(0.11), puddleLo.add(0.02), basinRaw).mul(float(1.0).sub(puddle)).mul(wetGate);
     return vec2(puddle, capillary);
   });
 
@@ -491,7 +494,30 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     } else if (surf === 'compacted' || surf === 'gravel' || surf === 'dirt' || kind === 'track') {
       gravelPaths.push({ points: pts, halfWidth: 1.35, yOffset: 0.055, flag: 0.0 });
     } else if (surf === 'asphalt') {
-      minorRoads.push({ points: pts, halfWidth: 1.25, yOffset: 0.062, flag: 0.0 });
+      const isFlatterweg = pts.length >= 30 && pts[0][0] > 50 && pts[0][1] < -150;
+      if (isFlatterweg) {
+        // Smooth Catmull-Rom subdivision across the surveyed 3.4m-wide Flatterweg curve (C0068!)
+        const smoothPts = [];
+        for (let i = 0; i < pts.length; i++) {
+          smoothPts.push(pts[i]);
+          if (i < pts.length - 1 && i >= 12 && i <= 29) {
+            const p0 = pts[Math.max(0, i - 1)];
+            const p1 = pts[i];
+            const p2 = pts[i + 1];
+            const p3 = pts[Math.min(pts.length - 1, i + 2)];
+            for (const t of [0.33, 0.67]) {
+              const t2 = t * t;
+              const t3 = t2 * t;
+              const cx = 0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3);
+              const cz = 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+              smoothPts.push([cx, cz]);
+            }
+          }
+        }
+        minorRoads.push({ points: smoothPts, halfWidth: 1.72, yOffset: 0.068, flag: 0.0 });
+      } else {
+        minorRoads.push({ points: pts, halfWidth: 1.25, yOffset: 0.062, flag: 0.0 });
+      }
     } else {
       stoneFootpaths.push({ points: pts, halfWidth: 1.05, yOffset: 0.068, flag: 0.0 });
     }
@@ -632,13 +658,13 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       const dryShoulder = float(0.84).add(photoR.mul(0.14));
       const dryTrack = float(0.77).add(photoR.mul(0.13));
       const dryRough = mix(mix(dryShoulder, dryTrack, wear.mul(0.78)), float(0.38), tarCrack.mul(0.82));
-      const dampRough = mix(dryRough, float(0.36), wetGlaze.mul(0.84));
-      const baseRough = mix(dampRough, float(0.16), roadMeniscus.mul(0.55));
+      const dampRough = mix(dryRough, mix(float(0.36), float(0.20), uRtLevel), wetGlaze.mul(0.88));
+      const baseRough = mix(dampRough, float(0.12), roadMeniscus.mul(0.62));
       const ripple = evalRainRippleNormal(positionWorld.xz);
-      const puddleRough = float(0.035).add(ripple.z.mul(0.08));
+      const puddleRough = mix(float(0.035), float(0.022), uRtLevel).add(ripple.z.mul(0.065));
       const dryOrWetRough = mix(baseRough, puddleRough, roadPuddle);
-      const slushRough = mix(dryOrWetRough, float(0.28), slushBand.mul(0.82));
-      return clamp(mix(slushRough, float(0.76), roadSnow), float(0.035), float(0.97));
+      const slushRough = mix(dryOrWetRough, float(0.26), slushBand.mul(0.82));
+      return clamp(mix(slushRough, float(0.76), roadSnow), float(0.022), float(0.97));
     })();
     mat.metalnessNode = Fn(() => {
       const wear = evalWheelWear();
@@ -946,7 +972,8 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       metalness: 0.06,
       clearcoat: 0.9,
       transparent: true,
-      depthWrite: false,
+      alphaTest: 0.02,
+      depthWrite: true,
     });
     // Layered frozen creek ice masks: vec3(bankCenter, stressCracks, snowDriftMask)
     const evalStreamIceData = Fn(() => {
@@ -1038,10 +1065,11 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
       const waterBody = mix(vec3(0.036, 0.072, 0.058), vec3(0.28, 0.31, 0.28), edgeFoam)
         .mul(mix(0.45, 1.05, uDaylight));
       const skyBase = mix(vec3(0.28, 0.36, 0.41), vec3(0.20, 0.24, 0.27), uRainStrength.mul(0.55));
+      const staticSkyWeight = mix(float(0.78), float(0.38), uRtLevel);
       const waterLit = mix(
         waterBody,
         skyBase.mul(mix(0.28, 1.02, uDaylight)),
-        clamp(fresnel.mul(0.78).add(0.06), float(0.0), float(0.86))
+        clamp(fresnel.mul(staticSkyWeight).add(0.05), float(0.0), float(0.84))
       ).add(rip.z.mul(0.026).mul(mix(0.35, 1.0, uDaylight)));
       const wetMud = mix(vec3(0.095, 0.088, 0.062), vec3(0.058, 0.052, 0.036), smoothstep(float(0.28), float(0.85), uWetness));
       const bankCol = mix(wetMud.mul(mix(0.45, 1.02, uDaylight)), vec3(0.70, 0.76, 0.83), uSnowCover.mul(0.85));
@@ -1716,18 +1744,17 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     regCyl(wx, wy + 1.5, wz, wr + 0.1, 3.0);
   }
 
-  // --- 4E. Home-Straight Heritage Track Sponsor Boards & Grandstand Terrace Park Benches (grandstand.jpg!) ---
-  const boardColors = [0x22754c, 0xd4a62d, 0x2c6696, 0xe2dfd1, 0xbe4030];
-  const boardMats = boardColors.map((c) =>
-    createWorldPbrMaterial('wood_painted', c, { tileMeters: 1.25, normalStrength: 0.85 })
-  );
-  for (let i = 0; i < 18; i++) {
-    const tx = -22 + i * 10.5;
-    const tz = OVAL_SPEC.cz + OVAL_SPEC.rInner + 0.65; // inner straight running rail
+  // --- 4E. Home-Straight Authentic 2025/2026 White Timber Paddock Fence & Grandstand Terrace Park Benches ---
+  // Clean weathered white wooden heritage rail panels in front of the 1907 Grandstand (matches 2025/2026 C0068 site)
+  const heritageRailWhiteMat = createWorldPbrMaterial('wood_painted', 0xe2dfd5, { tileMeters: 1.25, normalStrength: 0.85 });
+  for (let i = 0; i < 6; i++) {
+    const tx = 8 + i * 10.2;
+    const tz = OVAL_SPEC.cz + OVAL_SPEC.rInner + 0.65;
     const [wx, wz] = trackToWorld(tx, tz);
     const wy = sampleTerrainHeight(wx, wz);
-    addBox(rootGroup, [8.8, 0.82, 0.09], [wx, wy + 0.45, wz], boardMats[i % boardMats.length], [0, TRACK_ROTATION, 0]);
-    regBox(wx, wy + 0.45, wz, 8.85, 0.90, 0.18, TRACK_ROTATION, 0, 0, { vaultable: true });
+    addBox(rootGroup, [9.6, 0.11, 0.07], [wx, wy + 0.92, wz], heritageRailWhiteMat, [0, TRACK_ROTATION, 0]);
+    addBox(rootGroup, [9.6, 0.09, 0.06], [wx, wy + 0.50, wz], heritageRailWhiteMat, [0, TRACK_ROTATION, 0]);
+    regBox(wx, wy + 0.50, wz, 9.65, 1.0, 0.18, TRACK_ROTATION, 0, 0, { vaultable: true });
   }
 
   // Real Draco GLB street furniture: Victorian park benches (`park_bench.glb`, 1.85m wide, seat faces +Z)
@@ -1966,7 +1993,7 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     }
   };
   paintRibbonMask(majorRoads, 2.4);
-  paintRibbonMask(minorRoads, 1.1);
+  paintRibbonMask(minorRoads, 1.45);
   paintRibbonMask(redCycleways, 0.9);
   paintRibbonMask(stoneFootpaths, 0.7);
   paintRibbonMask(gravelPaths, 0.6);
@@ -2197,5 +2224,8 @@ export function createRoadsAndPlacesSystem(scene, terrainSystem, options = {}) {
     sampleSurfaceHeight,
     updateTrafficSignals,
     updateFromWeather,
+    setRayTracingLevel: (level = 0.0) => {
+      uRtLevel.value = THREE.MathUtils.clamp(level, 0, 1);
+    },
   };
 }

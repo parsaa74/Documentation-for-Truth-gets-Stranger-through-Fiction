@@ -5,6 +5,9 @@ import {
   mrt,
   output,
   normalView,
+  roughness,
+  metalness,
+  clearcoat,
   screenUV,
   screenCoordinate,
   vec2,
@@ -20,9 +23,18 @@ import {
   time,
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
+import {
+  RAY_TRACING_MODES,
+  createRayTracingUniforms,
+  createRayTracingPass,
+  buildRayTracingComposite,
+} from './rayTracing.js';
+
+export { RAY_TRACING_MODES };
 
 export const QUALITY_TIERS = {
   balanced: {
@@ -33,6 +45,7 @@ export const QUALITY_TIERS = {
     csmMaxFar: 115,
     useGTAO: false,
     useBloom: false,
+    defaultRayTracing: 'off',
     grassScale: 0.52,
     npcCullDist: 105,
     vehicleCullDist: 145,
@@ -48,6 +61,7 @@ export const QUALITY_TIERS = {
     csmMaxFar: 145,
     useGTAO: true,
     useBloom: true,
+    defaultRayTracing: 'low',
     grassScale: 0.92,
     npcCullDist: 155,
     vehicleCullDist: 210,
@@ -63,6 +77,7 @@ export const QUALITY_TIERS = {
     csmMaxFar: 175,
     useGTAO: true,
     useBloom: true,
+    defaultRayTracing: 'high',
     grassScale: 1.25,
     npcCullDist: 230,
     vehicleCullDist: 300,
@@ -71,6 +86,20 @@ export const QUALITY_TIERS = {
     scrubCastShadow: true,
   },
 };
+
+export function detectInitialRayTracingMode(tierKey) {
+  if (typeof window !== 'undefined') {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const paramRt = (params.get('rt') || params.get('raytracing') || '').toLowerCase();
+      if (paramRt && RAY_TRACING_MODES[paramRt]) return paramRt;
+    } catch {
+      // ignore URL parsing errors
+    }
+  }
+  const cfg = QUALITY_TIERS[tierKey] || QUALITY_TIERS.high;
+  return cfg.defaultRayTracing || 'off';
+}
 
 export function detectDefaultQualityTier() {
   if (typeof window !== 'undefined') {
@@ -158,14 +187,32 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
   const hemiLight = new THREE.HemisphereLight(0xaec8d6, 0x3b4938, 0.56);
   scene.add(hemiLight);
 
-  // Build TSL post-processing RenderPipeline (GTAO + HDR-clamped dusk halation Bloom + 35mm film grade)
+  // Build TSL post-processing RenderPipeline (GTAO / SSGI + WebGPU Ray Tracing + dusk Bloom + 35mm film grade)
   let renderPipeline = null;
   let currentTier = resolvedInitialTier;
+  let currentRtMode = isWebGPU ? detectInitialRayTracingMode(resolvedInitialTier) : 'off';
   let bloomNode = null;
+  let activeRtNode = null;
+  let activeSsgiNode = null;
+  let activeAoNode = null;
   let pipelineFailed = false;
   let lastShadowAltDeg = Number.NaN;
   let lastShadowTier = null;
   let lastShadowCascadeCount = -1;
+  const rtUniforms = createRayTracingUniforms();
+
+  function updateRayTracingContext(ctx) {
+    if (!ctx) return;
+    if (ctx.sunDirWorld) rtUniforms.sunDirWorld.value.copy(ctx.sunDirWorld).normalize();
+    if (ctx.sunColor) rtUniforms.sunColor.value.copy(ctx.sunColor);
+    if (ctx.skyZenith) rtUniforms.skyZenith.value.copy(ctx.skyZenith);
+    if (ctx.skyHorizon) rtUniforms.skyHorizon.value.copy(ctx.skyHorizon);
+    if (ctx.groundBounce) rtUniforms.groundBounce.value.copy(ctx.groundBounce);
+    if (Number.isFinite(ctx.directLightFactor)) rtUniforms.directLightFactor.value = ctx.directLightFactor;
+    if (Number.isFinite(ctx.daylight)) rtUniforms.daylight.value = ctx.daylight;
+    if (Number.isFinite(ctx.overcast)) rtUniforms.overcast.value = ctx.overcast;
+    if (Number.isFinite(ctx.wetness)) rtUniforms.wetness.value = ctx.wetness;
+  }
 
   // Persistent bloom handle so atmosphere.js keeps driving dusk bloom across runtime setTier() switches
   const persistentBloomStrength = {
@@ -210,13 +257,14 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
     const rgb = inputNode.rgb.max(vec3(0.0));
     const luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722)).max(0.0001);
 
-    // Filmic luminance contrast curve pivoted at 0.18 middle grey (deepens shadow blacks, lifts sunlit punch)
-    const targetLuma = pow(luma.div(0.18), float(1.13)).mul(0.18);
-    let col = rgb.mul(targetLuma.div(luma).min(1.45));
+    // Balanced filmic S-curve pivoted at 0.18 middle grey: preserves sky highlight detail & shadow timber readability!
+    const targetLuma = pow(luma.div(0.18), float(1.07)).mul(0.18);
+    const lumaGain = targetLuma.div(luma).clamp(0.86, 1.14);
+    let col = rgb.mul(lumaGain);
 
-    // Natural earthy documentary vibrance (rich greens, Klinker terracotta & timber without neon clip)
+    // Natural earthy documentary vibrance (rich North-German skies, lush turf & timber without neon clip)
     const colLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(colLuma), col, float(1.10));
+    col = mix(vec3(colLuma), col, float(1.18));
 
     // Subtle split-tone without adding grey offset to blacks (pure multiplicative shadow/highlight harmony)
     const shadW = float(1.0).sub(smoothstep(0.015, 0.28, colLuma));
@@ -372,20 +420,31 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
     applyCascadeShadowParams(sunLight.shadow.bias, sunLight.shadow.normalBias, shadowRadius, shadowFar);
   }
 
-  function setTier(tierKey) {
-    const resolvedKey = QUALITY_TIERS[tierKey] ? tierKey : 'high';
-    const cfg = QUALITY_TIERS[resolvedKey];
-    currentTier = resolvedKey;
-
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap));
-    renderer.setSize(
-      canvas.clientWidth || window.innerWidth,
-      canvas.clientHeight || window.innerHeight,
-      false
-    );
-
-    configureSunShadows(cfg);
-
+  function disposePipelineNodes() {
+    if (activeRtNode) {
+      try {
+        activeRtNode.dispose?.();
+      } catch {
+        // ignore dispose errors
+      }
+      activeRtNode = null;
+    }
+    if (activeSsgiNode) {
+      try {
+        activeSsgiNode.dispose?.();
+      } catch {
+        // ignore dispose errors
+      }
+      activeSsgiNode = null;
+    }
+    if (activeAoNode) {
+      try {
+        activeAoNode.dispose?.();
+      } catch {
+        // ignore dispose errors
+      }
+      activeAoNode = null;
+    }
     if (renderPipeline) {
       try {
         renderPipeline.dispose?.();
@@ -395,18 +454,101 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       renderPipeline = null;
       bloomNode = null;
     }
+  }
+
+  function rebuildRenderPipeline() {
+    const cfg = QUALITY_TIERS[currentTier] || QUALITY_TIERS.high;
+    const rtPreset = isWebGPU ? RAY_TRACING_MODES[currentRtMode] || RAY_TRACING_MODES.off : RAY_TRACING_MODES.off;
+
+    disposePipelineNodes();
 
     if (pipelineFailed) {
-      renderPipeline = null;
-      bloomNode = null;
-      return cfg;
+      return;
     }
 
     try {
       const pipeline = new THREE.RenderPipeline(renderer);
       const scenePass = pass(scene, camera);
 
-      if (cfg.useGTAO && isWebGPU) {
+      if (rtPreset.enabled && isWebGPU) {
+        // Single-pass 3-target MRT: beauty color + view normals + packed PBR (roughness, metalness, clearcoat)
+        scenePass.setMRT(
+          mrt({
+            output,
+            normal: normalView,
+            pbr: vec4(roughness, metalness, clearcoat, float(1.0)),
+          })
+        );
+        const sceneColorBase = scenePass.getTextureNode('output');
+        const sceneNormal = scenePass.getTextureNode('normal');
+        const scenePbr = scenePass.getTextureNode('pbr');
+        const sceneDepth = scenePass.getTextureNode('depth');
+
+        const rtNode = createRayTracingPass(
+          sceneColorBase,
+          sceneDepth,
+          sceneNormal,
+          scenePbr,
+          camera,
+          rtUniforms,
+          rtPreset
+        );
+        activeRtNode = rtNode;
+
+        let aoSource = null;
+        let giSource = null;
+
+        if (rtPreset.useSSGI) {
+          // Real-time 1-bounce Screen-Space Global Illumination + Hemisphere AO (replaces standalone GTAO!)
+          const ssgiPass = ssgi(sceneColorBase, sceneDepth, sceneNormal, camera);
+          ssgiPass.useTemporalFiltering = false;
+          ssgiPass.resolutionScale = 0.5;
+          ssgiPass.sliceCount.value = 2;
+          ssgiPass.stepCount.value = 7;
+          ssgiPass.radius.value = 7.5;
+          ssgiPass.aoIntensity.value = 1.18;
+          ssgiPass.giIntensity.value = 3.2;
+          ssgiPass.thickness.value = 1.1;
+          ssgiPass.useScreenSpaceSampling.value = true;
+          activeSsgiNode = ssgiPass;
+          aoSource = ssgiPass.getAONode();
+          giSource = ssgiPass.getGINode();
+        } else if (cfg.useGTAO) {
+          const aoPass = ao(sceneDepth, sceneNormal, camera);
+          aoPass.resolutionScale = 0.5;
+          aoPass.radius.value = 0.92;
+          aoPass.distanceExponent.value = 1.45;
+          aoPass.thickness.value = 1.0;
+          aoPass.scale.value = 1.18;
+          activeAoNode = aoPass;
+          const denoisePass = denoise(aoPass.getTextureNode(), sceneDepth, sceneNormal, camera);
+          denoisePass.radius.value = 5;
+          denoisePass.lumaPhi.value = 5;
+          denoisePass.depthPhi.value = 5;
+          denoisePass.normalPhi.value = 5;
+          aoSource = denoisePass;
+        }
+
+        const litWithRt = buildRayTracingComposite({
+          sceneColor: sceneColorBase,
+          sceneDepth,
+          sceneNormal,
+          scenePbr,
+          rtNode,
+          aoNode: aoSource,
+          giNode: giSource,
+          camera,
+          preset: rtPreset,
+        });
+
+        if (cfg.useBloom) {
+          bloomNode = createClampedBloom(litWithRt);
+          pipeline.outputNode = applyFilmGrade(litWithRt.add(bloomNode));
+        } else {
+          bloomNode = null;
+          pipeline.outputNode = applyFilmGrade(litWithRt);
+        }
+      } else if (cfg.useGTAO && isWebGPU) {
         // Single-pass MRT depth + view-normal extraction (avoids rendering the entire scene twice!)
         scenePass.setMRT(mrt({ output, normal: normalView }));
         const sceneColorBase = scenePass.getTextureNode('output');
@@ -418,6 +560,7 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
         aoPass.distanceExponent.value = 1.45;
         aoPass.thickness.value = 1.0;
         aoPass.scale.value = 1.18;
+        activeAoNode = aoPass;
         // Edge-preserving bilateral Poisson-Gaussian denoise eliminates stochastic AO speckling on skin & smooth walls
         const denoisePass = denoise(aoPass.getTextureNode(), sceneDepth, sceneNormal, camera);
         denoisePass.radius.value = 5;
@@ -450,15 +593,42 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
       renderPipeline = pipeline;
     } catch (err) {
       console.warn('RenderPipeline unavailable; using direct WebGPURenderer.', err);
-      renderPipeline = null;
-      bloomNode = null;
+      disposePipelineNodes();
       pipelineFailed = true;
     }
+  }
+
+  function setRayTracingMode(modeKey) {
+    const resolved = isWebGPU && RAY_TRACING_MODES[modeKey] ? modeKey : 'off';
+    if (resolved === currentRtMode && renderPipeline) return currentRtMode;
+    currentRtMode = resolved;
+    rebuildRenderPipeline();
+    return currentRtMode;
+  }
+
+  function setTier(tierKey, opts = {}) {
+    const resolvedKey = QUALITY_TIERS[tierKey] ? tierKey : 'high';
+    const cfg = QUALITY_TIERS[resolvedKey];
+    currentTier = resolvedKey;
+    if (!opts.preserveRayTracing && isWebGPU) {
+      currentRtMode = cfg.defaultRayTracing || 'off';
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap));
+    renderer.setSize(
+      canvas.clientWidth || window.innerWidth,
+      canvas.clientHeight || window.innerHeight,
+      false
+    );
+
+    configureSunShadows(cfg);
+    rebuildRenderPipeline();
 
     return cfg;
   }
 
-  setTier(resolvedInitialTier);
+  // Respect explicit ?rt= URL override during initial boot while still applying full tier setup
+  setTier(resolvedInitialTier, { preserveRayTracing: true });
 
   function resize() {
     const w = canvas.clientWidth || window.innerWidth;
@@ -510,8 +680,16 @@ export async function createWorldRenderer(canvas, scene, camera, initialTier) {
     get tierConfig() {
       return QUALITY_TIERS[currentTier] || QUALITY_TIERS.high;
     },
+    get rayTracingMode() {
+      return currentRtMode;
+    },
+    get rayTracingConfig() {
+      return RAY_TRACING_MODES[currentRtMode] || RAY_TRACING_MODES.off;
+    },
     setTier,
     applyQualityTier: setTier,
+    setRayTracingMode,
+    updateRayTracingContext,
     updateShadowBias,
     resize,
     render,

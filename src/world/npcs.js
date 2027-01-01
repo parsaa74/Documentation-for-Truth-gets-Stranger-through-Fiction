@@ -1318,7 +1318,23 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
       } else if (distLod <= LOD_THROTTLE_DIST) {
         countThrottled++;
         w.agent.lodAccum += dt;
-        if (w.agent.lodAccum >= 1 / 10) {
+        if (w.agent.lodAccum >= 1 / 24) {
+          const stepDt = w.agent.lodAccum;
+          w.agent.lodAccum = 0;
+          updateSkinnedLocomotion(w.agent, st.speed, stepDt, {
+            yaw: st.yaw,
+            lookYawTarget: 0,
+            gaitStyle: w.gaitStyle,
+            weatherState,
+            nowSec,
+            enableHeadTrack: false,
+          });
+        }
+      } else if (st.speed > 0.15) {
+        // Keep distant moving joggers/walkers striding smoothly so they never ice-skate frozen!
+        countThrottled++;
+        w.agent.lodAccum += dt;
+        if (w.agent.lodAccum >= 1 / 15) {
           const stepDt = w.agent.lodAccum;
           w.agent.lodAccum = 0;
           updateSkinnedLocomotion(w.agent, st.speed, stepDt, {
@@ -1599,6 +1615,9 @@ export function createNpcSystem(scene, terrainSystem, natureData = null, options
     hydrateAssets,
     isHydrated: () => hydrated,
     setQualityTier,
+    setVisible: (visible) => {
+      root.visible = Boolean(visible);
+    },
     getLodStats,
     update,
   };

@@ -189,6 +189,14 @@
             </select>
           </div>
           <div class="opt-row">
+            <label for="rayTracingMode">Ray tracing (WebGPU)</label>
+            <select id="rayTracingMode">
+              <option value="off">Off</option>
+              <option value="low" selected>Low (Reflections &amp; Shadows)</option>
+              <option value="high">High (Full RT + Bounce GI)</option>
+            </select>
+          </div>
+          <div class="opt-row">
             <label for="gridToggle">Tower projection grid</label>
             <input id="gridToggle" type="checkbox">
           </div>

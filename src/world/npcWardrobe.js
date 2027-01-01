@@ -412,12 +412,12 @@ export const WARDROBE_PROFILES = Object.freeze({
   // =========================================================================
   jogger_interval: {
     id: 'jogger_interval',
-    label: 'Interval Runner · Coral-Terracotta Zip-Top',
+    label: 'Interval Runner · Muted Terracotta Zip-Top',
     jacket: {
       kind: 'fabric_woven',
-      color: 0xc95a42, // Coral-terracotta technical running zip-top
-      collarColor: 0x2a2d32,
-      hemColor: 0x9e4330,
+      color: 0x7c4a3c, // Muted autumn terracotta technical running zip-top
+      collarColor: 0x26282c,
+      hemColor: 0x5d362b,
       zipper: { color: 0x26292e, width: 0.011, metallic: false },
       reflectiveSidePiping: true, // Crisp reflective side piping along torso flanks
       reflectiveBackHem: true,
@@ -467,12 +467,12 @@ export const WARDROBE_PROFILES = Object.freeze({
 
   jogger_tempo: {
     id: 'jogger_tempo',
-    label: 'Tempo Runner · Cobalt Windbreaker',
+    label: 'Tempo Runner · Slate-Navy Windbreaker',
     jacket: {
       kind: 'fabric_woven',
-      color: 0x26599c, // Cobalt-blue breathable running windbreaker
-      collarColor: 0x19365e,
-      hemColor: 0x1d4273,
+      color: 0x2a3642, // Muted North-German slate-navy running windbreaker
+      collarColor: 0x1c242c,
+      hemColor: 0x202a34,
       chestStripe: {
         color: 0xd8e0e8, // Silver technical chest seam
         borderColor: 0x1a3b68,

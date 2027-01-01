@@ -587,6 +587,7 @@ export class WeatherController {
     this.season = 'auto'; // 'auto' | 'spring' | 'summer' | 'autumn' | 'winter'
     this.exhibitionMinute = DEFAULT_EXHIBITION_MINUTE;
     this.overridePreset = 'auto';
+    this.climateOverride = null;
     this.dynamicWeather = false;
     this._dynamicClockSec = 0;
     this._dynamicEmitAcc = 0;
@@ -782,6 +783,11 @@ export class WeatherController {
     if (this.overridePreset !== 'auto') {
       this.dynamicWeather = false;
     }
+    this.emit();
+  }
+
+  setClimateOverride(patch) {
+    this.climateOverride = patch && typeof patch === 'object' ? { ...patch } : null;
     this.emit();
   }
 
@@ -1064,10 +1070,15 @@ export class WeatherController {
       winter: effectiveSeason === 'winter' ? 1 : 0,
     };
 
-    // Seasonal foliage & airborne particle drivers
-    const foliageSpring = seasonCfg.foliageSpring;
-    const foliageAutumn = seasonCfg.foliageAutumn;
-    const foliageBare = seasonCfg.foliageBare;
+    // Seasonal foliage & airborne particle drivers (with optional mild-winter documentary climate override)
+    const co = this.climateOverride;
+    const finalSnowCover = co?.snowCover != null ? THREE.MathUtils.clamp(co.snowCover, 0, 1) : snowCover;
+    const finalFrostAmount = co?.frostAmount != null ? THREE.MathUtils.clamp(co.frostAmount, 0, 1) : frostAmount;
+    const finalIceStrength = co?.iceStrength != null ? THREE.MathUtils.clamp(co.iceStrength, 0, 1) : iceStrength;
+    const finalWetness = co?.wetness != null ? THREE.MathUtils.clamp(co.wetness, 0, 1) : wetness;
+    const foliageSpring = co?.foliageSpring != null ? co.foliageSpring : seasonCfg.foliageSpring;
+    const foliageAutumn = co?.foliageAutumn != null ? co.foliageAutumn : seasonCfg.foliageAutumn;
+    const foliageBare = co?.foliageBare != null ? co.foliageBare : seasonCfg.foliageBare;
     const blossomStrength = seasonCfg.blossomBase * (1 - rainStrength * 0.6) * (1 - snowStrength);
     const leafFallStrength = THREE.MathUtils.clamp(
       seasonCfg.leafFallBase * (0.55 + windStrength * 0.65) * (1 - snowStrength * 0.9),
@@ -1113,13 +1124,13 @@ export class WeatherController {
       humidity,
       rainStrength,
       snowStrength,
-      snowCover,
-      frostAmount,
-      iceStrength,
+      snowCover: finalSnowCover,
+      frostAmount: finalFrostAmount,
+      iceStrength: finalIceStrength,
       stormStrength,
       squallGust,
       hazeStrength,
-      wetness,
+      wetness: finalWetness,
       mistStrength,
       foliageSpring,
       foliageAutumn,
@@ -1129,8 +1140,8 @@ export class WeatherController {
       pollenStrength,
       birdActivity: seasonCfg.birdActivity,
       coldBreath,
-      isFreezing: tempC <= 0.5,
-      isSnowy: snowCover > 0.28 || snowStrength > 0.12,
+      isFreezing: tempC <= 0.5 && finalIceStrength > 0.2,
+      isSnowy: finalSnowCover > 0.28 || snowStrength > 0.12,
       windVector,
       windStrength,
       ambientLux,
